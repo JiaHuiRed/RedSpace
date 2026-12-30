@@ -931,3 +931,10 @@ body {
   .gui-v2-header-start:has(.gui-v2-trail) :is(.gui-v2-brand span, .gui-v2-header-context) { display: none; }
   .gui-v2-trail button:disabled { display: none; }
 }
+
+.gui-v2-session-menu:has([data-action=rename-current]) { display: flex; align-items: center; }
+.gui-v2-session-menu [data-action=rename-current] { display: grid; place-items: center; opacity: 0; }
+.gui-v2-title-row:is(:hover, :focus-within) [data-action=rename-current] { opacity: 1; }
+@media (hover: none) {
+  .gui-v2-session-menu [data-action=rename-current] { opacity: 1; }
+}

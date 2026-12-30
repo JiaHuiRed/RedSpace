@@ -63,7 +63,7 @@
   background: transparent;
 }
 .daily-icon:hover { background: var(--v2-surface-active); }
-.daily-toggle[aria-pressed="true"], [data-daily] .gui-v2-rail [data-action="rail-home"] {
+.daily-toggle[data-open="true"], [data-daily] .gui-v2-rail [data-action="rail-home"] {
   background: light-dark(#ee756a26, #fb937e21);
   color: light-dark(#a83a39, #ffafa1);
 }
@@ -332,7 +332,7 @@
   .daily-dock { flex: 1; padding: 8px; }
 }
 @media (max-width: 700px) {
-  .daily-toggle span:not(.gui-v2-companion-avatar) { display: none; }
+  .daily-toggle [data-action=daily-toggle] > span { display: none; }
 }
 
 .daily-files {

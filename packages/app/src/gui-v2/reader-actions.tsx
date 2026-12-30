@@ -8,6 +8,7 @@ type ReaderTarget = {
   directory: string
   find: (query?: string) => void
   reference: (path: string) => boolean
+  templates: () => { name: string; description?: string; insert: () => void }[]
   recent: () => TurnCheck[]
   evidence: (messageID: string, partID: string) => void
 }

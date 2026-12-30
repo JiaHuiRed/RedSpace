@@ -655,3 +655,19 @@
     }
   }
 }
+
+.gui-v2-recent-preview {
+  position: fixed;
+  z-index: 80;
+  inset: 60px auto auto 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 4px;
+  max-width: min(88vw, 520px);
+  padding: 12px 18px;
+  background: var(--v2-surface-popover);
+  border-radius: var(--v2-radius-panel);
+  box-shadow: var(--v2-elevation-floating);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}

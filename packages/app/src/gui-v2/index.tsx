@@ -1,6 +1,7 @@
 import { openReminders } from "./reminder-receipt"
 import { dailyHandoff } from "./daily-handoff"
-import { createSideDock, SideBadge, SideDock, SideDockPanel } from "./side-dock"
+import { WorkspaceCommands } from "./workspace-commands"
+import { createSideDock, SideInbox, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { responseStatus } from "./session-error"
@@ -55,7 +56,7 @@ import type { DesktopSampler } from "./flight-runtime"
 import type { IslandApproval } from "./workbench-activity-island"
 import { subscribeTaskNotifications } from "./workspace-task-notifications"
 import { workspaceAppearance, workspaceSettingsActions } from "./workspace-settings-state"
-import { matchesWorkspaceShortcut, terminalShortcut } from "./workspace-shortcuts"
+import { bindShortcut, matchesWorkspaceShortcut, terminalShortcut, musicToggleKey, musicPrevKey, musicNextKey } from "./workspace-shortcuts"
 import { createMusicPlayer } from "./music-player"
 import { createIslandClipboard, IslandClipboardContext } from "./island-clipboard"
 import { isReviewSource } from "@/utils/comment-note"
@@ -65,7 +66,7 @@ import { WorkbenchSessionIsland } from "./workbench-session-island"
 import { SessionTabDock } from "./session-tab-dock"
 import { ComputerContext, ComputerDialogs, createComputerUse } from "./computer-use"
 import {
-  readSessionTabs, recentSessionTab, rememberSessionTab, SessionTabs, SessionTabShortcut,
+  readSessionTabs, recentSessionTab, rememberSessionTab, SessionTabs, SessionTabShortcut, RecentTabSwitcher,
   sessionTabKey, writeSessionTabs, type SessionTab,
 } from "./session-tabs"
 import type { WorkbenchSelection } from "./workbench-home"
@@ -382,6 +383,17 @@ const OfficePreview = lazy(() => import("./office-preview"))
 export function GuiV2Shell(props: GuiV2ShellProps) {
   const computer = props.computerUse && createComputerUse(props.computerUse)
   const music = createMusicPlayer(props.musicLibrary)
+  // Leave system media keys with the host. User-assigned keys only control this window's loaded queue.
+  function transport(direction: -1 | 0 | 1) {
+    const track = music.current()
+    if (!track || !(track.file || track.url) || music.state.linking || music.state.picking) return false
+    if (!direction) return music.toggle()
+    if (music.tracks().length < 2) return false
+    music.step(direction)
+  }
+  bindShortcut(musicToggleKey, () => transport(0))
+  bindShortcut(musicPrevKey, () => transport(-1))
+  bindShortcut(musicNextKey, () => transport(1))
   const [officeOpen, setOfficeOpen] = createSignal(false)
   let officeTrigger!: HTMLButtonElement
   const closeOffice = () => {
@@ -476,7 +488,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const next = before.filter((_, i) => i !== index)
     updateTabs(next)
     if (id !== currentTab()) return
-    const target = next[index] ?? next[index - 1]
+    const target = recentSessionTab(next.filter((item) => item.visit !== undefined)) ?? next[index] ?? next[index - 1]
     location.hash = target ? workspaceHref("code", target.ownerID, target.sessionID) : workspaceHref("code", tab.ownerID)
   }
   const mode = () => route().mode
@@ -937,7 +949,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   const pet = props.desktopPet && createWorkspacePet(props.desktopPet, eventSource, currentReader)
   const readerActivity = pet ?? createReaderActivity(currentReader)
   const [islandApprovals, setIslandApprovals] = createSignal<IslandApproval[]>([])
-  const [islandReply, setIslandReply] = createSignal<Pick<Session, "title">>()
+  const [islandReply, setIslandReply] = createSignal<Pick<Session, "title"> & { href: string; sessionID: string }>()
   createEffect(
     on([client, eventSource], ([sdk, source]) => {
       if (!sdk || !source) return
@@ -960,18 +972,23 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               .catch(() => undefined)
           },
           {
-            asked: (id, session, historical) => {
+            asked: (id, session, historical, kind) => {
               const owner = session.companionID ?? session.projectID
               if (!owner) return
               const href = workspaceHref(session.companionID ? "chat" : "code", owner, session.id)
+              const catalog = session.companionID ? companions() : projects()
+              const project = catalog.find((entry) => entry.id === owner)?.title ?? session.directory.split(/[\/]/).pop()
               setIslandApprovals((rows) => [
-                { id, href, sessionID: session.id, title: session.title, historical },
+                { id, href, sessionID: session.id, title: session.title, historical, project, kind },
                 ...rows.filter((row) => row.id !== id),
               ])
             },
             replied: (id) => setIslandApprovals((rows) => rows.filter((row) => row.id !== id)),
             completed: (session) => {
-              if (document.hasFocus()) setIslandReply({ title: session.title })
+              const owner = session.companionID ?? session.projectID
+              if (!document.hasFocus() || !owner) return
+              const href = workspaceHref(session.companionID ? "chat" : "code", owner, session.id)
+              setIslandReply({ title: session.title, href, sessionID: session.id })
             },
             reset: () => {
               setIslandApprovals([])
@@ -1257,6 +1274,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <V2TooltipLayer />
         <Show when={wallpaperURL()}><LiquidGlassFilters /></Show>
         <Show when={clipboard()} keyed>{(value) => <IslandClipboardCapture clipboard={value} />}</Show>
+        <WorkspaceCommands />
         <header class="gui-v2-header">
           <div class="gui-v2-header-start">
             <a
@@ -1283,6 +1301,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             </Show>
             <span class="gui-v2-header-context">{title()}</span>
           </div>
+          <RecentTabSwitcher tabs={tabs()} active={currentTab()} server={props.serverKey} />
           <Show when={clipboard()} keyed>{(value) => <WorkbenchSessionIsland
             serverKey={props.serverKey}
             approvals={islandApprovals()}
@@ -1298,15 +1317,21 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           />}</Show>
           <div class="gui-v2-header-end">
             <Show when={hasDock()}>
-              <button class="gui-v2-button daily-toggle" data-action="daily-toggle" type="button"
-                aria-label={guiV2Locale === "zh" ? "侧聊" : "Side chat"} aria-pressed={dock.state.open} aria-controls="daily-dock"
-                onClick={() => dock.state.open ? dock.close() : dock.show("daily")}>
-                <Show when={dailyOwner()} keyed fallback={<Icon name="speech-bubble" size="small" />}>
-                  {(person) => <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />}
+              <div class="daily-toggle" data-open={dock.state.open}>
+                <Show when={dailyOwner()} keyed>
+                  {(person) => <button type="button" data-action="dock-daily-avatar" aria-label={person.title}
+                    onClick={() => dock.show("daily")}>
+                    <CompanionAvatar client={client()} companionID={person.id} soulID={person.detail} name={person.title} />
+                  </button>}
                 </Show>
-                <span>{guiV2Locale === "zh" ? "侧聊" : "Side chat"}</span>
-                <SideBadge store={dock.store()} />
-              </button>
+                <button data-action="daily-toggle" type="button"
+                  aria-label={guiV2Locale === "zh" ? "侧聊" : "Side chat"} aria-pressed={dock.state.open} aria-controls="daily-dock"
+                  onClick={() => dock.state.open ? dock.close() : dock.resume()}>
+                  <Icon name="speech-bubble" size="small" />
+                  <span>{guiV2Locale === "zh" ? "侧聊" : "Side chat"}</span>
+                </button>
+                <SideInbox dock={dock} />
+              </div>
             </Show>
             <Show when={import.meta.env.DEV}>
               <Suspense fallback={null}>

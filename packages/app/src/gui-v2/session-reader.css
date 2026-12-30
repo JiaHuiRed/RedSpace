@@ -396,6 +396,7 @@
 
 .session-reader-tool-items {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   min-width: 0;
 }
@@ -444,6 +445,26 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Chat bubbles must fit the pane even when a tool title is one long file path. */
+:where(.gui-v2-main[data-workspace="chat"], .daily-dock) .gui-v2-tool-head .session-reader-toggle {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: 2px;
+}
+
+:where(.gui-v2-main[data-workspace="chat"], .daily-dock) .session-reader-tool-name {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+:where(.gui-v2-main[data-workspace="chat"], .daily-dock) .session-reader-tool-title {
+  flex: 1 1 13em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .session-reader-tool-count {

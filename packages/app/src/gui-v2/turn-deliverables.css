@@ -339,3 +339,19 @@
 .gui-v2-office-output .gui-v2-turn-deliverable-footer {
   flex-wrap: wrap;
 }
+
+.gui-v2-turn-patch {
+  width: min(850px, 92vw);
+  max-height: 80dvh;
+  padding: 18px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-panel);
+  color: var(--v2-text-text-base);
+  background: var(--v2-surface-panel);
+  backdrop-filter: blur(28px);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.gui-v2-turn-patch::backdrop { background: #08091688; }
+.gui-v2-turn-patch header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.gui-v2-turn-patch pre { text-align: left; white-space: pre-wrap; padding: 10px 0; border-top: 1px solid var(--v2-border-border-base); }

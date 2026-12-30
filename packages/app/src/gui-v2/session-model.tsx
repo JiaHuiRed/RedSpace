@@ -18,6 +18,7 @@ import { createSessionQuota, type SessionQuota } from "./session-quota"
 import { ModelQuotaPanel } from "./session-model-quota"
 import { sessionModelT } from "./session-model.strings"
 import { t } from "./strings"
+import { bindShortcut, cycleEffortKey, lastEffortKey, chooseModelKey, chooseModeKey, shortcutTooltip } from "./workspace-shortcuts"
 import "./session-model.css"
 
 export type ModelSelection = PickerModelKey
@@ -43,10 +44,38 @@ function readModelEfforts(key: string | undefined) {
 function pickerLayer(load?: () => void) {
   const [open, setOpen] = createSignal(false)
   let details!: HTMLDetailsElement
+  let keyboard = false
+  const editor = () => details.closest(".session-reader-composer, .side-chat")
+    ?.querySelector<HTMLTextAreaElement>('textarea[data-slot="draft"], textarea[data-slot="side-chat-input"]')
+  const active = () => {
+    if (!details?.isConnected || !details.getClientRects().length) return false
+    const focus = document.activeElement
+    if (details.contains(focus) || focus === editor()) return true
+    return !details.closest(".side-chat, #daily-dock") &&
+      !(focus?.closest('.side-chat, #daily-dock, input, textarea, [contenteditable="true"]'))
+  }
+  function focusWhenReady() {
+      if (!keyboard || !open()) return
+      queueMicrotask(() => {
+        if (!keyboard || !details.open || !details.isConnected) return
+        const first = details.querySelector<HTMLElement>('input[type="search"], [data-agent-id][aria-pressed=true]') ??
+          details.querySelector<HTMLElement>('[data-agent-id]')
+        first?.focus()
+        if (first) keyboard = false
+      })
+    }
+  function restore() {
+    const draft = editor()
+    if (!draft || draft.disabled) return details.querySelector("summary")?.focus({ preventScroll: true })
+    const scroll = draft.scrollTop
+    draft.focus({ preventScroll: true })
+    draft.scrollTop = scroll
+  }
   function close(refocus = false) {
+    keyboard = false
     details.open = false
     setOpen(false)
-    if (refocus) details.querySelector("summary")?.focus({ preventScroll: true })
+    if (refocus) restore()
   }
   createEffect(() => {
     if (!open()) return
@@ -62,16 +91,35 @@ function pickerLayer(load?: () => void) {
   })
   return {
     open,
+    active,
+    show() {
+      keyboard = true
+      details.open = true
+    },
+    focusWhenReady,
     close,
     ref: (element: HTMLDetailsElement) => {
       details = element
     },
     onToggle() {
+      if (!details.open && open() && details.contains(document.activeElement)) restore()
       setOpen(details.open)
       if (details.open) load?.()
+      focusWhenReady()
     },
     onKeyDown(event: KeyboardEvent) {
-      if (!details.open || event.key !== "Escape" || isImeKey(event)) return
+      if (!details.open || isImeKey(event) || event.defaultPrevented) return
+      const target = event.target as HTMLElement
+      if (target.matches("[data-model-id], [data-agent-id]") && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        const items = Array.from(details.querySelectorAll<HTMLElement>("[data-model-id], [data-agent-id]"))
+        const index = items.indexOf(target)
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 :
+          (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length
+        event.preventDefault()
+        items[next]?.focus()
+        return
+      }
+      if (event.key !== "Escape") return
       event.preventDefault()
       event.stopPropagation()
       close(true)
@@ -93,9 +141,14 @@ export function SessionModelPicker(props: {
   quota?: SessionQuota
   feed?: SessionFeed
 }) {
+  // The compiled JSX prop getters can create memos. Read them under the picker owner,
+  // never from a native toggle handler or after the catalog request resolves.
+  const initialModel = createMemo(() => props.initialModel)
+  const initialVariant = createMemo(() => props.initialVariant)
+  const companionID = createMemo(() => props.recentCompanionID)
   const recentKey = recentModelsKey(props.serverKey)
   // Chat has its own draft and last sent selection. Only Code shares efforts across drafts.
-  const effortKey = props.restoreRecent && props.serverKey && !props.recentCompanionID
+  const effortKey = props.restoreRecent && props.serverKey && !companionID()
     ? `RedCode.gui-v2.models.effort.v1:${props.serverKey}`
     : undefined
   const efforts = readModelEfforts(effortKey) ?? new Map<string, string>()
@@ -110,8 +163,8 @@ export function SessionModelPicker(props: {
     status: "idle",
     providers: [],
     models: [],
-    model: props.initialModel && { ...props.initialModel },
-    variant: props.initialVariant,
+    model: initialModel() && { ...initialModel()! },
+    variant: initialVariant(),
     recent: recentModels(recentKey),
   })
   const quota = props.quota ?? createSessionQuota(props.client, props.directory, props.feed)
@@ -125,6 +178,12 @@ export function SessionModelPicker(props: {
     void load()
     void quota.load(QUOTA_REFRESH_MS)
   })
+  bindShortcut(chooseModelKey, () => {
+    if (!picker.active() || props.sideChat?.locked) return false
+    picker.show()
+    if (state.status === "ready") picker.focusWhenReady()
+  })
+  createEffect(() => { if (state.status === "ready") picker.focusWhenReady() })
   onCleanup(() => controller.abort())
   createEffect(() => {
     if (picker.open()) setQuotaHint(false)
@@ -148,17 +207,17 @@ export function SessionModelPicker(props: {
     )
   }
 
-  function select(model: ModelSelection | undefined) {
+  function select(model: ModelSelection | undefined, pinned?: string) {
     if (props.sideChat?.locked) return
     const kept =
       model !== undefined &&
-      props.initialModel !== undefined &&
-      model.providerID === props.initialModel.providerID &&
-      model.modelID === props.initialModel.modelID
+      initialModel() !== undefined &&
+      model.providerID === initialModel()?.providerID &&
+      model.modelID === initialModel()?.modelID
     const current = model?.providerID === state.model?.providerID && model?.modelID === state.model?.modelID
-    const variant = props.restoreRecent && model
-      ? restoreEffort(model, current ? state.variant : undefined, kept ? props.initialVariant : undefined)
-      : kept ? props.initialVariant : undefined
+    const variant = pinned ?? (props.restoreRecent && model
+      ? restoreEffort(model, current ? state.variant : undefined, kept ? initialVariant() : undefined)
+      : kept ? initialVariant() : undefined)
     setState({ model: model && { ...model }, variant })
     if (model && recentKey && !props.sideChat) {
       const next = recordRecentModel(state.recent, model)
@@ -173,8 +232,46 @@ export function SessionModelPicker(props: {
     if (!steps().length) picker.close(true)
   }
 
+  type Preset = ModelSelection & { variant: string }
+  const presetKey = props.serverKey && !props.sideChat ? "RedCode.gui-v2.model-presets:" + props.serverKey : undefined
+  function readPresets(): Preset[] {
+    if (!presetKey) return []
+    try {
+      const rows = JSON.parse(localStorage.getItem(presetKey) ?? "[]")
+      return Array.isArray(rows) ? rows.filter((row) => typeof row?.providerID === "string" &&
+        typeof row.modelID === "string" && typeof row.variant === "string").slice(0, 2) : []
+    } catch { return [] }
+  }
+  const [presets, setPresets] = createSignal(readPresets())
+  const selected = (row: Preset) => !!state.model && modelKey(row) === modelKey(state.model) &&
+    row.variant === (state.variant ?? "default")
+  const presetName = (row: Preset) => modelWithEffort(row.providerID + " / " + row.modelID, row.variant)
+  const other = () => presets().find((row) => !selected(row))
+  const valid = (row: Preset) => state.models.some((model) =>
+    model.providerID === row.providerID && model.id === row.modelID &&
+    (row.variant === "default" || model.variants.includes(row.variant)))
+  function togglePreset() {
+    if (!state.model || !presetKey) return
+    const entry = { ...state.model, variant: state.variant ?? "default" }
+    if (!valid(entry) && !presets().some(selected)) return
+    const rows = presets().some(selected) ? presets().filter((row) => !selected(row)) :
+      [entry, ...presets()].slice(0, 2)
+    setPresets(rows)
+    try { localStorage.setItem(presetKey, JSON.stringify(rows)) } catch { /* In-memory for this picker. */ }
+  }
+  async function swap(row: Preset) {
+    await load()
+    if (controller.signal.aborted) return
+    if (!valid(row)) { picker.show(); return }
+    select({ providerID: row.providerID, modelID: row.modelID }, row.variant)
+    picker.close(true)
+  }
+
+  let previousEffort: { model: string; value: string } | undefined
   function setEffort(value: string) {
     if (!state.model || props.sideChat?.locked) return
+    if (state.variant && state.variant !== value && steps().includes(state.variant))
+      previousEffort = { model: modelKey(state.model), value: state.variant }
     setState("variant", value)
     if (props.restoreRecent) {
       const key = modelKey(state.model)
@@ -190,12 +287,26 @@ export function SessionModelPicker(props: {
     props.onSelect({ ...state.model }, value)
   }
 
+  async function changeEffort(recent: boolean) {
+    const model = state.model
+    if (!model || props.sideChat?.locked) return
+    await load()
+    if (controller.signal.aborted || !picker.active() || state.model !== model || steps().length < 2) return
+    const last = previousEffort?.model === modelKey(model) ? previousEffort.value : undefined
+    const options = steps()
+    const next = recent && last && options.includes(last) ? last :
+      options[(selectedEffortIndex(options, state.variant) + 1) % options.length]
+    if (next) setEffort(next)
+  }
+  bindShortcut(cycleEffortKey, () => picker.active() ? void changeEffort(false) : false)
+  bindShortcut(lastEffortKey, () => picker.active() ? void changeEffort(true) : false)
+
   // 设置弹层由 V2 外壳提供；这里只发同窗口事件，不让模型选择器自己承载设置实现。
   function openSettings(section: "models" | "providers", action?: "connect") {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("gui-v2:settings", { detail: action ? { section, action } : { section } }))
     }
-    picker.close(true)
+    picker.close()
   }
 
   // The last sent model lives on the session row. A later pick in Code or another
@@ -209,15 +320,15 @@ export function SessionModelPicker(props: {
   }
 
   // History is a preference, not a prerequisite for picking a model or sending.
-  const firstSend = props.recentCompanionID && !state.model ? Promise.withResolvers<undefined>() : undefined
+  const firstSend = companionID() && !state.model ? Promise.withResolvers<undefined>() : undefined
   async function load() {
     if (state.status === "loading" || state.status === "ready") return
     const generation = ++catalogGeneration
     const stale = () => controller.signal.aborted || generation !== catalogGeneration
     setState("status", "loading")
     try {
-      const history = props.recentCompanionID && !state.model
-        ? lastChatModel(props.recentCompanionID).catch(() => undefined)
+      const history = companionID() && !state.model
+        ? lastChatModel(companionID()!).catch(() => undefined)
         : undefined
       const { providers, models, defaults } = await readModelCatalog(props.client, props.directory, controller.signal)
       if (stale()) return
@@ -310,7 +421,7 @@ export function SessionModelPicker(props: {
         data-slot={props.sideChat ? "side-chat-model" : undefined}
         aria-disabled={props.sideChat?.locked}
         onClick={(event) => { if (props.sideChat?.locked) event.preventDefault() }}
-        data-v2-tooltip={props.sideChat && state.model ? label() + " · " + quotaProviderName() : undefined}
+        data-v2-tooltip={shortcutTooltip(props.sideChat && state.model ? label() + " · " + quotaProviderName() : t("reader.model"), chooseModelKey)}
         aria-label={`${t("reader.model")}: ${modelWithEffort(label(), state.variant)}`}
         onMouseEnter={() => {
           setQuotaHint(true)
@@ -359,7 +470,7 @@ export function SessionModelPicker(props: {
                   currentModel={() => state.model}
                   onModelSelect={select}
                   inlineProviders={!!props.sideChat}
-                  searchLabel={props.sideChat?.search}
+                  searchLabel={props.sideChat?.search ?? sessionModelT("find")}
                   onReset={props.restoreRecent || props.sideChat ? undefined : () => select(undefined)}
                   onManage={() => openSettings("models")}
                   onConnect={() => openSettings("providers", "connect")}
@@ -372,6 +483,18 @@ export function SessionModelPicker(props: {
                   onEffortReset={() => setEffort("default")}
                   labels={pickerLabels}
                 >
+                  <Show when={presetKey && state.model}>
+                    <div class="gui-v2-model-pins">
+                      <button type="button" data-action="pin-model" aria-pressed={presets().some(selected)} onClick={togglePreset}>
+                        {presets().some(selected) ? "★ " + sessionModelT("unpin") : "☆ " + sessionModelT("pin")}
+                      </button>
+                      <For each={presets()}>{(row) => (
+                        <button type="button" disabled={!valid(row)} onClick={() => void swap(row)} title={presetName(row)}>
+                          {presetName(row)}
+                        </button>
+                      )}</For>
+                    </div>
+                  </Show>
                   <ModelQuotaPanel title={quotaTitle()} quotas={entries()} />
                 </ModelEffortPickerView>
               </Show>
@@ -380,6 +503,12 @@ export function SessionModelPicker(props: {
         </Capsule>
       </Show>
     </details>
+    <Show when={other()}>{(row) => (
+      <button type="button" class="gui-v2-model-swap" data-action="swap-model"
+        aria-label={sessionModelT("swap", { name: presetName(row()) })}
+        data-v2-tooltip={sessionModelT("swap", { name: presetName(row()) })}
+        onClick={() => void swap(row())}>⇄</button>
+    )}</Show>
     <Show when={!props.sideChat && quotaHint() && !picker.open()}>
       <div class="gui-v2-model-quota-hint" role="tooltip">
         <ModelQuotaPanel title={quotaTitle()} quotas={entries()} />
@@ -402,6 +531,12 @@ export function SessionAgentPicker(props: {
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   const picker = pickerLayer(load)
+  bindShortcut(chooseModeKey, () => {
+    if (!picker.active()) return false
+    picker.show()
+    if (state.status === "ready") picker.focusWhenReady()
+  })
+  createEffect(() => { if (state.status === "ready") picker.focusWhenReady() })
   const currentAgent = () => props.agent || "redmind"
   const name = () =>
     state.agents.find((row) => row.name === currentAgent())?.displayName ||
@@ -436,7 +571,7 @@ export function SessionAgentPicker(props: {
       onToggle={picker.onToggle}
       onKeyDown={picker.onKeyDown}
     >
-      <summary data-action="choose-agent" aria-label={`${t("reader.agent")}: ${name()}`}>
+      <summary data-action="choose-agent" data-v2-tooltip={shortcutTooltip(t("reader.agent"), chooseModeKey)} aria-label={`${t("reader.agent")}: ${name()}`}>
         <Icon name="sliders" />
         <span class="gui-v2-model-name">{name()}</span>
       </summary>

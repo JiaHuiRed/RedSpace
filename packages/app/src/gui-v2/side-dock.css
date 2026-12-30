@@ -203,3 +203,32 @@
   box-shadow: var(--v2-elevation-floating);
   font-size: var(--v2-type-ui);
 }
+
+.daily-toggle { gap: 0; border-radius: 8px; background: var(--v2-surface-panel); }
+.daily-toggle > button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  padding: 4px 6px;
+  min-height: 28px;
+  border: 0;
+  background: transparent;
+  border-radius: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.daily-toggle > button:hover { background: var(--v2-border-border-muted); }
+.gui-v2-side-inbox {
+  width: min(92vw, 370px);
+  max-height: 70dvh;
+  padding: 14px;
+  border-radius: var(--v2-radius-panel);
+  background: var(--v2-surface-panel);
+  color: var(--v2-text-text-base);
+  backdrop-filter: blur(28px);
+}
+.gui-v2-side-inbox header { display: flex; align-items: center; justify-content: space-between; }
+.gui-v2-side-inbox > button { width: 100%; margin-block-start: 6px; white-space: normal; overflow-wrap: anywhere; }
+@media (min-width: 701px) {
+  .daily-toggle:has([data-action=dock-daily-avatar]) [data-action=daily-toggle] > :not(span) { display: none; }
+}

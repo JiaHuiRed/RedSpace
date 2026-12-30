@@ -901,3 +901,18 @@ button.gui-v2-review-gutter:is(:hover, :focus-visible),
 .reader-recent-checks button:hover {
   text-decoration: underline;
 }
+
+.gui-v2-file-quick { padding: 4px 2px; display: grid; grid-template-columns: minmax(0, 1fr); }
+.gui-v2-file-quick input {
+  width: 100%;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 8px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-background-bg-base);
+  color: var(--v2-text-text-base);
+  font: inherit;
+}
+.gui-v2-file-quick small { padding: 6px; color: var(--v2-text-text-muted); }

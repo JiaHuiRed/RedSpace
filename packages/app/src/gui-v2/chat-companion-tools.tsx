@@ -39,11 +39,11 @@ export function ChatCompanionTools(props: ChatCompanionToolsProps) {
         type="button"
         class="gui-v2-chat-tools-trigger"
         data-action="chat-companion-tools"
-        aria-label={t("menu.label")}
-        data-v2-tooltip={t("menu.label")}
-        aria-haspopup="menu"
-        aria-expanded={open()}
-        onClick={() => setOpen((value) => !value)}
+        aria-label={t(relayAvailable() ? "menu.label" : "dreams.title")}
+        data-v2-tooltip={t(relayAvailable() ? "menu.label" : "dreams.title")}
+        aria-haspopup={relayAvailable() ? "menu" : "dialog"}
+        aria-expanded={relayAvailable() ? open() : dreams()}
+        onClick={() => relayAvailable() ? setOpen((value) => !value) : setDreams(true)}
       >
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           stroke-width="1.65" stroke-linejoin="round" aria-hidden="true">
@@ -51,7 +51,7 @@ export function ChatCompanionTools(props: ChatCompanionToolsProps) {
           <path d="m17 2 1 3 3 1-3 1-1 3-1-3-3-1 3-1Z" />
         </svg>
       </button>
-      <Show when={open()}>
+      <Show when={open() && relayAvailable()}>
         <div class="gui-v2-chat-tools-menu" role="menu">
           <Show when={relayAvailable()}>
             <button

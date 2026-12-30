@@ -517,6 +517,8 @@ export function WorkbenchHome(props: {
             {(owner) => (
               <aside class="workbench-home-usage" aria-label={copy.usage}>
                 <WorkbenchUsage
+                  serverKey={props.serverKey}
+                  projectID={owner().id}
                   client={props.client}
                   directory={target()?.directory ?? owner().directory}
                   locale={guiV2Locale}

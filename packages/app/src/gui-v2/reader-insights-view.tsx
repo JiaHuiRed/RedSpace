@@ -39,7 +39,7 @@ import { readerText, type ReaderInsightsKey } from "./reader-insights.strings"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
 import { createSessionQuota, quotaRows, type SessionQuota } from "./session-quota"
 import { errorDetail } from "./session-error"
-import { SessionSearch, type SessionSearchLocate } from "./session-search"
+import { SessionSearch, type SessionSearchProps, type SessionSearchLocate } from "./session-search"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { createV2Tooltip } from "./v2-tooltip"
 import { guiV2Locale } from "./strings"
@@ -81,6 +81,7 @@ export type ReaderContextUsageProps = {
 }
 
 export type ReaderCapsulesProps = {
+  serverKey?: string
   titleRow?: HTMLElement
   sideChatOpen?: boolean
   dockFits?: boolean
@@ -95,12 +96,13 @@ export type ReaderCapsulesProps = {
   busy?: boolean
   onConstruction?: () => void
   /** Mounted lazily once; the reader must release heavy content while active() is false. */
-  renderReview?: (active: () => boolean) => JSX.Element
+  renderReview?: (active: () => boolean, preview: () => boolean) => JSX.Element
   reviewRequest?: object
   /** 跳转到已加载窗口中的某一轮；不传时退回 DOM 滚动。 */
   onJump?: (messageID: string) => void
   /** 轮次页的全会话搜索：传入后「轮次」标签顶部出现搜索面板，命中交给 reader 定位。 */
   onSearchHit?: SessionSearchLocate
+  onSearchPage?: SessionSearchProps["onPage"]
   /** 显式清除或提交新搜索时清掉正文旧高亮；窄窗自动收起不调用。 */
   onClearSearch?: () => void
 }
@@ -824,6 +826,8 @@ function ContextComposition(props: Pick<ReaderCapsulesProps, "client" | "directo
   )
 }
 
+// Keep navigation state only. A hidden narrow overlay must never reopen on return.
+const capsuleHistory = new Map<string, { tab: CapsuleTab; docked: boolean }>()
 type McpStatusLike = { status: string }
 type LspStatusLike = { id: string; name: string; status: string }
 
@@ -833,20 +837,32 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   const wide = () => (props.dockFits ?? wideViewport()) && !inspector?.isOpen?.() && !props.sideChatOpen
   const entryTip = createV2Tooltip({ label: () => readerText("capsules.open") })
   const collapseTip = createV2Tooltip({ label: () => readerText("capsules.close") })
-  const [tab, setTab] = createSignal<CapsuleTab>("context")
+  const key = props.serverKey && JSON.stringify([props.serverKey, props.directory, props.sessionID])
+  const previous = key ? capsuleHistory.get(key) : undefined
+  const [tab, setTab] = createSignal<CapsuleTab>(previous?.tab ?? "context")
   // The compact overlay has its own toggle. Resizing the reading area preserves the wide layout preference.
-  const [docked, setDocked] = createSignal(true)
+  const [docked, setDocked] = createSignal(previous?.docked ?? true)
+  createEffect(() => {
+    if (!key) return
+    capsuleHistory.delete(key)
+    capsuleHistory.set(key, { tab: tab(), docked: docked() })
+    if (capsuleHistory.size > 100) capsuleHistory.delete(capsuleHistory.keys().next().value!)
+  })
   const [overlay, setOverlay] = createSignal(false)
   const open = () => wide() ? docked() : overlay()
   const setOpen = (value: boolean) => wide() ? setDocked(value) : setOverlay(value)
   createEffect(on([wide, () => props.sideChatOpen, () => inspector?.isOpen?.()], () => setOverlay(false), { defer: true }))
   const [reviewVisited, setReviewVisited] = createSignal(false)
+  let explicitReview = false
   const reviewActive = () => open() && tab() === "review"
-  createEffect(() => { if (reviewActive()) setReviewVisited(true) })
+  createEffect(() => {
+    if (reviewActive()) setReviewVisited(true)
+    else explicitReview = false
+  })
   // Own the review component outside the conditional tab DOM. Closing the
   // capsule releases its content via active(), while its bounded reading cache
   // and selection survive both closing the capsule and visiting another tab.
-  const reviewContent = createMemo(() => reviewVisited() ? props.renderReview?.(reviewActive) : undefined)
+  const reviewContent = createMemo(() => reviewVisited() ? props.renderReview?.(reviewActive, () => explicitReview) : undefined)
   createEffect(on(() => props.reviewRequest, (request) => {
     if (!request) return
     setTab("review")
@@ -1049,6 +1065,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
   })
 
   function selectTab(next: CapsuleTab) {
+    explicitReview = next === "review"
     setTab(next)
     if (next === "plan") void loadPlan()
     if (next === "status") void loadStatus()
@@ -1309,6 +1326,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
               if (located && !wide()) setOpen(false)
               return located
             }}
+            onPage={props.onSearchPage}
             onClear={props.onClearSearch}
           />
         )}

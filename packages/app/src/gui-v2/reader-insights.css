@@ -128,7 +128,8 @@
   position: relative;
 }
 
-.session-reader-background > .reader-accessory-button {
+.reader-background-trigger {
+  display: flex;
   position: relative;
 }
 
@@ -159,6 +160,10 @@
 
 .reader-background-count {
   position: absolute;
+  border: 0;
+  cursor: pointer;
+  min-width: 19px;
+  min-height: 19px;
   top: -4px;
   inset-inline-end: -3px;
   padding: 0 3px;

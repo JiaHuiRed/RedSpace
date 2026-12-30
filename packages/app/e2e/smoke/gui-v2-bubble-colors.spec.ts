@@ -123,3 +123,53 @@ test("Chat uses fixed blue and pink bubbles; Code only gives the user a blue bub
   const available = (await page.locator(".gui-v2-panes").boundingBox())!.width
   expect((await dock.boundingBox())!.width).toBeCloseTo(available * 0.36, 0)
 })
+
+test("long patch paths wrap inside daily side chat at narrow, regular and split widths", async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  const friend = { id: "qiuqiu", name: "秋秋", directory: fixture.directory }
+  const id = "ses_daily_paths"
+  const today = { ...fixture.sessions[0]!, id, mode: "chat", companionID: friend.id,
+    time: { created: Date.now(), updated: Date.now() } }
+  const path = "companions/qiuqiu/workspace/2026/" + "yearEndSummary".repeat(7) + ".md"
+  const title = "Success. Updated the following files: M " + path
+  const [user, assistant] = fixture.messages[fixture.sourceID]!
+  await mockRedCodeServer(page, {
+    ...fixture, sessions: [today, ...fixture.sessions],
+    pageMessages: (sessionID) => sessionID !== id ? { items: [] } : { items: [
+      { info: { ...user!.info, sessionID }, parts: [{ ...user!.parts[0]!, sessionID, text: "检查这份文件" }] },
+      { info: { ...assistant!.info, sessionID }, parts: [{
+        type: "tool", tool: "apply_patch", id: "prt_path", sessionID, messageID: assistant!.info.id, callID: "patch",
+        state: { status: "completed", title, input: { filePath: path }, output: title, metadata: {}, time: { start: 1, end: 2 } },
+      }] },
+    ] },
+  })
+  await page.route((url) => url.pathname === "/companion", (r) => r.fulfill({ json: [friend] }))
+  await page.setViewportSize({ width: 1680, height: 960 })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await page.locator("[data-action=daily-toggle]").click()
+  const dock = page.locator("#daily-dock")
+  const bubble = dock.locator('[data-role="assistant"] > .session-reader-row-body')
+  const header = bubble.locator(".session-reader-tool-title")
+  await expect(header).toHaveText(title)
+  const check = async (label: string) => {
+    if (process.env.REDCODE_E2E_CAPTURE_BUBBLES) await dock.screenshot({ path: info.outputPath(label + ".png") })
+    expect(await bubble.evaluate((el) => {
+      const text = el.querySelector<HTMLElement>(".session-reader-tool-title")!
+      return Math.max(el.scrollWidth - el.clientWidth, text.scrollWidth - text.clientWidth,
+        text.getBoundingClientRect().right - el.getBoundingClientRect().right)
+    })).toBeLessThanOrEqual(1)
+  }
+  await check("paths")
+  await dock.locator("[data-action=dock-split]").click()
+  await expect(dock).toHaveAttribute("data-split", "true")
+  await check("paths-split")
+  await header.click()
+  await expect(bubble.locator(".session-reader-fold-body")).toContainText(path)
+  await check("paths-expanded")
+  await page.setViewportSize({ width: 390, height: 740 })
+  await page.emulateMedia({ colorScheme: "light" })
+  await expect(dock).not.toHaveAttribute("data-split", "true")
+  await check("paths-narrow")
+  await header.click()
+  await check("paths-narrow-collapsed")
+})

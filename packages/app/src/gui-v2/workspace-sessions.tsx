@@ -453,7 +453,14 @@ export function WorkspaceSessions(props: {
         </nav></Show>
         <div class="gui-v2-title-row" ref={titleRow}>
           <Show when={props.onDailySession} fallback={
-            <h1 class="gui-v2-title">
+            <h1 class="gui-v2-title" tabIndex={session() && props.mode === "code" ? 0 : undefined}
+              onKeyDown={(event) => {
+                if (event.key !== "F2" || event.isComposing || event.repeat || event.defaultPrevented) return
+                const rename = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>("[data-action=rename-current]")
+                if (!rename) return
+                event.preventDefault()
+                rename.click()
+              }}>
               {titleValue() || (draftMode() ? t("sessions.new") : props.sessionID ? t("sessions.session") : t("sessions.recent"))}
             </h1>
           }>
@@ -473,6 +480,7 @@ export function WorkspaceSessions(props: {
             {(row) => (
               <>
                 <SessionMenu
+                  quickRename={props.mode === "code" && !props.onDailySession}
                   client={props.client}
                   serverUrl={props.serverUrl}
                   directory={row.directory}

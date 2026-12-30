@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import type { OpencodeClient, SessionUsageResponse } from "@redcode-ai/sdk/v2/client"
+import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { USD_TO_CNY } from "@redcode-ai/core/currency"
 import { sumCostCNY, todayCostCNY, type CurrencyDirectory } from "./workbench-home-data"
@@ -146,6 +147,26 @@ test("range buttons request the same all / 30d / 7d buckets as V1", async () => 
 
   document.querySelector<HTMLButtonElement>('[data-usage-range="7d"]')!.click()
   await waitFor(() => calls.usage.some((call) => call.range === "7d"), "7d request")
+})
+
+test("presentation follows server and project while response data is read again", async () => {
+  const { client, calls } = createUsageClient({ usage: usageData() })
+  const [server, setServer] = createSignal("first")
+  const [project, setProject] = createSignal("A")
+  cleanups.push(render(() => <WorkbenchUsage serverKey={server()} projectID={project()} client={client}
+    directory={directory} locale="en" />, document.body))
+  const models = () => document.querySelector<HTMLButtonElement>('[data-usage-tab="models"]')!
+  models().click()
+  document.querySelector<HTMLButtonElement>('[data-usage-range="7d"]')!.click()
+  setProject("B")
+  expect(models().getAttribute("aria-selected")).toBe("false")
+  setProject("A")
+  expect(models().getAttribute("aria-selected")).toBe("true")
+  setServer("second")
+  expect(models().getAttribute("aria-selected")).toBe("false")
+  expect(calls.usage.at(-1)?.range).toBe("all")
+  setServer("first")
+  expect(calls.usage.at(-1)?.range).toBe("7d")
 })
 
 test("today uses server dates and model currency, including billed zero-output requests", () => {

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test"
 import { openV2RailTool } from "../utils/v2-rail"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { apiPath, json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
 function silentWav(seconds: number) {
@@ -27,6 +27,9 @@ test("a local song keeps playing through session and Chat views while the island
   page,
 }, info) => {
   await page.emulateMedia({ colorScheme: "light" })
+  await page.addInitScript(() => localStorage.setItem("settings.v3", JSON.stringify({
+    keybinds: { "v2.musicToggle": "mod+alt+b", "v2.musicNext": "mod+alt+v", "v2.musicPrev": "mod+alt+g" },
+  })))
   const folder = info.outputPath("Local music")
   await mkdir(join(folder, "Disc 1"), { recursive: true })
   const wav = silentWav(24)
@@ -40,6 +43,9 @@ test("a local song keeps playing through session and Chat views while the island
     writeFile(join(folder, "Disc 1", "02 Space.wav"), wav),
   ])
   await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(apiPath("/companion"), (route) => json(route, [
+    { id: "music_guest", name: "Music guest", directory: "D:/test/companions/music" },
+  ]))
   await page.goto("/v2.html#code")
   const island = page.locator(".gui-v2-header .workbench-island"),
     caption = island.locator("[data-slot=music-caption]")
@@ -74,7 +80,12 @@ test("a local song keeps playing through session and Chat views while the island
   await openV2RailTool(page, "music")
   await expect(island.locator("[data-island-tab=idle]")).toBeVisible()
   await expect(caption).toHaveCount(0)
-  await page.locator(".gui-v2-rail [data-mode=chat]").click()
+  await page.keyboard.press("Control+Alt+b")
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true)
+  await page.keyboard.press("Control+Alt+b")
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(false)
+  await expect(island.locator("[data-island-tab=idle]")).toBeVisible()
+  await page.locator('[data-rail-owner="music_guest"]').click()
   await expect(page.locator("main")).toHaveAttribute("data-workspace", "chat")
   expect(await audio.evaluate((el: HTMLAudioElement) => [el.currentSrc, el.paused, el.currentTime >= 12])).toEqual([
     src,
@@ -112,7 +123,8 @@ test("a local song keeps playing through session and Chat views while the island
   await expect.poll(clock).toBeGreaterThan(0)
   await action("play").click()
   await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true)
-  await page.locator(".gui-v2-rail [data-mode=code]").click()
+  await page.locator('[data-rail-owner="' + fixture.project.id + '"]').click()
+  await expect(page.locator("main")).toHaveAttribute("data-workspace", "code")
   await expect(caption).toHaveText("02 Space")
   await openV2RailTool(page, "browser")
   await expect(page.locator("[data-component=html-preview-pane]")).toBeVisible()

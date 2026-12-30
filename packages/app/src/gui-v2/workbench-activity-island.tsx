@@ -15,7 +15,7 @@ import { IslandCompanions, IslandPortrait, type IslandActivity } from "./island-
 import { Envelope, MailDialog } from "@/pet/post-office"
 import { ReaderActivityContext, useCompanionGuests } from "./workspace-pet"
 import { createV2Tooltip } from "./v2-tooltip"
-import { isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
+import { bindShortcut, prevSessionKey, nextSessionKey, prevUnreadKey, nextUnreadKey, isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
 import "./workbench-activity-island.css"
 
 const collections = ["working", "idle", "archived"] as const
@@ -46,8 +46,8 @@ export type IslandSessions = {
   onToggle: (session: Session, archived: boolean) => Promise<void>
 }
 
-export type IslandApproval = { id: string; href: string; sessionID: string; title: string; historical?: boolean }
-type Tab = Collection | "music" | "approvals" | "clipboard"
+export type IslandApproval = { id: string; href: string; sessionID: string; title: string; historical?: boolean; project?: string; kind?: "approval" | "question" }
+type Tab = Collection | "completed" | "music" | "approvals" | "clipboard"
 type Notice = { kind: "complete" | "approval"; title: string }
 const noticeDuration = 2800
 
@@ -59,7 +59,7 @@ export function ActivityIsland(props: {
   mode?: "code" | "chat"
   approvals?: readonly IslandApproval[]
   currentSessionID?: string
-  reply?: Pick<Session, "title">
+  reply?: Pick<Session, "title"> & { href?: string; sessionID?: string }
 }) {
   const guests = useCompanionGuests()
   const marks = sessionMarks(
@@ -68,15 +68,55 @@ export function ActivityIsland(props: {
   )
   const reader = useContext(ReaderActivityContext)
   const sessions = () => props.sessions!
+  const [visit, setVisit] = createSignal<{
+    model: IslandSessions; href: string; step: number; unread: boolean
+  }>()
+  function cycle(step: number, unread = false) {
+    const model = props.sessions
+    if (!model || open() || document.querySelector('[data-slot="composer-completion"]')) return false
+    model.onBrowse()
+    setVisit({ model, href: location.hash, step, unread })
+  }
+  bindShortcut(prevSessionKey, () => cycle(-1))
+  bindShortcut(nextSessionKey, () => cycle(1))
+  bindShortcut(prevUnreadKey, () => cycle(-1, true))
+  bindShortcut(nextUnreadKey, () => cycle(1, true))
+  createEffect(() => {
+    const move = visit()
+    if (!move) return
+    const model = move.model
+    if (model !== props.sessions || location.hash !== move.href) return void setVisit(undefined)
+    const phase = model.phaseFor("working")
+    if (phase === "unloaded" || phase === "loading") return
+    setVisit(undefined)
+    if (phase !== "ready" || !document.hasFocus()) return
+    const rows = [...(model.pendingRows?.() ?? []), ...(["working", "idle"] as const).flatMap((group) => {
+      const list = model.rowsFor(group)
+      return [...list.filter((r) => marks.get(r.id)?.pinned), ...list.filter((r) => !marks.get(r.id)?.pinned)]
+    })]
+    const start = rows.findIndex((row) => row.id === props.currentSessionID)
+    const origin = start < 0 && move.step < 0 ? 0 : start
+    for (let i = 1; i <= rows.length; i++) {
+      const row = rows[(origin + move.step * i + rows.length) % rows.length]!
+      if (row.id === props.currentSessionID || (move.unread && !marks.get(row.id)?.unread)) continue
+      location.hash = workspaceHref(props.mode ?? "code", model.projectID, row.id)
+      return
+    }
+  })
   const musicMode = () =>
     !!props.music && (props.music.state.view ?? (props.mode === "chat" ? "music" : "sessions")) === "music"
   let modeButton: HTMLButtonElement | undefined
   const labels = workbenchLabels(guiV2Locale)
   const panelID = createUniqueId()
-  const approvalLabel = { zh: "待授权", en: "Awaiting approval" }[guiV2Locale]
+  const approvalLabel = () => approvals().some((row) => row.kind === "question")
+    ? (guiV2Locale === "zh" ? "待处理" : "Pending requests")
+    : (guiV2Locale === "zh" ? "待授权" : "Awaiting approval")
   const pendingLabel = { zh: "状态同步中", en: "Syncing status" }[guiV2Locale]
   const [open, setOpen] = createSignal<Tab>()
   const [mail, setMail] = createSignal(false)
+  type Completion = { title: string; href: string; sessionID: string }
+  const [completed, setCompleted] = createSignal<Completion[]>([])
+  const [hovered, setHovered] = createSignal(false)
   const [notice, setNotice] = createSignal<Notice>()
   const readerActions = useReaderActions()
   const [query, setQuery] = createSignal("")
@@ -98,17 +138,18 @@ export function ActivityIsland(props: {
   })
 
   const label = (group: Tab) =>
-    group === "clipboard" ? clipboardLabels.title : group === "approvals" ? approvalLabel : group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
+    group === "completed" ? t("desktop.notify.complete") : group === "clipboard" ? clipboardLabels.title : group === "approvals" ? approvalLabel() : group === "music" ? musicLabels.music : group === "archived" ? labels.archiveTab : labels[group]
   // Keep current-session requests in the subscription. They become visible on navigation
   // without being treated as new events or reopening a dismissed panel.
   const approvals = createMemo(() => (props.approvals ?? []).filter((row) => row.sessionID !== props.currentSessionID))
   const approvalSessions = createMemo(() => {
-    const seen = new Set<string>()
-    return approvals().filter((row) => {
-      if (seen.size >= 40 || seen.has(row.href)) return false
-      seen.add(row.href)
-      return true
-    })
+    const targets = new Map<string, IslandApproval & { reasons: Set<string> }>()
+    for (const row of approvals()) {
+      const target = targets.get(row.href) ?? { ...row, reasons: new Set<string>() }
+      target.reasons.add(t(row.kind === "question" ? "desktop.notify.question" : "desktop.notify.approval"))
+      targets.set(row.href, target)
+    }
+    return [...targets.values()]
   })
   const needsInput = createMemo(() => props.sessions?.rowsFor("working").some((row) => sessions().waitingLabel(row.id)))
   const activity = createMemo<IslandActivity>(() => {
@@ -123,7 +164,7 @@ export function ActivityIsland(props: {
   })
   const groups = createMemo<readonly Collection[]>(() => {
     const group = open()
-    return !group || group === "music" || group === "approvals" || group === "clipboard" || !props.sessions ? [] : needle() ? collections : [group]
+    return !group || group === "completed" || group === "music" || group === "approvals" || group === "clipboard" || !props.sessions ? [] : needle() ? collections : [group]
   })
   const pendingRows = createMemo(() => {
     if (!groups().length || (open() === "archived" && !needle())) return []
@@ -227,13 +268,23 @@ export function ActivityIsland(props: {
     if (!count && open() === "approvals") close(root?.contains(document.activeElement))
     if (!count && notice()?.kind === "approval") setNotice(undefined)
   }))
-  createEffect(on(notice, (value) => {
-    if (!value) return
+  createEffect(on([notice, hovered], ([value, over]) => {
+    if (!value || (over && value.kind === "complete")) return
     const timer = setTimeout(() => setNotice(undefined), noticeDuration)
     onCleanup(() => clearTimeout(timer))
   }))
   createEffect(on(() => props.reply, (reply) => {
-    if (!reply || open() === "approvals" || notice()?.kind === "approval") return
+    if (!reply) {
+      setCompleted([])
+      if (notice()?.kind === "complete") setNotice(undefined)
+      return
+    }
+    if (reply.href && reply.sessionID && reply.sessionID !== props.currentSessionID) {
+      const item = { href: reply.href, sessionID: reply.sessionID, title: sessionDisplayTitle(reply.title) }
+      setCompleted((list) => [item, ...list.filter((row) => row.href !== item.href)].slice(0, 24))
+    }
+    if (open() === "approvals" || notice()?.kind === "approval") return
+    if (reply.sessionID && reply.sessionID === props.currentSessionID && completed().length) return
     setNotice({ kind: "complete", title: sessionDisplayTitle(reply.title) })
   }, { defer: true }))
   createEffect(on(
@@ -258,6 +309,20 @@ export function ActivityIsland(props: {
       scheduleClose(noticeDuration)
     },
   ))
+  createEffect(on(() => props.currentSessionID, (id) => {
+    if (id) setCompleted((list) => list.filter((row) => row.sessionID !== id))
+  }))
+  function openCompletion() {
+    const rows = completed()
+    if (rows.length > 1) {
+      show("completed")
+      pinned = "completed"
+      firstResult()?.focus()
+      return
+    }
+    close()
+    if (rows[0]) location.hash = rows[0].href
+  }
   const firstResult = () => panel?.querySelector<HTMLAnchorElement>(".workbench-island-row a")
   const firstPageAction = () => panel?.querySelector<HTMLButtonElement>('[data-action="island-load-more"]')
   function PageAction(props: { group: Collection }) {
@@ -307,7 +372,7 @@ export function ActivityIsland(props: {
       if (props.sessions && props.music?.state.view === "sessions") sessions().onBrowse()
       return
     }
-    if (group === "approvals") return
+    if (group === "approvals" || group === "completed") return
     if (group === "clipboard") { void props.clipboard?.load(); return }
     if (group === "music") {
       void props.music?.load()
@@ -340,7 +405,7 @@ export function ActivityIsland(props: {
     const active = document.activeElement
     if (active instanceof HTMLElement && active !== document.body && !root.contains(active)) returnTo = active
     if (musicMode()) props.music?.setView("sessions")
-    show(open() === "music" || open() === "approvals" || open() === "clipboard" ? "working" : (open() ?? "working"))
+    show(open() === "completed" || open() === "music" || open() === "approvals" || open() === "clipboard" ? "working" : (open() ?? "working"))
     if (query !== undefined) setQuery(query)
     search?.focus({ preventScroll: true })
     search?.select()
@@ -436,9 +501,11 @@ export function ActivityIsland(props: {
       }}
       onPointerEnter={() => {
         cancelClose()
-        setNotice(undefined)
+        setHovered(true)
+        if (notice()?.kind === "approval") setNotice(undefined)
       }}
       onPointerLeave={(event) => {
+        setHovered(false)
         if (event.pointerType !== "touch" && open() && !pinned) scheduleClose(320)
       }}
       onFocusOut={(event) => {
@@ -466,17 +533,30 @@ export function ActivityIsland(props: {
             </Show>
           </Show>
         </button>
+        <Show when={completed().length && !notice() && open() !== "completed"}>
+          <button type="button" data-action="island-completed" onClick={openCompletion}
+            aria-label={t("desktop.notify.complete") + " " + completed().length}
+            data-v2-tooltip={t("desktop.notify.complete")}>
+            <Icon name="check" size="small" /><b>{completed().length}</b>
+          </button>
+        </Show>
         <Show when={approvals().length}>
           <button
             type="button"
             data-island-tab="approvals"
-            aria-label={approvalLabel + " " + approvals().length}
-            data-v2-tooltip={approvalLabel}
+            aria-label={approvalLabel() + " " + approvals().length}
+            data-v2-tooltip={approvalLabel()}
             data-pending=""
             ref={(node) => triggers.set("approvals", node)}
             aria-expanded={open() === "approvals"}
             aria-controls={open() === "approvals" ? panelID : undefined}
             onClick={() => {
+              const targets = approvalSessions()
+              if (targets.length === 1) {
+                close()
+                location.hash = targets[0]!.href
+                return
+              }
               if (open() === "approvals") return close()
               show("approvals")
               pinned = "approvals"
@@ -490,7 +570,7 @@ export function ActivityIsland(props: {
             }}
           >
             <Icon name="shield" size="small" />
-            <span class="island-tab-label">{approvalLabel}</span>
+            <span class="island-tab-label">{approvalLabel()}</span>
             <b>{approvals().length}</b>
           </button>
         </Show>
@@ -580,8 +660,12 @@ export function ActivityIsland(props: {
             <Show when={notice()}>
               {(message) => (
                 <>
-                  <Show when={message().kind === "complete"}><b>{t("desktop.notify.complete")}</b></Show>
-                  <span>{message().title}</span>
+                  <Show when={message().kind === "complete"} fallback={<span>{message().title}</span>}>
+                    <button type="button" data-action="open-completion" onClick={openCompletion}>
+                      <b>{t("desktop.notify.complete")}{completed().length > 1 ? " · " + completed().length : ""}</b>
+                      <span>{message().title}</span>
+                    </button>
+                  </Show>
                 </>
               )}
             </Show>
@@ -654,6 +738,19 @@ export function ActivityIsland(props: {
             </Show>
             <div class="island-pane">
               <Show when={selected() === "clipboard" && props.clipboard}>{(clipboard) => <IslandClipboardPanel clipboard={clipboard()} />}</Show>
+              <Show when={selected() === "completed"}>
+                <div class="workbench-island-results">
+                  <div class="workbench-island-list" data-collection="completed">
+                    <For each={completed()}>{(row) => (
+                      <div class="workbench-island-row" data-session-id={row.sessionID}>
+                        <a href={row.href} onClick={() => close()}>
+                          <span class="workbench-island-entry"><strong>{row.title}</strong></span>
+                        </a>
+                      </div>
+                    )}</For>
+                  </div>
+                </div>
+              </Show>
               <Show when={selected() === "approvals"}>
                 <div class="workbench-island-results">
                   <div class="workbench-island-list" data-collection="working">
@@ -665,7 +762,7 @@ export function ActivityIsland(props: {
                             <span class="workbench-island-entry">
                               <strong>{sessionDisplayTitle(approval.title)}</strong>
                               <small>
-                                <span data-slot="island-row-status">{t("desktop.notify.approval")}</span>
+                                <span data-slot="island-row-status">{[approval.project, ...approval.reasons].filter(Boolean).join(" · ")}</span>
                               </small>
                             </span>
                           </a>
@@ -676,9 +773,9 @@ export function ActivityIsland(props: {
                 </div>
               </Show>
               <Show
-                when={selected() !== "music" && selected() !== "approvals" && selected() !== "clipboard" && props.sessions}
+                when={selected() !== "completed" && selected() !== "music" && selected() !== "approvals" && selected() !== "clipboard" && props.sessions}
                 fallback={
-                  <Show when={selected() !== "approvals" && selected() !== "clipboard"}>
+                  <Show when={selected() !== "completed" && selected() !== "approvals" && selected() !== "clipboard"}>
                     <Show
                       when={selected() === "music" && props.music}
                       fallback={

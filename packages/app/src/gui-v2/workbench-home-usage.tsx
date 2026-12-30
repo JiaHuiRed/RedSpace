@@ -81,21 +81,39 @@ function normalizeUsage(usage: Usage): Usage {
 // 这里只接 V2 的取数边界，展示层与 V1 同一套数据函数，不挂 V1 Provider。
 export function WorkbenchUsage(props: {
   client: OpencodeClient
+  serverKey?: string
+  projectID?: string
   directory: string
   locale: GuiV2Locale
   onUnauthorized?: () => void
 }) {
   const labels = createMemo(() => workbenchLabels(props.locale))
   const formatter = createMemo(() => createSessionContextFormatter(intlLocale(props.locale)))
-  const [tab, setTab] = createSignal<"overview" | "models">("overview")
-  const [range, setRange] = createSignal<HomeUsageRange>("all")
+  type View = { tab: "overview" | "models"; range: HomeUsageRange }
+  const scope = () => "RedSpace.gui-v2.usage.view:" + JSON.stringify([props.serverKey, props.projectID ?? props.directory])
+  function readView(): View {
+    try {
+      const value = JSON.parse(localStorage.getItem(scope()) ?? "null")
+      if ((value?.tab === "models" || value?.tab === "overview") && HOME_USAGE_RANGES.includes(value.range))
+        return { tab: value.tab, range: value.range }
+    } catch { /* Ignore unavailable or corrupt local preferences. */ }
+    return { tab: "overview", range: "all" }
+  }
+  const [choice, setChoice] = createSignal(readView())
+  createEffect(on(scope, () => setChoice(readView()), { defer: true }))
+  function select(change: Partial<View>) {
+    const next = { ...choice(), ...change }
+    setChoice(next)
+    try { localStorage.setItem(scope(), JSON.stringify(next)) } catch { /* Keep the in-memory selection. */ }
+  }
+  const tab = createMemo(() => choice().tab)
+  const range = createMemo(() => choice().range)
   const [collapsed, setCollapsed] = createSignal(readHomeUsageCollapsed())
   const [usage, setUsage] = createSignal<Usage>()
   const [state, setState] = createSignal<UsageState>("loading")
   const [currencies, setCurrencies] = createSignal<Awaited<ReturnType<typeof loadCurrencyDirectory>>>()
   const [attempt, setAttempt] = createSignal(0)
   const [dark, setDark] = createSignal(isDark())
-  let loadedDirectory: string | undefined
 
   onMount(() => {
     const media = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : undefined
@@ -114,16 +132,14 @@ export function WorkbenchUsage(props: {
 
   createEffect(
     on(
-      [() => props.directory, range, collapsed, attempt, () => props.client],
+      [() => props.directory, range, collapsed, attempt, () => props.client, scope],
       ([directory]) => {
         const controller = new AbortController()
         onCleanup(() => controller.abort())
-        if (!directory) return
-        if (loadedDirectory !== directory) {
-          loadedDirectory = directory
-          setUsage(undefined)
-        }
+        // A previous server's snapshot must never remain visible under a new account or period.
+        setUsage(undefined)
         setState("loading")
+        if (!directory) return
         // 收起时只展示概览指标条，与 V1 的折叠摘要同口径取全量。
         const query = collapsed() ? "all" : range()
         void loadHomeUsage(props.client, directory, query, controller.signal).then(
@@ -264,7 +280,7 @@ export function WorkbenchUsage(props: {
                       role="tab"
                       aria-selected={tab() === option}
                       data-usage-tab={option}
-                      onClick={() => setTab(option)}
+                      onClick={() => select({ tab: option })}
                     >
                       {labels()[option]}
                     </button>
@@ -279,7 +295,7 @@ export function WorkbenchUsage(props: {
                         type="button"
                         aria-pressed={range() === option}
                         data-usage-range={option}
-                        onClick={() => setRange(option)}
+                        onClick={() => select({ range: option })}
                       >
                         {labels()[RANGE_LABEL[option]]}
                       </button>

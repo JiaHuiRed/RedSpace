@@ -6,6 +6,7 @@ import { Portal } from "solid-js/web"
 import { t } from "./strings"
 import { workspaceHref } from "./workspace-sessions"
 import { createV2Tooltip } from "./v2-tooltip"
+import { bindShortcut, switchTabKey } from "./workspace-shortcuts"
 import "./session-tabs.css"
 
 export type SessionTab = {
@@ -492,4 +493,65 @@ export function SessionTabs(props: {
       </Show>
     </nav>
   )
+}
+
+// Freeze the order while modifiers are down. Previewing a tab must never mark it read.
+export function RecentTabSwitcher(props: { tabs: readonly SessionTab[]; active?: string; server: string }) {
+  const [preview, setPreview] = createSignal<SessionTab>()
+  let order: SessionTab[] = []
+  let timer: ReturnType<typeof setTimeout>
+  function cancel() {
+    clearTimeout(timer)
+    order = []
+    setPreview(undefined)
+  }
+  createEffect(on([() => props.server, () => props.active], cancel))
+  let modifiers: string[] = []
+  bindShortcut(switchTabKey, (event) => {
+    if (!event) return false
+    modifiers = ["Control", "Alt", "Meta", "Shift"].filter((key) => event.getModifierState(key))
+    if (!order.length) {
+      order = props.tabs.filter((row) => key(row) !== props.active)
+        .reverse().sort((a, b) => (b.visit ?? 0) - (a.visit ?? 0))
+    }
+    if (!order.length) return false
+    const next = order.shift()!
+    order.push(next)
+    setPreview(next)
+    clearTimeout(timer)
+    timer = setTimeout(cancel, 12000)
+  })
+  createEffect(() => {
+    const target = preview()
+    if (!target) return
+    const release = (event: KeyboardEvent) => {
+      if (!modifiers.includes(event.key)) return
+      cancel()
+      if (document.hasFocus() && props.tabs.some((item) => key(item) === key(target))) {
+        location.hash = workspaceHref("code", target.ownerID, target.sessionID)
+      }
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return
+      event.preventDefault()
+      cancel()
+    }
+    window.addEventListener("keyup", release)
+    window.addEventListener("keydown", escape, true)
+    window.addEventListener("blur", cancel)
+    window.addEventListener("pointerdown", cancel)
+    onCleanup(() => {
+      window.removeEventListener("keyup", release)
+      window.removeEventListener("keydown", escape, true)
+      window.removeEventListener("blur", cancel)
+      window.removeEventListener("pointerdown", cancel)
+    })
+  })
+  onCleanup(() => clearTimeout(timer))
+  return <Show when={preview()}>{(tab) => (
+    <div class="gui-v2-recent-preview" role="status">
+      <strong>{tab().workspace} · {tab().title}</strong>
+      <small>{tab().directory}</small>
+    </div>
+  )}</Show>
 }

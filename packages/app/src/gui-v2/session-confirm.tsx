@@ -2,7 +2,7 @@ import { createUniqueId, onMount, type JSX } from "solid-js"
 import { guiV2Locale } from "./strings"
 
 export function SessionConfirm(props: {
-  action: "rewind" | "run-file" | "revise"
+  action: "rewind" | "run-file" | "revise" | "permission-scope"
   title: string
   children: JSX.Element
   confirm: string

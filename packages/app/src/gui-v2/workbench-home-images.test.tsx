@@ -146,6 +146,25 @@ test("an already loaded tile opens and reopens the original without rereading th
   expect(calls.read).toHaveLength(1)
 })
 
+test("next follows this strip only, reading the large file on demand and returning focus to its tile", async () => {
+  const { client, calls } = createImagesClient({
+    sessions: [session("ses_0", 1)],
+    transcripts: { ses_0: [imageMessage("m1", "img/large.png", IMAGE_AUTO_LIMIT + 1), imageMessage("m2", "img/a.png", 42)] },
+  })
+  mount(client)
+  openStrip()
+  await waitFor(() => !!tiles()[0]?.querySelector("img"))
+  document.querySelector<HTMLButtonElement>("[data-slot=home-image-tile]")!.click()
+  await waitFor(() => !!document.querySelector("dialog[open]"))
+  expect(calls.read).toHaveLength(1)
+  document.querySelector<HTMLButtonElement>("[data-action=next-image]")!.click()
+  await waitFor(() => document.querySelector("dialog[open]")?.getAttribute("aria-label") === "large.png")
+  expect(calls.read).toHaveLength(2)
+  document.querySelector<HTMLDialogElement>("dialog[open]")!.close()
+  await waitFor(() => !document.querySelector("dialog"))
+  expect(document.activeElement).toBe(tiles()[1])
+})
+
 test("a failed automatic read retries on the first click and opens the preview", async () => {
   const { client, calls } = createImagesClient({
     sessions: [session("ses_0", 1)],

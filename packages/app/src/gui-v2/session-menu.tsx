@@ -1,3 +1,4 @@
+import { Icon } from "@redcode-ai/ui/icon"
 import { isSessionChangeNotFound } from "@/context/session-changes"
 import { useReaderActions } from "./reader-actions"
 import { imeComposing, isImeKey } from "@redcode-ai/ui/hooks"
@@ -10,6 +11,7 @@ export function SessionMenu(props: {
   client: OpencodeClient
   directory: string
   serverUrl?: string
+  quickRename?: boolean
   session: Session
   onRenamed: (title: string) => void
   onDeleted: () => void
@@ -68,6 +70,22 @@ export function SessionMenu(props: {
       document.removeEventListener("keydown", escape)
     })
   })
+
+  function editTitle() {
+    if (busy()) return
+    setConfirmShare(false)
+    setConfirmDelete(false)
+    setError(undefined)
+    setDraft(props.session.title ?? "")
+    setOpen(true)
+    setRenaming(true)
+    queueMicrotask(() => {
+      const input = root?.querySelector<HTMLInputElement>("[data-slot=session-rename-input]")
+      if (!input?.isConnected) return
+      input.focus()
+      input.select()
+    })
+  }
 
   async function rename(event: Event) {
     event.preventDefault()
@@ -166,6 +184,13 @@ export function SessionMenu(props: {
 
   return (
     <div ref={root} class="gui-v2-session-menu" data-slot="session-menu">
+      <Show when={props.quickRename}>
+        <button type="button" class="gui-v2-session-menu-trigger" data-action="rename-current" disabled={!!busy()}
+          onFocus={() => { if (open()) close() }}
+          aria-label={t("session.rename")} data-v2-tooltip={t("session.rename") + " · F2"} onClick={editTitle}>
+          <Icon name="edit" size="small" />
+        </button>
+      </Show>
       <button
         type="button"
         ref={trigger}
@@ -189,12 +214,7 @@ export function SessionMenu(props: {
                   role="menuitem"
                   data-action="session-rename"
                   disabled={!!busy()}
-                  onClick={() => {
-                    setConfirmShare(false)
-                    setConfirmDelete(false)
-                    setDraft(props.session.title ?? "")
-                    setRenaming(true)
-                  }}
+                  onClick={editTitle}
                 >
                   {t("session.rename")}
                 </button>
@@ -221,7 +241,15 @@ export function SessionMenu(props: {
                   data-action="session-delete"
                   data-confirm={confirmDelete() ? "" : undefined}
                   disabled={!!busy()}
-                  onClick={() => { setConfirmShare(false); void remove() }}
+                  onBlur={() => setConfirmDelete(false)}
+                  onKeyDown={(event) => {
+                    if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault()
+                  }}
+                  onClick={(event) => {
+                    if (event.detail > 1) return
+                    setConfirmShare(false)
+                    void remove()
+                  }}
                 >
                   {busy() === "delete"
                     ? t("session.delete.busy")
@@ -248,7 +276,8 @@ export function SessionMenu(props: {
                 onKeyDown={(event) => {
                   if (event.key === "Escape" && !isImeKey(event)) {
                     event.preventDefault()
-                    setRenaming(false)
+                    close()
+                    trigger.focus({ preventScroll: true })
                   }
                 }}
               />

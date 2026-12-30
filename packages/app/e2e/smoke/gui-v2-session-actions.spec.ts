@@ -158,3 +158,22 @@ test("a rejected rename keeps the old title and explains", async ({ page }) => {
   await expect(page.locator('[data-slot="session-menu-error"]')).toBeVisible()
   await expect(page.locator(".gui-v2-title")).toHaveText(before ?? "")
 })
+
+test("holding Enter or double clicking delete never supplies the second confirmation", async ({ page }) => {
+  const calls: Call[] = []
+  const menu = await open(page, { calls })
+  const remove = menu.locator("[data-action=session-delete]")
+  await menu.locator("[data-action=session-menu]").click()
+  await remove.dblclick()
+  await expect(remove).toHaveAttribute("data-confirm", "")
+  await page.keyboard.press("Shift+Tab")
+  await expect(remove).not.toHaveAttribute("data-confirm", "")
+  await remove.focus()
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(remove).toHaveAttribute("data-confirm", "")
+  expect(calls).toEqual([])
+  await page.keyboard.press("Enter")
+  await expect.poll(() => calls.map((c) => c.method)).toEqual(["DELETE"])
+})

@@ -3,6 +3,7 @@ import type { QuoteTarget } from "./side-dock"
 import { toolAttachmentIndex } from "@redcode-ai/core/util/tool-attachment"
 import { toolReceipt } from "@redcode-ai/core/util/tool-receipt"
 import { SessionConfirm } from "./session-confirm"
+import { bindDraftEscape } from "./workspace-shortcuts"
 import { ImageDialog } from "./image-dialog"
 import { errorDetail } from "./session-error"
 import { formatElapsed } from "@redcode-ai/core/util/session-format"
@@ -1156,6 +1157,9 @@ function ReplyActions(props: {
 }) {
   const [result, setResult] = createSignal<"ok" | "failed">()
   const [more, setMore] = createSignal(false)
+  createEffect(() => {
+    if (more()) bindDraftEscape(props.body, () => setMore(false))
+  })
   let timer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(timer))
   function reply(selection = false) {
@@ -1176,10 +1180,10 @@ function ReplyActions(props: {
       return copy.textContent?.trimEnd()
     }).filter(Boolean).join("\n\n") || props.raw()
   }
-  async function copy(markdown: boolean) {
+  async function copy(markdown: boolean, selection = false) {
     setMore(false)
     try {
-      await navigator.clipboard.writeText(markdown ? props.raw() : reply())
+      await navigator.clipboard.writeText(markdown ? props.raw() : reply(selection))
       setResult("ok")
     } catch {
       setResult("failed")
@@ -1192,8 +1196,15 @@ function ReplyActions(props: {
       onMouseDown={(event) => event.preventDefault()}
       onMouseLeave={() => setMore(false)}
       onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setMore(false) }}
-      onKeyDown={(event) => { if (event.key === "Escape") setMore(false) }}>
-      <button type="button" class="session-reader-row-action" data-action="copy-reply" onClick={() => void copy(false)}>
+      onKeyDown={(event) => { if (event.key === "Escape" && more()) { event.preventDefault(); setMore(false) } }}>
+      <button type="button" class="session-reader-row-action" data-action="copy-reply"
+        data-v2-tooltip={t("compose.copy") + " · Shift + " + (guiV2Locale === "zh" ? "点击复制 Markdown" : "click for Markdown")}
+        onClick={(event) => {
+          const selection = window.getSelection()
+          const selected = selection && !selection.isCollapsed && props.body().contains(selection.anchorNode) &&
+            props.body().contains(selection.focusNode)
+          void copy(event.shiftKey && !selected, event.shiftKey && !!selected)
+        }}>
         {t(result() === "ok" ? "compose.copied" : result() === "failed" ? "compose.failed" : "compose.copy")}
       </button>
       <Show when={props.onQuote}>
@@ -1208,16 +1219,16 @@ function ReplyActions(props: {
           </button>
         )}
       </Show>
+      <Show when={props.onSideQuote}>
+        <button type="button" class="session-reader-row-action" data-action="quote-side"
+          onClick={() => props.onSideQuote?.(reply(true))}>{props.crossQuote ? t("compose.temporaryQuote") : t("compose.sideQuote")}</button>
+      </Show>
       <button type="button" class="session-reader-row-action" aria-label={t("compose.more")} aria-expanded={more()}
         data-action="reply-more" onClick={() => setMore(!more())}>⋯</button>
       <Show when={more()}>
         <button type="button" class="session-reader-row-action" data-action="copy-markdown" onClick={() => void copy(true)}>
           {t("compose.raw")}
         </button>
-        <Show when={props.onSideQuote}>
-          <button type="button" class="session-reader-row-action" data-action="quote-side"
-            onClick={() => props.onSideQuote?.(reply(true))}>{props.crossQuote ? t("compose.temporaryQuote") : t("compose.sideQuote")}</button>
-        </Show>
       </Show>
     </footer>
   )

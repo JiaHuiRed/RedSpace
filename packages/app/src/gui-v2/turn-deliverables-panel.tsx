@@ -64,6 +64,27 @@ function openLabel() {
   return hasSystemOpener() ? turnDeliverablesT("open") : turnDeliverablesT("copyPath")
 }
 
+function TurnPatch(props: { file: TurnFile }) {
+  let dialog!: HTMLDialogElement
+  const [open, setOpen] = createSignal(false)
+  const title = zh ? "看这轮差异" : "View turn changes"
+  return <Show when={props.file.patches}>
+    {(patches) => <>
+      <button type="button" class="gui-v2-turn-deliverable-compact-source" data-action="turn-patch"
+        aria-haspopup="dialog" onClick={() => { setOpen(true); dialog.showModal() }}>{title}</button>
+      <dialog ref={dialog} class="gui-v2-turn-patch" aria-label={title + " · " + props.file.path}
+        onClose={() => setOpen(false)}>
+        <header>
+          <strong>{props.file.path}</strong>
+          <button type="button" class="gui-v2-button" onClick={() => dialog.close()}>{zh ? "关闭" : "Close"}</button>
+        </header>
+        <small>{zh ? "本轮工具记录的补丁，按执行顺序显示" : "Patches recorded in this turn, in execution order"}</small>
+        <Show when={open()}><For each={patches()}>{(patch) => <pre dir="ltr">{patch}</pre>}</For></Show>
+      </dialog>
+    </>}
+  </Show>
+}
+
 function CompactDeliverable(props: { file: TurnFile; action: string; onOpen: () => void; onSource: () => void }) {
   const directory = () => directoryOf(props.file.path)
   return (
@@ -91,6 +112,7 @@ function CompactDeliverable(props: { file: TurnFile; action: string; onOpen: () 
           )}
         </Show>
         <span>{turnDeliverablesT(`change.${props.file.change}`)}</span>
+        <TurnPatch file={props.file} />
         <button
           type="button"
           class="gui-v2-turn-deliverable-compact-source"
@@ -157,7 +179,17 @@ export function TurnDeliverablesPanel(props: {
       }
     }
     return (
-      <article class="gui-v2-turn-deliverable gui-v2-office-output" data-kind={entry.kind}>
+      <article class="gui-v2-turn-deliverable gui-v2-office-output" data-kind={entry.kind}
+        tabIndex={pages.length > 1 ? 0 : undefined}
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+            pages.length < 2 || (event.target as Element).closest("input, textarea, select, [contenteditable], dialog")) return
+          const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0
+          if (!step) return
+          event.preventDefault()
+          event.stopPropagation()
+          setIndex((n) => Math.min(pages.length - 1, Math.max(0, n + step)))
+        }}>
         <button type="button" class="gui-v2-turn-deliverable-open" data-action="open-deliverable"
           aria-label={`${action(entry)} ${file}`} data-v2-tooltip={file} onClick={() => void open(entry)}>
           <span class="gui-v2-turn-deliverable-kind">
@@ -197,7 +229,19 @@ export function TurnDeliverablesPanel(props: {
         <Show when={pages.length > 1}>
           <div class="gui-v2-turn-deliverable-footer">
             <button type="button" disabled={index() === 0} onClick={() => setIndex(index() - 1)}>{zh ? "上一页" : "Previous"}</button>
-            <span>{deck && deck.slides !== pages.length && (zh ? "预览 " : "Preview ")}{index() + 1} / {pages.length}</span>
+            <span aria-live="polite" data-slot="office-preview-position">
+              {zh ? "预览 " : "Preview "}{index() + 1} / {pages.length} · {label()}
+            </span>
+            <Show when={pages.length > 4}>
+              <input type="number" min="1" max={pages.length} value={index() + 1} style={{ width: "5em" }}
+                aria-label={zh ? "跳到预览序号" : "Go to preview number"}
+                onChange={(event) => {
+                  const n = event.currentTarget.valueAsNumber
+                  if (Number.isInteger(n) && n >= 1 && n <= pages.length) setIndex(n - 1)
+                  event.currentTarget.value = String(index() + 1)
+                }}
+                onKeyDown={(event) => { if (event.key === "Enter" && !event.isComposing) event.currentTarget.blur() }} />
+            </Show>
             <button type="button" disabled={index() >= pages.length - 1} onClick={() => setIndex(index() + 1)}>{zh ? "下一页" : "Next"}</button>
           </div>
         </Show>
@@ -210,6 +254,7 @@ export function TurnDeliverablesPanel(props: {
               {page() ? (zh ? "引用此页" : "Quote page") : (zh ? "引用文件" : "Quote file")}
             </button>
           </Show>
+          <TurnPatch file={entry} />
           <button type="button" data-action="deliverable-source" onClick={() => props.onSource(entry)}>{turnDeliverablesT("source")}</button>
         </footer>
       </article>
@@ -298,6 +343,7 @@ export function TurnDeliverablesPanel(props: {
                     </button>
                     <footer class="gui-v2-turn-deliverable-footer">
                       <span>{turnDeliverablesT(`change.${entry.change}`)}</span>
+                      <TurnPatch file={entry} />
                       <button
                         type="button"
                         data-action="deliverable-source"

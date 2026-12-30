@@ -91,8 +91,6 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   await reply("approval_same", fixture.sessions[0]!)
   await expect(alertTab).toHaveAttribute("aria-expanded", "false")
   await alertTab.click()
-  await expect(panel.getByRole("link")).toHaveCount(1)
-  await panel.getByRole("link").click()
   await expect(page).toHaveURL(new RegExp(`#code/${other.id}/${session.id}$`))
   await expect(panel).toHaveCount(0)
   await expect(alertTab).toHaveCount(0)
@@ -115,7 +113,7 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   await expect(draft).toBeFocused()
   await expect(draft).toHaveValue("手上的草稿不丢。")
   await ask("per_missed")
-  await alertTab.click()
+  await alertTab.press("ArrowDown")
   await expect(panel.getByRole("link")).toHaveCount(1)
   await expect(approvalLink).toBeVisible()
   await page.keyboard.press("Escape")
@@ -139,10 +137,33 @@ test("a fresh cross-workspace approval opens the island without moving editor fo
   await page.evaluate(() => Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false }))
   await ask("approval_background", fixture.sessions[0]!)
   await expect(alertTab).toHaveAttribute("aria-expanded", "false")
-  await alertTab.click()
+  await alertTab.press("ArrowDown")
   await expect(panel.getByRole("link")).toHaveCount(1)
   await reply("approval_background", fixture.sessions[0]!)
   await expect(panel).toHaveCount(0)
+})
+
+test("a permission and a question in one project share a destination, never a reply", async ({ page }) => {
+  const { ask, emit, session, other } = await setup(page)
+  const writes: string[] = []
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/(permission|question)\//.test(r.url())) writes.push(r.url())
+  })
+  await ask("per_joint")
+  await emit(session.directory, "question.asked", {
+    sessionID: session.id, id: "que_joint", questions: [{ header: "Pick", question: "Which?", options: [] }],
+  })
+  const pending = page.locator('[data-island-tab="approvals"]')
+  await expect(pending.locator("b")).toHaveText("2")
+  const row = page.locator(".workbench-island-row [data-waiting]")
+  await expect(row).toHaveCount(1)
+  await expect(row).toContainText("Atlas")
+  await expect(row).toContainText("助手有问题")
+  await expect(row).toContainText("授权请求")
+  await pending.click()
+  await expect(page).toHaveURL(new RegExp("#code/" + other.id + "/" + session.id + "$"))
+  await expect(page.locator("main h1")).toHaveText(session.title)
+  expect(writes).toEqual([])
 })
 
 test("the island folds a transient alert and keeps its actions reachable at 320px", async ({ page }) => {
@@ -175,7 +196,7 @@ test("the island folds a transient alert and keeps its actions reachable at 320p
     return rect.left >= 0 && rect.right <= innerWidth &&
       button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
   }))).toBe(true)
-  await badge.click()
+  await badge.press("ArrowDown")
   await expect(panel.getByRole("link")).toBeVisible()
   await reply("auto_fold")
   await expect(badge).toHaveCount(0)
@@ -214,6 +235,18 @@ test("island companions and priority notices leave the music editor and caption 
   await reply("music_priority")
 })
 
+test("a completion remains clickable under the cursor and leads to its original workspace", async ({ page }) => {
+  const { emit, session, other } = await setup(page)
+  await expect(page.locator('main textarea[data-slot="draft"]')).toBeVisible()
+  await emit(session.directory, "session.idle", { sessionID: session.id })
+  const notice = page.locator('[data-action="open-completion"]')
+  await notice.hover()
+  await expect(notice).toContainText(session.title)
+  await notice.click()
+  await expect(page).toHaveURL(new RegExp(`#code/${other.id}/${session.id}$`))
+  await expect(page.locator("main h1")).toHaveText(session.title)
+})
+
 test("a background notification opens a new project and returning to a known one keeps the draft", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false })
@@ -242,4 +275,25 @@ test("a background notification opens a new project and returning to a known one
   await open("approval_known", fixture.sessions[0]!)
   await expect(draft).toHaveValue("手上的草稿不丢。")
   expect(reads()).toBe(2)
+})
+
+test("a notification from another conversation cannot authorize the draft behind it", async ({ page }) => {
+  const { ask } = await setup(page)
+  const replies: string[] = []
+  await page.route(/\/permission\/.*\/reply/, (route) => {
+    replies.push(new URL(route.request().url()).pathname)
+    return route.fulfill({ json: true })
+  })
+  const field = page.locator('main textarea[data-slot="draft"]')
+  await field.fill("keep")
+  await ask("per_here", fixture.sessions[0]!)
+  await expect(page.locator('[data-request-id="per_here"]')).toBeVisible()
+  await ask("per_other")
+  await expect(page.locator('[data-island-tab=approvals]')).toHaveAttribute("aria-expanded", "true")
+  await page.keyboard.press("Control+Enter")
+  await page.keyboard.press("Control+Shift+y")
+  await expect(page.locator('[data-request-id="per_here"]')).toBeFocused()
+  expect(replies).toEqual([])
+  await page.keyboard.press("Control+Enter")
+  await expect.poll(() => replies).toEqual(["/permission/per_here/reply"])
 })

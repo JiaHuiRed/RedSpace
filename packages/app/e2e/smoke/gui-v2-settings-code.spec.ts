@@ -300,6 +300,7 @@ test("shortcut remapping preserves the draft, rejects conflicts, and survives re
   await edit.click()
   await edit.press("Alt+8")
   await expect(dialog.locator('[data-slot="shortcut-error"]')).toContainText(zh ? "切换工程终端" : "Toggle terminal")
+  await expect(row.locator('[data-slot="shortcut-error"]')).toBeInViewport({ ratio: 1 })
   await edit.press("ControlOrMeta+c")
   await expect(dialog.locator('[data-slot="shortcut-error"]')).toContainText(zh ? "保留键" : "reserved")
   await edit.press("Escape")

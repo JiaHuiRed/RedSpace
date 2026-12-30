@@ -90,6 +90,16 @@ test("the changes tab offers a default-branch comparison only off the default br
 }) => {
   const requests: URL[] = []
   await mockRedCodeServer(page, { ...fixture, pageMessages })
+  // The default stub ends the stream immediately. Keep it open so this request count
+  // measures the scope switch alone. project-panel.test.tsx covers a disconnect mid-switch.
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href)
+      if (url.pathname !== "/global/event") return original(input, init)
+      return Promise.resolve(new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } }))
+    }
+  })
   // 外壳当前目录一路带到 git 信息与两种 diff；mock 兜底给的是 main/main。
   await page.route(api("/vcs"), (route) => {
     requests.push(new URL(route.request().url()))
@@ -130,7 +140,8 @@ test("the changes tab offers a default-branch comparison only off the default br
 
   const panel = page.locator('[data-component="project-panel"]')
   const scope = panel.locator('[data-slot="change-scope"]')
-  await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toBeVisible()
+  await expect(panel.locator('[data-action="project-panel-change"][data-path="worktree.ts"]')).toHaveAttribute("aria-current", "true")
+  await expect.poll(() => requests.some((url) => url.searchParams.get("file") === "worktree.ts")).toBe(true)
   await expect(scope.locator('input[value="branch"]')).toHaveCount(1)
   await expect(panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]')).toHaveCount(0)
 
@@ -144,7 +155,7 @@ test("the changes tab offers a default-branch comparison only off the default br
   await panel.locator('[data-action="project-panel-change"][data-path="branch.ts"]').click()
   await expect(panel.locator('[data-slot="diff"]')).toContainText("branch line")
 
-  // 两次只读列表；选中分支行之后才读取该文件的 patch。
+  // 主动进入审查时，唯一的小改动只请求一次。切换比较范围仍等用户点选。
   expect(requests.find((url) => url.pathname === "/vcs")!.searchParams.get("directory")).toBe(fixture.directory)
   const diffs = requests.filter((url) => url.pathname === "/vcs/diff")
   expect(diffs.map((url) => [
@@ -153,6 +164,7 @@ test("the changes tab offers a default-branch comparison only off the default br
     url.searchParams.get("file"),
   ])).toEqual([
     ["git", "false", null],
+    ["git", null, "worktree.ts"],
     ["branch", "false", null],
     ["branch", null, "branch.ts"],
   ])

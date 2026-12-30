@@ -1,3 +1,4 @@
+import { bindDraftEscape, bindShortcut, quickFileKey, shortcutTooltip } from "./workspace-shortcuts"
 import { RecentChecks, ReferenceFile } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import type { Event as WorkspaceEvent, FileNode, OpencodeClient, VcsFileDiff, VcsInfo } from "@redcode-ai/sdk/v2/client"
@@ -21,6 +22,7 @@ import {
   onMount,
   Show,
   Switch,
+  untrack,
   useContext,
 } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
@@ -51,6 +53,7 @@ export type ProjectPanelProps = {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   embedded?: boolean
+  autoPreview?: boolean
   focusChange?: ReviewAnchor
   onRestoreReview?: (anchor: ReviewAnchor) => void
   focusFile?: ReviewComment
@@ -59,6 +62,15 @@ export type ProjectPanelProps = {
 
 type ChangeScope = Exclude<ReviewAnchor["source"], "file">
 const scopeIcon = { worktree: "folder", branch: "branch", session: "speech-bubble", latest: "edit" } as const
+
+// The stats endpoint omits byte sizes. Never auto-fetch zero/unknown counts or unrecognised formats.
+function singleTextChange(items: VcsFileDiff[]) {
+  const file = items[0]
+  if (items.length !== 1 || !file || !/\.(?:[cm]?[jt]sx?|css|html?|md|txt|json|ya?ml|toml|py|rs|go|java|[ch](?:pp)?|sql|vue|svelte|gd|sh)$/i.test(file.file)) return
+  if (![file.additions, file.deletions].every((n) => Number.isSafeInteger(n) && n >= 0)) return
+  const size = file.additions + file.deletions
+  if (size > 0 && size <= 200 && (file.patch?.length ?? 0) <= 65536 && !file.patch?.includes("\0")) return file.file
+}
 
 function sessionDiff(scope: ChangeScope) {
   if (scope === "latest") return { scope } as const
@@ -240,7 +252,8 @@ function SelectedPatch(
       setPatch(props.inline)
       return
     }
-    const cached = props.reusable && !retry ? props.cache.patch(source, file) : undefined
+    // A disconnect already schedules a refresh. Check cache eligibility only when reading.
+    const cached = untrack(() => props.reusable) && !retry ? props.cache.patch(source, file) : undefined
     if (cached !== undefined) {
       setPatch(cached)
       return
@@ -323,6 +336,28 @@ function ChangesView(
     props.hasBranch ? ["worktree", "branch", "session", "latest"] : ["worktree", "session", "latest"]
   const activeScope = () => props.scope === "branch" && !props.hasBranch ? "worktree" : props.scope
   const selected = createMemo(() => props.changes.items.find((item) => item.file === props.changes.selected))
+  let list!: HTMLUListElement
+  const index = () => props.changes.items.findIndex((item) => item.file === props.changes.selected)
+  function choose(path: string) {
+    if (path === props.changes.selected) return
+    const editor = list.parentElement?.querySelector<HTMLElement>(".gui-v2-review-editor :is(textarea,input,[contenteditable=true])")
+    if (editor) {
+      editor.focus()
+      return
+    }
+    props.onSelect(path)
+  }
+  function moveFocus(event: KeyboardEvent) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isImeKey(event)) return
+    const rows = Array.from(list.querySelectorAll("button"))
+    const at = rows.findIndex((row) => row === event.target)
+    if (at < 0) return
+    const next = event.key === "ArrowUp" ? at - 1 : event.key === "ArrowDown" ? at + 1 :
+      event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : undefined
+    if (next === undefined) return
+    event.preventDefault()
+    rows[next]?.focus()
+  }
   // 首次加载才显示加载态；刷新与刷新失败时旧列表留在原处，状态提示在它上方。
   const initialLoad = () =>
     props.changes.status === "idle" || (props.changes.status === "loading" && props.changes.items.length === 0)
@@ -388,7 +423,7 @@ function ChangesView(
       </Switch>
       <Show when={props.changes.status !== "idle" && props.changes.items.length > 0}>
         <div class="gui-v2-project-changes" data-slot="changes-list">
-          <ul class="gui-v2-project-changelist">
+          <ul ref={list} class="gui-v2-project-changelist" onKeyDown={moveFocus}>
             <For each={props.changes.items}>
               {(item) => (
                 <li>
@@ -399,7 +434,7 @@ function ChangesView(
                     data-path={item.file}
                     data-status={item.status}
                     aria-current={props.changes.selected === item.file ? "true" : undefined}
-                    onClick={() => props.onSelect(item.file)}
+                    onClick={() => choose(item.file)}
                   >
                     <span class="gui-v2-project-change-path" data-v2-tooltip={item.file}>
                       {item.file}
@@ -413,6 +448,18 @@ function ChangesView(
             </For>
           </ul>
           <div class="gui-v2-project-diffpane" data-clipboard-file={props.changes.selected} data-clipboard-source={props.scope}>
+            <Show when={index() >= 0 && props.changes.items.length > 1}>
+              <div class="gui-v2-project-diffnav" data-slot="file-navigation">
+                <button type="button" disabled={index() <= 0} onClick={() => choose(props.changes.items[index() - 1].file)}>
+                  ‹ {projectT("changes.prevFile")}
+                </button>
+                <span aria-live="polite">{index() + 1} / {props.changes.items.length}</span>
+                <button type="button" disabled={index() >= props.changes.items.length - 1}
+                  onClick={() => choose(props.changes.items[index() + 1].file)}>
+                  {projectT("changes.nextFile")} ›
+                </button>
+              </div>
+            </Show>
             <Show
               when={selected()}
               keyed
@@ -464,6 +511,72 @@ function ChangesView(
   )
 }
 
+function QuickFiles(props: {
+  client: OpencodeClient
+  directory: string
+  workspace?: string
+  onSelect: (path: string) => void
+  register: (field: HTMLInputElement) => void
+}) {
+  const [search, set] = createStore({ query: "", paths: [] as string[], busy: false, error: false, index: 0 })
+  const label = projectT("files.find")
+  let list: HTMLDivElement | undefined
+  createEffect(() => {
+    const query = search.query.trim()
+    const { directory, workspace, client } = props
+    set({ busy: !!query, error: false, paths: [], index: 0 })
+    if (!query) return
+    const request = new AbortController()
+    const timer = setTimeout(() => {
+      void client.find.files({ directory, workspace, query, type: "file", limit: 24 },
+        { signal: request.signal, throwOnError: true }).then(({ data }) => {
+        if (request.signal.aborted) return
+        const paths = data.filter((name) => !/^(?:[a-z]:|[\\/])/i.test(name) && !name.split(/[\\/]/).includes(".."))
+        set({ paths, busy: false })
+      }).catch(() => {
+        if (!request.signal.aborted) set({ busy: false, error: true })
+      })
+    }, 120)
+    onCleanup(() => { clearTimeout(timer); request.abort() })
+  })
+  return <div class="gui-v2-file-quick" ref={list}>
+    <input type="search" ref={props.register} aria-label={label} placeholder={label}
+      data-slot="quick-file" data-v2-tooltip={shortcutTooltip(label, quickFileKey)}
+      value={search.query} onInput={(e) => set("query", e.currentTarget.value)}
+      onKeyDown={(e) => {
+        if (isImeKey(e)) return
+        if (e.key === "Escape" && search.query) {
+          e.preventDefault()
+          e.stopPropagation()
+          set("query", "")
+          return
+        }
+        if (!search.paths.length) return
+        if (e.key === "Enter") {
+          e.preventDefault()
+          props.onSelect(search.paths[search.index]!)
+        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault()
+          const n = search.paths.length
+          set("index", (search.index + (e.key === "ArrowDown" ? 1 : -1) + n) % n)
+          list?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" })
+        }
+      }} />
+    <Show when={search.query.trim() && !search.paths.length}>
+      <small role="status">{projectT(search.busy ? "files.loading" : search.error ? "files.error" : "files.empty")}</small>
+    </Show>
+    <For each={search.paths}>{(path, index) => (
+      <div class="gui-v2-project-file-row">
+        <button type="button" class="gui-v2-project-row" data-action="quick-file-open" data-v2-tooltip={path}
+          aria-current={index() === search.index ? "true" : undefined} onClick={() => { set("index", index()); props.onSelect(path) }}>
+          <span class="gui-v2-project-name">{path}</span>
+        </button>
+        <ReferenceFile directory={props.directory} path={path} />
+      </div>
+    )}</For>
+  </div>
+}
+
 export function ProjectPanel(props: ProjectPanelProps) {
   const inspector = useContext(WorkspaceInspector)
   const files = () => props.kind === "files"
@@ -484,6 +597,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
   let fileSeq = 0
   let changesSeq = 0
   let vcsSeq = 0
+  let vcsKnown = false
   const [focus, setFocus] = createSignal<ReviewAnchor>()
   const cache = createProjectReadingCache()
   const [revision, setRevision] = createSignal(0)
@@ -549,7 +663,12 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   // 工作区变更只认 git 工作树（vcs.diff mode git，含暂存与未跟踪文件）；branch 是同一接口
   // 对默认分支的比较。session.diff 的会话快照属于另一层语义，不能拿来冒充这里的结果。
-  function loadChanges() {
+  function loadChanges(preview = false) {
+    // A scope switch supersedes a pending refresh, including its branch lookup.
+    if (refreshTimer !== undefined) {
+      cancelRefresh()
+      loadVcs()
+    }
     const signal = controller.signal
     const seq = ++changesSeq
     setState("changes", "status", "loading")
@@ -572,7 +691,9 @@ export function ProjectPanel(props: ProjectPanelProps) {
         batch(() => {
           setState("changes", "items", reconcile(items, { key: "file" }))
           setState("changes", "status", "ready")
-          if (!items.some((item) => item.file === selected)) setState("changes", "selected", undefined)
+          if (!items.some((item) => item.file === selected)) {
+            setState("changes", "selected", preview && !selected && !focus() ? singleTextChange(items) : undefined)
+          }
           setRevision((value) => value + 1)
         })
       },
@@ -603,18 +724,27 @@ export function ProjectPanel(props: ProjectPanelProps) {
     return !!info?.branch && !!info?.default_branch && info.branch !== info.default_branch
   }
 
+  function changeScope(scope: ChangeScope) {
+    // Drop the old selection before the patch reader can see the new source.
+    batch(() => {
+      setState("changes", { status: "idle", items: [], selected: undefined })
+      setState("scope", scope)
+    })
+  }
+
   // 默认分支只在 git 项目里可用；取不到信息（非 git、失败）就当没有这个来源。
   function applyVcs(info: VcsInfo | undefined) {
-    if (state.vcs?.branch !== info?.branch || state.vcs?.default_branch !== info?.default_branch) {
+    // The initial branch lookup races the first stats response. It is not a branch change.
+    if (vcsKnown && (state.vcs?.branch !== info?.branch || state.vcs?.default_branch !== info?.default_branch)) {
       cache.invalidate()
       setRevision((value) => value + 1)
     }
+    vcsKnown = true
     setState("vcs", info)
     if (branchAvailable() || state.scope !== "branch") return
     // 分支来源失效（切回默认分支或换了项目）：退回工作树并按当前视图重取，不留在空列表上。
     setFocus(undefined)
-    setState("scope", "worktree")
-    setState("changes", { status: "idle", items: [], selected: undefined })
+    changeScope("worktree")
     if (state.open && !files()) loadChanges()
   }
 
@@ -637,7 +767,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   function loadPanel() {
     if (!files()) {
-      if (state.changes.status === "idle") loadChanges()
+      if (state.changes.status === "idle") loadChanges(props.autoPreview === true)
     } else if (!state.tree[""]) {
       loadDir("")
       if (state.file.path) readFile(state.file.path)
@@ -646,7 +776,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   function openPanel() {
     if (state.open) return
-    clearTimeout(refreshTimer)
+    cancelRefresh()
     setState("open", true)
     loadPanel()
     if (!files()) loadVcs()
@@ -682,10 +812,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (disposed || files() || note?.source === "file") return
     if (note) {
       setFocus({ ...note })
-      if (state.scope !== note.source) {
-        setState("scope", note.source)
-        setState("changes", { status: "idle", items: [], selected: undefined })
-      }
+      if (state.scope !== note.source) changeScope(note.source)
       selectChange(note.path)
     }
     if (!state.open) openPanel()
@@ -695,6 +822,14 @@ export function ProjectPanel(props: ProjectPanelProps) {
   createEffect(on(() => props.focusChange, (note) => {
     if (note) openReview(note)
   }))
+  let quick: HTMLInputElement | undefined
+  createEffect(() => {
+    if (files() && state.open && !props.embedded) bindDraftEscape(() => quick, () => closePanel())
+  })
+  if (files()) bindShortcut(quickFileKey, () => {
+    openPanel()
+    queueMicrotask(() => { quick?.focus(); quick?.select() })
+  })
   const closeLabel = () => projectT(files() ? "panel.close" : "panel.closeReview")
   const panelLabel = () => projectT(files() ? "panel.open" : "panel.review")
   const closeTip = createV2Tooltip({ label: closeLabel })
@@ -726,7 +861,13 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setState("changes", "selected", path)
   }
 
+  function cancelRefresh() {
+    clearTimeout(refreshTimer)
+    refreshTimer = undefined
+  }
+
   function refreshChanges() {
+    cancelRefresh()
     cache.invalidate()
     loadChanges()
     loadVcs()
@@ -735,10 +876,11 @@ export function ProjectPanel(props: ProjectPanelProps) {
   function invalidate() {
     cache.invalidate()
     changesSeq++
-    clearTimeout(refreshTimer)
+    cancelRefresh()
     // Coalesce a tool's burst of file events. Closed panels only drop content;
     // they keep lightweight positions and never start background file reads.
     refreshTimer = setTimeout(() => {
+      refreshTimer = undefined
       if (!state.open || disposed) return
       if (files()) refreshTree()
       else refreshChanges()
@@ -800,9 +942,11 @@ export function ProjectPanel(props: ProjectPanelProps) {
         // 目标一换就撤销上一目标的所有在途请求与缓存；仍打开时按当前视图重新取。
         controller.abort()
         controller = new AbortController()
-        clearTimeout(refreshTimer)
+        cancelRefresh()
         releaseContent()
         cache.clear()
+        vcsKnown = false
+        setState("vcs", undefined)
         setRevision((value) => value + 1)
         setState("expanded", reconcile({}))
         setState("file", "path", undefined)
@@ -819,7 +963,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   onCleanup(() => {
     disposed = true
-    clearTimeout(refreshTimer)
+    cancelRefresh()
     controller.abort()
     cache.clear()
   })
@@ -873,6 +1017,11 @@ export function ProjectPanel(props: ProjectPanelProps) {
                     {projectT("files.refresh")}
                   </button>
                 </div>
+                <Show when={JSON.stringify([props.directory, props.workspace, props.sessionID])} keyed>
+                  {(_scope) => <QuickFiles client={props.client} directory={props.directory} workspace={props.workspace}
+                    register={(field) => { quick = field }}
+                    onSelect={(path) => { setFocus(undefined); readFile(path) }} />}
+                </Show>
                 <RecentChecks directory={props.directory} />
                 <Folder
                   directory={props.directory}
@@ -935,8 +1084,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
                 hasBranch={branchAvailable()}
                 onScope={(scope) => {
                   setFocus(undefined)
-                  setState("scope", scope)
-                  setState("changes", { items: [], selected: undefined })
+                  changeScope(scope)
                   loadChanges()
                 }}
                 onRefresh={refreshChanges}

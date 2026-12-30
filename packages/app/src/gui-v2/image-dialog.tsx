@@ -1,3 +1,5 @@
+import { matchKeybind, parseKeybind } from "@/context/command"
+import { canDispatch, previousImageKey, nextImageKey, workspaceBinding, shortcutTooltip } from "./workspace-shortcuts"
 import { Icon } from "@redcode-ai/ui/icon"
 import { onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
@@ -36,8 +38,15 @@ export function ImageDialog(props: {
   filename: string
   original?: (signal: AbortSignal) => Promise<Blob | undefined>
   target?: { x: number; y: number }
+  group?: { previous?: () => void; next?: () => void }
   onClose: () => void
 }) {
+  let afterClose: (() => void) | undefined
+  function change(next?: () => void) {
+    if (!next || !dialog.open) return
+    afterClose = next
+    dialog.close()
+  }
   let dialog!: HTMLDialogElement
   let stage!: HTMLDivElement
   let image!: HTMLImageElement
@@ -133,12 +142,24 @@ export function ImageDialog(props: {
       class="gui-v2-image-dialog"
       ref={dialog}
       aria-label={props.filename}
-      onClose={props.onClose}
+      onClose={() => {
+        props.onClose()
+        afterClose?.()
+      }}
       onClick={(e) => {
         if (e.target === dialog || e.target === stage) dialog.close()
       }}
       onKeyDown={(e) => {
-        if (e.ctrlKey || e.metaKey || e.altKey) return
+        if (props.group && canDispatch(e)) {
+          const previous = matchKeybind(parseKeybind(workspaceBinding(previousImageKey)), e)
+          if (previous || matchKeybind(parseKeybind(workspaceBinding(nextImageKey)), e)) {
+            e.preventDefault()
+            e.stopPropagation()
+            change(previous ? props.group.previous : props.group.next)
+            return
+          }
+        }
+        if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
         if (e.key === "+" || e.key === "=") zoom(view.scale * 1.25)
         else if (e.key === "-") zoom(view.scale / 1.25)
         else if (e.key === "0") zoom(view.fit)
@@ -160,6 +181,16 @@ export function ImageDialog(props: {
           <span class="image-dialog-size">
             {view.width} × {view.height}
           </span>
+        </Show>
+        <Show when={props.group}>
+          <button type="button" data-action="previous-image" disabled={!props.group?.previous}
+            aria-label={guiV2Locale === "zh" ? "上一张" : "Previous"}
+            title={shortcutTooltip(guiV2Locale === "zh" ? "上一张" : "Previous", previousImageKey)}
+            onClick={() => change(props.group?.previous)}>‹</button>
+          <button type="button" data-action="next-image" disabled={!props.group?.next}
+            aria-label={guiV2Locale === "zh" ? "下一张" : "Next"}
+            title={shortcutTooltip(guiV2Locale === "zh" ? "下一张" : "Next", nextImageKey)}
+            onClick={() => change(props.group?.next)}>›</button>
         </Show>
         <button
           type="button"

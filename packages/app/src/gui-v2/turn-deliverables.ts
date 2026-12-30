@@ -30,6 +30,7 @@ export type TurnDeliverable = {
   messageID: string
   partID: string
   delivery?: Delivery
+  patches?: string[]
 }
 
 // A link in the final answer is actionable, but never a receipt or a file-change event.
@@ -41,6 +42,7 @@ export type TurnFile = TurnDeliverable | {
   label: string
   messageID: string
   partID: string
+  patches?: never
   delivery?: never
 }
 
@@ -86,11 +88,16 @@ export function collectTurnDeliverables(input: {
     const relative = workspaceRelativePath(path, input.directory)
     if (relative) files.delete(key(relative))
   }
-  const put = (path: unknown, change: TurnDeliverable["change"], part: ToolPart, delivery?: Delivery) => {
+  const put = (path: unknown, change: TurnDeliverable["change"], part: ToolPart, delivery?: Delivery, patch?: unknown) => {
     const relative = delivery?.external && typeof path === "string" ? path : workspaceRelativePath(path, input.directory)
     if (!relative) return
     const previous = files.get(key(relative))
+    // Only replay complete, path-specific receipts. Never substitute the live/latest diff for an earlier turn.
+    const patches = previous ? previous.patches : []
+    const recorded = patches && typeof patch === "string" && /^@@ /m.test(patch) &&
+      patches.length < 64 && patches.reduce((n, p) => n + p.length, patch.length) <= 512 * 1024
     files.set(key(relative), {
+      ...(recorded && { patches: [...patches, patch] }),
       path: relative,
       kind: kind(relative),
       // 同一文件先创建后编辑仍显示“已创建”，不能把本轮新产出的文件降级成更新。
@@ -139,12 +146,16 @@ export function collectTurnDeliverables(input: {
           })
         }
       }
+      if (metadata.changed === false || metadata.blocked === true) continue
       if (part.tool === "write") {
-        put(metadata.filepath ?? args.filePath, metadata.exists === false ? "created" : "updated", part)
+        put(metadata.filepath ?? args.filePath, metadata.exists === false ? "created" : "updated", part, undefined,
+          metadata.filepath ? metadata.diff : undefined)
       }
       if (part.tool === "edit") {
         const diff = metadata.filediff
-        put(diff && typeof diff === "object" && "file" in diff ? diff.file : args.filePath, "updated", part)
+        if (diff && typeof diff === "object" && "file" in diff) {
+          put(diff.file, "updated", part, undefined, "patch" in diff ? diff.patch : metadata.diff)
+        } else put(args.filePath, "updated", part)
       }
       // 生成与编辑都拒绝覆盖，永远落一个新文件；解析后的路径是唯一输出证据。
       if (part.tool === "image") put(metadata.filepath, "created", part)
@@ -156,7 +167,7 @@ export function collectTurnDeliverables(input: {
           continue
         }
         if (file.movePath) remove(file.filePath)
-        put(file.movePath ?? file.filePath, file.movePath ? "moved" : file.type === "add" ? "created" : "updated", part)
+        put(file.movePath ?? file.filePath, file.movePath ? "moved" : file.type === "add" ? "created" : "updated", part, undefined, file.patch)
       }
     }
   }
