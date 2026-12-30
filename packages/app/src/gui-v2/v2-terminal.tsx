@@ -6,6 +6,7 @@ import type { FitAddon, Terminal as Term } from "ghostty-web"
 import { terminalFontFamily } from "@/context/settings"
 import { terminalWebSocketURL } from "@/utils/terminal-websocket-url"
 import { workspaceAppearance } from "./workspace-settings-state"
+import { watchTerminal } from "./project-services"
 import { t } from "./strings"
 import "./v2-terminal.css"
 
@@ -43,6 +44,8 @@ export function V2Terminal(props: {
   onClose: () => void
 }) {
   const { client, directory } = props
+  const services = watchTerminal(client, directory)
+  onCleanup(services.dispose)
   const [ending, setEnding] = createSignal(false)
   createEffect(() => {
     if (props.hidden) setEnding(false)
@@ -127,6 +130,7 @@ export function V2Terminal(props: {
       const data = typeof event.data === "string" ? event.data : ""
       if (!data) return
       cursor += data.length
+      services.read(data)
       term.write(data)
     })
     ws.addEventListener("close", (event) => {

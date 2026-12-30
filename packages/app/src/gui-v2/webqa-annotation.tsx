@@ -1,6 +1,6 @@
 import { createStore } from "solid-js/store"
 import { SideDock } from "./side-dock"
-import { createMemo, For, Show, useContext } from "solid-js"
+import { createMemo, For, Show, useContext, type JSX } from "solid-js"
 import { t } from "./strings"
 
 export type VisualFrame = { jpeg?: string; location?: string; revision: number }
@@ -22,6 +22,7 @@ function imageSrc(frame: { jpeg: string }) {
 }
 
 export function WebQaAnnotation(props: {
+  native?: { surface: () => JSX.Element; capture: () => Promise<Capture | undefined> }
   frame?: VisualFrame
   alt: string
   waiting: string
@@ -61,8 +62,8 @@ export function WebQaAnnotation(props: {
     return { ...frame, jpeg: frame.jpeg, width: img.naturalWidth, height: img.naturalHeight }
   }
 
-  function freeze() {
-    const before = capture()
+  async function freeze() {
+    const before = props.native ? await props.native.capture() : capture()
     if (!before) return
     drag = undefined
     nextID = 0
@@ -80,8 +81,8 @@ export function WebQaAnnotation(props: {
     })
   }
 
-  function compare() {
-    const after = capture()
+  async function compare() {
+    const after = props.native ? await props.native.capture() : capture()
     const before = state.before
     if (
       !after ||
@@ -176,11 +177,11 @@ export function WebQaAnnotation(props: {
             </button>
           }
         >
-          <button type="button" class="gui-v2-button" disabled={!props.frame?.jpeg || !props.add} onClick={freeze}>
+          <button type="button" class="gui-v2-button" disabled={(!props.native && !props.frame?.jpeg) || !props.add} onClick={freeze}>
             {t("visual.annotate")}
           </button>
           <Show when={state.before}>
-            <button type="button" class="gui-v2-button" disabled={!props.frame?.jpeg} onClick={compare}>
+            <button type="button" class="gui-v2-button" disabled={!props.native && !props.frame?.jpeg} onClick={compare}>
               {t("visual.compare")}
             </button>
           </Show>
@@ -190,7 +191,7 @@ export function WebQaAnnotation(props: {
         <p role="status">{state.message}</p>
       </Show>
       <Show when={state.mode === "live"}>
-        <Show when={props.frame?.jpeg} fallback={<p role="status">{props.waiting}</p>}>
+        <Show when={props.frame?.jpeg} fallback={props.native ? props.native.surface() : <p role="status">{props.waiting}</p>}>
           {(jpeg) => <img ref={img} alt={props.alt} src={imageSrc({ jpeg: jpeg() })} />}
         </Show>
       </Show>

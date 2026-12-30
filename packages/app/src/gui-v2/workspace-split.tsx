@@ -14,7 +14,10 @@ import {
   Suspense,
   type JSX,
 } from "solid-js"
-import type { SessionEventSource } from "./session-feed"
+import type { SessionEventSource, SessionFeedRow } from "./session-feed"
+import type { ProjectBrowser } from "@redcode-ai/core/project-browser"
+import { createProjectBrowser, ProjectBrowserPane } from "./project-browser"
+import { serviceHints, terminalServices } from "./project-services"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 import { localImageTarget } from "./deliverable-preview-target"
 import { workspaceHref, type WorkspaceEntry } from "./workspace-sessions"
@@ -46,6 +49,7 @@ type Pane =
   | { kind: "html"; directory: string; target?: HtmlPreviewTarget }
   | FilePane
   | { kind: "webqa" }
+  | { kind: "project" }
   | { kind: "construction"; directory: string; sessionID: string }
   | { kind: "flight" }
   | { kind: "background" }
@@ -93,6 +97,7 @@ export function WorkspaceSplit(props: {
   dailyDock?: JSX.Element
   children: JSX.Element
   desktopSampler?: DesktopSampler
+  projectBrowser?: ProjectBrowser
   client?: OpencodeClient
   serverKey: string
   directory?: string
@@ -145,8 +150,10 @@ export function WorkspaceSplit(props: {
       return value
   }
   const activeWebQa = () => pane()?.kind === "webqa"
+  const activeProject = () => pane()?.kind === "project"
   const [visualDraft, setVisualDraft] = createSignal<{
-    directory: string; sessionID: string; add: (note: WebQaNote) => boolean
+    directory: string; sessionID: string; add: (note: WebQaNote | { text: string }) => boolean
+    rows?: () => readonly SessionFeedRow[]
   }>()
   const eligibleVisualDraft = () => {
     const draft = visualDraft()
@@ -169,6 +176,18 @@ export function WorkspaceSplit(props: {
       setPane(value)
     })
   }
+  const project = createProjectBrowser(
+    () => props.projectBrowser,
+    () => props.webQaTarget,
+    () => {
+      if (!pane() || (activePage() && !activePage()?.target)) show({ kind: "project" })
+    },
+    (text) => eligibleVisualDraft()?.add({text}) ?? false,
+  )
+  const addresses = () => [...new Set([
+    ...terminalServices(props.client!, props.webQaTarget?.directory ?? ""),
+    ...serviceHints(eligibleVisualDraft()?.rows?.() ?? []),
+  ])].slice(0, 8)
   function goBack() {
     const target = back().at(-1)
     if (!target) return
@@ -185,6 +204,7 @@ export function WorkspaceSplit(props: {
     if (!pane() || (activePage() && !activePage()?.target)) show({ kind: "webqa" })
   }))
   const close = () => {
+    if (activeProject()) void project.send({action:"destroy"})
     if (activeWebQa() && live.snapshot()) {
       dismissed.set(dismissalKey(), live.snapshot()!.run)
       if (dismissed.size > 24) dismissed.delete(dismissed.keys().next().value!)
@@ -196,12 +216,16 @@ export function WorkspaceSplit(props: {
   }
   createEffect(() => {
     const kind = props.client ? pane()?.kind : undefined
-    props.onRailInspectorChange?.(kind === "html" || kind === "webqa" ? "browser" : kind === "flight" ? "flight" : undefined)
+    props.onRailInspectorChange?.(kind === "html" || kind === "webqa" || kind === "project" ? "browser" : kind === "flight" ? "flight" : undefined)
   })
   const sidebar = () => {
-    if (activePage() || activeWebQa()) {
+    if (activePage() || activeWebQa() || activeProject()) {
       if (compact() && reading()) return setReading(false)
       return close()
+    }
+    if (project.connected() && !live.snapshot()?.active) {
+      show({kind:"project"})
+      return
     }
     if (live.snapshot()) {
       show({ kind: "webqa" })
@@ -268,8 +292,8 @@ export function WorkspaceSplit(props: {
         visualHtml: (directory, target) => {
           if (!pane() || activeWebQa() || (activePage() && !activePage()?.target)) show({ kind: "html", directory, target })
         },
-        registerVisualDraft: (scope, add) => {
-          const draft = { ...scope, add }
+        registerVisualDraft: (scope, add, rows) => {
+          const draft = { ...scope, add, rows }
           setVisualDraft(draft)
           return () => setVisualDraft((current) => current === draft ? undefined : current)
         },
@@ -443,6 +467,11 @@ export function WorkspaceSplit(props: {
                   <Icon name="close-small" />
                 </button>
               </header>
+            </Show>
+            <Show when={activeProject() && project.connected()}>
+              <ProjectBrowserPane controller={project} addresses={addresses()} obscured={compact() && reading()}
+                close={close} html={() => show({kind:"html",directory:props.directory ?? ""})}
+                add={eligibleVisualDraft()?.add}/>
             </Show>
             <Show when={activeWebQa()}>
               <header class="gui-v2-side-title gui-v2-webqa-header">

@@ -597,10 +597,10 @@ export function SessionReader(props: SessionReaderProps) {
       draftVersion++
       setHasText(true)
       scheduleDraft(next)
-      void attachments.add([note.file])
+      if ("file" in note) void attachments.add([note.file])
       draftElement.focus({ preventScroll: true })
       return true
-    }))
+    }, () => feed.rows))
   })
 
   let viewport: HTMLDivElement | undefined

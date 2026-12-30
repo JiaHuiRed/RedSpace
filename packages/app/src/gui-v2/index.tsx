@@ -158,6 +158,7 @@ export type GuiV2ShellProps = DesktopLifecycle & {
   desktopPet?: DesktopPetBridge
   voice?: VoiceBridge
   computerUse?: ComputerBridge
+  projectBrowser?: import("@redcode-ai/core/project-browser").ProjectBrowser
   desktopSampler?: DesktopSampler
   mobileGateway?: MobileGatewayBridge
   chooseDirectory?: () => Promise<string | undefined>
@@ -1481,6 +1482,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
           onRailInspectorChange={(kind) => setRailInspector(kind)}
           eventSource={eventSource()}
           webQaTarget={webQaTarget()}
+          projectBrowser={mode() === "code" && !readerWorkspace() ? props.projectBrowser : undefined}
           networkGeneration={props.networkGeneration}
           onOpenSession={(directory, sessionID) => {
             // 记录里的目录可能属于某个工作树：先按项目根精确匹配，再按前缀落回所属项目。

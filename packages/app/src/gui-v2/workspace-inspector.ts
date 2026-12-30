@@ -1,6 +1,6 @@
 import { createContext, type Signal } from "solid-js"
 import type { BackgroundListResponse, OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import type { SessionEventSource } from "./session-feed"
+import type { SessionEventSource, SessionFeedRow } from "./session-feed"
 import type { WebQaNote } from "./webqa-annotation"
 import type { HtmlPreviewTarget } from "./html-preview-path"
 
@@ -18,7 +18,7 @@ export const WorkspaceInspector = createContext<{
   sessionLink?(directory: string, sessionID: string): { title: string; href: string } | undefined
   html(directory: string, target: HtmlPreviewTarget): void
   visualHtml?(directory: string, target: HtmlPreviewTarget): void
-  registerVisualDraft?(target: { directory: string; sessionID: string }, add: (note: WebQaNote) => boolean): () => void
+  registerVisualDraft?(target: { directory: string; sessionID: string }, add: (note: WebQaNote | { text: string }) => boolean, rows?: () => readonly SessionFeedRow[]): () => void
   file?(directory: string, path: string, line?: number): void
   localImage?(directory: string, href: string): Promise<boolean>
   openPath?(path: string): Promise<void>
