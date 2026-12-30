@@ -21,6 +21,7 @@ const Snapshot = Schema.Struct({
   draft: Schema.String.check(Schema.isMaxLength(maxBytes)),
   split: Schema.optional(Schema.Literal(true)),
   version: Schema.optional(Schema.Literal(2)),
+  unavailable: Schema.optional(Schema.Literals(["limit", "privacy", "access", "disabled"])),
   file: Schema.optional(Schema.Literals([brief, ".redspace/RedSpace.md"])),
   // Snapshots saved before V2 still belong to their original sessions.
   handoff: Schema.optional(Schema.Literals(["index", "database"])),
@@ -50,8 +51,11 @@ export function marked(root: string) {
   return eligible(root) && fs.existsSync(path.join(root, relative()))
 }
 
+class Oversized extends Error {}
+class PrivacyCheck extends Error {}
+
 function checked<T>(fn: () => T) {
-  return Effect.try({ try: fn, catch: (error) => new Error(errorMessage(error)) })
+  return Effect.try({ try: fn, catch: (error) => error instanceof Error ? error : new Error(errorMessage(error)) })
 }
 
 export function key(root: string) {
@@ -63,9 +67,9 @@ export function key(root: string) {
 export function readLocal(file: string, limit: number) {
   const info = fs.lstatSync(file)
   if (!info.isFile() || info.nlink !== 1) throw new Error(`Expected a private, regular file: ${file}`)
-  if (info.size > limit) throw new Error(`Over ${limit} bytes: ${file}`)
+  if (info.size > limit) throw new Oversized(`Over ${limit} bytes: ${file}`)
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file))
-  if (Buffer.byteLength(text) > limit) throw new Error(`Over ${limit} bytes: ${file}`)
+  if (Buffer.byteLength(text) > limit) throw new Oversized(`Over ${limit} bytes: ${file}`)
   return text
 }
 
@@ -157,7 +161,9 @@ const load = Effect.fnUntraced(function* (root: string, initialize: boolean) {
       seed(path.join(dir, ".gitignore"), "/RedSpace.md\n/.partner-*.tmp\n/docs/diary/\n")
     }
   })
-  yield* checkPrivate(root, [file], initialize ? "initialize" : "read")
+  yield* checkPrivate(root, [file], initialize ? "initialize" : "read").pipe(
+    Effect.mapError((error) => new PrivacyCheck(error.message)),
+  )
   return yield* checked((): Snapshot => {
     key(root)
     const target = path.join(root, file)
@@ -176,18 +182,23 @@ export const enable = Effect.fn("WorkspacePartner.enable")(function* (root: stri
 
 export const open = Effect.fn("WorkspacePartner.open")(function* (root: string) {
   if (!marked(root)) return blank(root)
-  return yield* load(root, false).pipe(Effect.catch((error) => Effect.logWarning(error.message).pipe(Effect.as(blank(root)))))
+  return yield* load(root, false).pipe(Effect.catch((error) => unavailable(root, error)))
 })
 
 export function blank(root: string): Snapshot {
   return { version: 2, root, draft: "" }
 }
 
+// Store only a stable reason. Filesystem errors can carry local paths and Git output.
+function unavailable(root: string, error: Error) {
+  const reason = error instanceof Oversized ? "limit" : error instanceof PrivacyCheck ? "privacy" : "access"
+  return Effect.logWarning(error.message).pipe(Effect.as<Snapshot>({ ...blank(root), unavailable: reason }))
+}
+
 // A read-only project still gets the same blank Code identity and recall policy.
 export const create = Effect.fn("WorkspacePartner.create")(function* (root: string) {
-  const empty = blank(root)
-  if (!eligible(root)) return empty
-  return yield* load(root, true).pipe(Effect.catch((error) => Effect.logWarning(error.message).pipe(Effect.as(empty))))
+  if (!eligible(root)) return { ...blank(root), unavailable: "disabled" } satisfies Snapshot
+  return yield* load(root, true).pipe(Effect.catch((error) => unavailable(root, error)))
 })
 
 export const restore = Effect.fnUntraced(function* (storage: Storage.Interface, id: string) {
@@ -202,11 +213,22 @@ export function opening(partner: Pick<Snapshot, "draft" | "split">) {
   return partner.split ? splitDraft(partner.draft)?.opening ?? "" : partner.draft
 }
 
-export function reminder(partner: Snapshot) {
+const unavailableReasons = {
+  limit: `notebook exceeds ${maxBytes / 1024} KiB`,
+  privacy: "local privacy check failed",
+  access: "local notebook could not be opened",
+  disabled: "workspace notes disabled here",
+}
+
+export function reminder(partner: Snapshot, openingVisible = true) {
   if (partner.version !== 2) return "▸ MEMORY: This session uses its original workspace snapshot."
-  if (!partner.file) return ""
+  if (!partner.file) {
+    const why = partner.unavailable ? ` (${unavailableReasons[partner.unavailable]})` : ""
+    return `▸ MEMORY: No workspace notebook bound${why}. Skip local notes and diary. Never guess paths or substitute the public guide, legacy index or global memory. Continue the task. If needed, leave the handoff in the reply.`
+  }
   const diary = `${path.posix.dirname(partner.file)}/docs/diary/YYYY-MM.md`
-  return `▸ MEMORY: You and the user maintain the whole ${partner.file} together. Read and merge lasting changes in place. The opening loads every session: keep your voice, names, expectations and working habits, not a dated log or entry list. Put personal stories worth keeping in ${diary} (local month); read only on demand. Under ## 技术交接 use ### topics for decisions and lessons, linking project docs.`
+  const missing = !openingVisible && opening(partner) ? " Opening omitted by budget." : ""
+  return `▸ MEMORY: You and the user maintain the whole ${partner.file} together.${missing} On completion, corrections or key decisions, proactively merge reusable changes after rereading. Skip read-only work, opt-outs and unchanged facts. Keep voice, names and habits in the opening. Personal stories go in ${diary} (local month, read on demand). Follow project rules for shared decisions, updating existing docs in place. Under ## 技术交接 keep ### topics with conditions, rationale, verification gaps and relative links.`
 }
 
 export * as WorkspacePartner from "./workspace-partner"

@@ -8842,6 +8842,31 @@ noLLMServer.instance(
   30_000,
 )
 
+it.instance("a failed notebook binding stays explicit after the file recovers, until a fresh session", () =>
+  Effect.gen(function* () {
+    const { dir, llm } = yield* useServerConfig(providerCfg)
+    const sessions = yield* Session.Service
+    const prompt = yield* SessionPrompt.Service
+    const book = path.join(dir, WorkspacePartner.brief)
+    const ask = Effect.fnUntraced(function* (session: Session.Info) {
+      yield* llm.text("done")
+      yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text: "Finish this task" }] })
+      return JSON.stringify((yield* llm.inputs).at(-1))
+    })
+    yield* writeText(path.join(dir, ".redcode/.gitignore"), projectScaffold[".gitignore"])
+    yield* writeText(book, "oversize-secret" + "字".repeat(WorkspacePartner.maxBytes / 3))
+    const session = yield* sessions.create({ title: "Large notebook" })
+    yield* writeText(book, "repaired-opening")
+    const missing = yield* ask(session)
+    expect(missing).toContain("No workspace notebook bound (notebook exceeds 48 KiB)")
+    expect(missing).not.toMatch(/oversize-secret|repaired-opening|maintain the whole|docs\/diary\/YYYY/)
+    const next = yield* ask(yield* sessions.create({ title: "Fresh notebook" }))
+    expect(next).toContain("repaired-opening")
+    expect(next).not.toContain("No workspace notebook bound")
+  }),
+  { git: true },
+)
+
 it.instance(
   "workspace partner starts blank, keeps legacy data in place and carries edits into the next Code session",
   () =>
@@ -8892,6 +8917,8 @@ it.instance(
       expect(prefix).toContain("project-rule-sentinel")
       expect(prefix).toContain("Commit attribution: Red.")
       expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
+      expect(prefix).toContain("proactively merge reusable changes")
+      expect(prefix).toContain("updating existing docs in place")
       expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
       const requests = yield* llm.inputs
       expect(requests).toHaveLength(3)

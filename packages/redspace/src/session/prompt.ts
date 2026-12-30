@@ -2762,7 +2762,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             )
           }
           if (partner) {
-            const memory = mainCode ? WorkspacePartner.reminder(partner) : "Return lessons to the parent session."
+            const memory = mainCode ? WorkspacePartner.reminder(partner, sectionLabels.includes("handoff")) : "Return lessons to the parent session."
             if (memory) system.push(memory)
           } else if (!chatMode)
             system.push(

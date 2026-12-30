@@ -19,10 +19,17 @@ test("draft boundaries ignore fenced and indented code, preserve CRLF and distin
 
 test("the diary location follows the bound notebook, never a legacy or unavailable workspace", () => {
   const blank = WorkspacePartner.blank("root")
-  expect(WorkspacePartner.reminder(blank)).toBe("")
+  expect(WorkspacePartner.reminder(blank)).toContain("No workspace notebook bound")
+  expect(WorkspacePartner.reminder(blank)).not.toMatch(/RedSpace\.md|YYYY-MM/)
+  expect(WorkspacePartner.reminder({ ...blank, unavailable: "disabled" })).toContain("disabled here")
   expect(WorkspacePartner.reminder({ root: "root", draft: "legacy" })).not.toContain("diary")
   for (const file of [".redcode/RedSpace.md", ".redspace/RedSpace.md"] as const) {
-    const text = WorkspacePartner.reminder({ ...blank, file })
+    const text = WorkspacePartner.reminder({ ...blank, file }, false)
+    expect(text).not.toContain("omitted")
+    expect(WorkspacePartner.reminder({ ...blank, file, draft: "name" }, false)).toContain("Opening omitted")
+    expect(text).toContain("On completion, corrections or key decisions")
+    expect(text).toContain("Skip read-only work, opt-outs and unchanged facts")
+    expect(text).toContain("updating existing docs in place")
     expect(text).toContain(file.replace("RedSpace.md", "docs/diary/YYYY-MM.md"))
   }
 })
