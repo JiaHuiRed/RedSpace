@@ -198,7 +198,7 @@ async function batch(tab: ProjectTab, steps: Step[], vision: boolean, signal: Ab
         check()
         results.push({ action: s.action, ok: true, url: location(), ...result })
       } catch (error) {
-        if (current.aborted && tab.shared) tab.release()
+        if (current.aborted) tab.failControl()
         const reason = error instanceof Error ? error.message.slice(0, 320) : "Could not perform this action"
         const message = current.aborted
           ? "Stopped or timed out. Check the page before continuing. Do not replay."

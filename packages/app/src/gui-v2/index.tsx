@@ -527,6 +527,11 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   // 文件树不是常驻栏：侧栏一个按钮快捷展开，与面板自己的开关共用这份状态。
   const [projectOpen, setProjectOpen] = createSignal(false)
   const [fileDraft, setFileDraft] = createSignal<{ sessionID: string; draft: ReviewDraft }>()
+  // 保存按钮在事件回调中读取草稿。把条件留在普通函数里，避免 JSX getter 临时创建 memo。
+  const activeReview = () => {
+    const record = fileDraft()
+    if (record && record.sessionID === activeID()) return record.draft
+  }
   const [fileFocus, setFileFocus] = createSignal<{ sessionID: string; workspace?: string; note: ReviewComment }>()
   const clipboard = createMemo(on(() => props.serverKey, (scope) => createIslandClipboard({
     scope,
@@ -1516,7 +1521,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
               workspace={readerWorkspace()}
               sessionID={activeID() ?? ""}
               open={projectOpen()}
-              review={fileDraft()?.sessionID === activeID() ? fileDraft()?.draft : undefined}
+              review={activeReview()}
               focusFile={fileFocus()?.sessionID === (activeID() ?? "") && fileFocus()?.workspace === readerWorkspace() ? fileFocus()?.note : undefined}
               restoreFocus={() => document.querySelector<HTMLButtonElement>('[data-action="rail-project"]')?.focus()}
               onOpenChange={(open) => {

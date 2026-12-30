@@ -80,6 +80,8 @@ async function main() {
   ])
   assert.equal(tab.state.url, url.split("?")[0])
   await share(false)
+  await command({ action: "bounds" })
+  await mount()
   assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
   const mark = await js("amount.value='1107';mark")
   // Exercise a user-initiated route. Chromium can skip history entries created without activation.
@@ -121,7 +123,7 @@ async function main() {
   const running = perform([{ action: "wait", ms: 320 }, byRef], true)
   await sleep(45)
   assert(tab.state.busy)
-  await assert.rejects(perform([click]), /manual control/)
+  await assert.rejects(perform([click]), /already operating/)
   await share(false)
   await running
   assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
@@ -164,22 +166,77 @@ async function main() {
   await sleep(40)
   cancel.abort()
   await aborted
+  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
   await sleep(280)
   assert.equal(await js("n"), 2)
   const release = reserveServerPort(address.port)
   assert.equal(projectAddress(url), false)
   release()
   await share()
+  // The compaction dialog temporarily covers the native page. Never queue a click behind it.
+  const interrupted = perform([{ action: "wait", ms: 500 }, click], true)
+  await sleep(0)
+  assert(tab.state.busy)
+  await command({ action: "bounds" })
+  assert.deepEqual(latest(), [[pageKey(scope), "hidden"]])
+  await interrupted
+  const blocked = assert.rejects(perform([click]), /hidden/)
+  await mount()
+  await blocked
+  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
   await command({ action: "hide" })
   assert.deepEqual(latest(), [[pageKey(scope), "hidden"]])
+  await js("history.replaceState(null, '', '#summary')")
+  await command({ action: "unbind" })
   await command({ action: "bind", scope: { ...scope, sessionID: "ses_other" } })
   assert.deepEqual(latest(), [])
   await assert.rejects(perform([click]), /hidden or closed/)
   await command({ action: "bind", scope })
   await mount()
-  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
+  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
   assert.deepEqual(await js("[mark,amount.value,n]"), [mark, "1107", 2])
+  await perform([click])
+  assert.equal(await js("n"), 3)
   assert.equal(visits, 1)
+
+  // Reloading even the same URL replaces the document, unlike the hash change above.
+  await command({ action: "hide" })
+  const reloaded = once(tab.page, "did-finish-load", { signal: AbortSignal.timeout(3000) })
+  tab.page.reload()
+  await reloaded
+  await mount()
+  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
+  await assert.rejects(perform([{ action: "observe" }]), /manual control/)
+
+  // Hold the next project's response until the preview has been covered and restored.
+  await share()
+  const second = createServer()
+  await new Promise<void>((done) => second.listen(0, "127.0.0.1", done))
+  const target = second.address()
+  assert(target && typeof target === "object")
+  const requested = once(second, "request", { signal: AbortSignal.timeout(3000) })
+  const loading = tab.page.loadURL(`http://127.0.0.1:${target.port}/`)
+  const [, response] = await requested
+  await command({ action: "bounds" })
+  await mount()
+  const ready = once(tab.page, "dom-ready", { signal: AbortSignal.timeout(3000) })
+  const resource = once(second, "request", { signal: AbortSignal.timeout(3000) })
+  response.setHeader("Content-Type", "text/html")
+  response.end('<title>Second project</title><img src="/slow">')
+  const [image, data] = await resource
+  assert.equal(image.url, "/slow")
+  await ready
+  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
+  await assert.rejects(perform([{ action: "observe" }]), /manual control/)
+
+  // This document is already committed. A pending image is not a pending navigation.
+  await share()
+  await command({ action: "hide" })
+  await mount()
+  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
+  data.end()
+  await loading
+  second.close()
   await command({ action: "destroy" })
   assert.deepEqual(latest(), [])
   lifetime.abort()
@@ -189,6 +246,7 @@ async function main() {
   assert.equal(await driveProject({ ...request, steps: [{ action: "newpage" }] }), undefined)
   await command({ action: "navigate", url: new URL("/redirect", url).href }).catch(() => {})
   assert.deepEqual(latest(), [])
+  await mount()
   assert(!host.target(request)!.page.getURL().includes("example.invalid"))
   host.dispose()
   win.destroy()

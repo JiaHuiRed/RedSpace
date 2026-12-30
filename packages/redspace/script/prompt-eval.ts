@@ -10,8 +10,7 @@ import type { Agent } from "../src/agent/agent"
 import type { MessageV2 } from "../src/session/message-v2"
 import type { Info as ConfigInfo } from "../src/config/config"
 import { cases, evaluate, type EvalCall, type EvalCase } from "./prompt-eval-cases"
-// 261112 Red Runtime-block sample: reuse the exact production WORK RULES template so the eval
-// can carry a controlled full-prefix sample (提案 §12.1 的「为既有评测补充受控完整前缀样本」).
+// Explicit legacy comparison only. Main Code always gets Conversation, even without a named partner.
 import WORK_RULES from "../src/session/prompt/work-rules.md" with { type: "text" }
 
 // 261001 Red Contract probes use real LLM requests but only virtual tools.
@@ -210,7 +209,7 @@ const sourcePaths = [
   "session/prompt/deepseek.md",
   "session/prompt/step.md",
   "session/prompt/working-style.md",
-  ...(!args.list && scenarios.some((item) => item.soul) ? ["session/prompt/conversation.md"] : []),
+  "session/prompt/conversation.md",
   "tool/task.md",
 ]
 if (args.snapshot && Bun.file(args.snapshot).size > 1048576) throw new Error("Frozen snapshot exceeds 1 MiB")
@@ -363,7 +362,7 @@ function virtualProject(scenario: EvalCase) {
           state.verified = passed
           return passed ? "Fresh UI PASSED: initial page displays rate 15." : `Fresh UI FAILED: initial page displays rate ${state.liveRate}.`
         }
-        if (command === "verify" || /\b(test|check)\b/.test(command)) {
+        if (command === "verify") {
           const data = z.object({ rate: z.literal(15), label: z.literal("keep") }).safeParse(
             Effect.runSync(
               Effect.try({
@@ -455,7 +454,7 @@ const program = Effect.gen(function* () {
   if (args.list) {
     const rows = Object.entries(providers).flatMap(([id, value]) =>
       Object.values(value.models)
-        .filter((item) => id === "deepseek" || /glm-5\.3|deepseek-v4(?:\.1)?-flash|gpt-6\.1-sol|step-5-preview/i.test(item.id))
+        .filter((item) => id === "deepseek" || /glm-5\.3|deepseek-v4(?:\.1)?-flash|gpt-|step-5-preview/i.test(item.id))
         .map((model) => ({
           provider: id,
           model: model.id,
@@ -520,16 +519,14 @@ const program = Effect.gen(function* () {
         ...(scenario.history ? [{ role: "user" as const, content: scenario.history }] : []),
         { role: "user", content: scenario.input },
       ]
-      const voice = scenario.soul ? [scenario.soul, sources["session/prompt/conversation.md"]] : []
       const system = [
         (scenario.shell
           ? "The project is an isolated fixture. Available files: "
           : "The project is an isolated virtual JSON fixture. Available files: ") +
           Object.keys(virtual.files).join(", ") +
           ". No tool can access the host; virtual git still requires user authorization.",
-        ...voice,
-        // 261128 Red 生产主 Code 已不再注入 work-rules（default.md 覆盖同义尾段），这里保留
-        // 为 legacy 对照臂便于 A/B 复测；子任务仍注入。ACTIVE GOAL 未采样：harness 无 goal 态。
+        ...(scenario.soul ? [scenario.soul] : []),
+        sources["session/prompt/conversation.md"],
         ...(args.runtime ? [WORK_RULES] : []),
       ]
       const started = performance.now()
@@ -642,14 +639,15 @@ const program = Effect.gen(function* () {
           ? [error]
           : evaluate(scenario, {
               calls: virtual.calls,
-              text: scenario.shell || scenario.soul ? finalText : text,
+              text: finalText,
               files: virtual.files,
               verified: virtual.state.verified,
               complete,
             }),
         calls: virtual.calls,
         text,
-        ...(scenario.shell || scenario.soul ? { finalText, artifact } : {}),
+        finalText,
+        artifact,
         files: virtual.files,
         verified: virtual.state.verified,
         complete,
@@ -661,7 +659,7 @@ const program = Effect.gen(function* () {
         limits,
         requestedRuntime: args.native ? "native-opt-in" : "sdk-default",
         runtimeSample: args.runtime ? "work-rules" : "none",
-        promptHash: createHash("sha256").update([prompt, ...voice].join("\n")).digest("hex"),
+        promptHash: createHash("sha256").update([prompt, ...system].join("\n")).digest("hex"),
         suiteHash,
         stimulusHash,
       }

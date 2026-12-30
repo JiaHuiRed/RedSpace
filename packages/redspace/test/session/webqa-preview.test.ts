@@ -14,6 +14,7 @@ test("desktop hints are bounded, current, and cannot dispatch actions or reveal 
       state = value
       const notice = projectNotice(owner)!
       expect(notice).toContain(text)
+      if (value === "hidden") expect(notice).not.toContain("允许 WebQA")
       expect(notice).not.toContain(owner.directory)
       expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(256)
     }
