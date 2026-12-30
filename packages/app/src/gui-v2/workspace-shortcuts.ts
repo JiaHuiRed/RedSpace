@@ -22,6 +22,12 @@ export const cycleEffortKey = { id: "v2.cycleEffort", label: "settings.keys.cycl
 export const lastEffortKey = { id: "v2.lastEffort", label: "settings.keys.lastEffort", defaultKey: "mod+alt+d" } as const
 export const switchTabKey = { id: "v2.switchTab", label: "settings.keys.switchTab", defaultKey: "mod+alt+j" } as const
 export const queueOnceKey = { id: "v2.queueOnce", label: "settings.keys.queueOnce", defaultKey: "mod+shift+e" } as const
+export const findTextKey = { id: "v2.findText", label: "settings.keys.findText", defaultKey: "mod+shift+k" } as const
+export const nextMatchKey = { id: "v2.nextMatch", label: "settings.keys.nextMatch", defaultKey: "mod+g" } as const
+export const previousMatchKey = { id: "v2.previousMatch", label: "settings.keys.previousMatch", defaultKey: "mod+shift+g" } as const
+export const previousTurnKey = { id: "v2.previousTurn", label: "settings.keys.previousTurn", defaultKey: "mod+alt+[" } as const
+export const nextTurnKey = { id: "v2.nextTurn", label: "settings.keys.nextTurn", defaultKey: "mod+alt+]" } as const
+export const focusDraftKey = { id: "v2.focusDraft", label: "settings.keys.focusDraft", defaultKey: "mod+alt+m" } as const
 export const workspaceShortcuts = [
   searchShortcut, terminalShortcut, attachShortcut, computerShortcut,
   approveKey,
@@ -30,6 +36,12 @@ export const workspaceShortcuts = [
   lastEffortKey,
   switchTabKey,
   queueOnceKey,
+  findTextKey,
+  nextMatchKey,
+  previousMatchKey,
+  previousTurnKey,
+  nextTurnKey,
+  focusDraftKey,
   voiceShortcut,
 ] as const
 

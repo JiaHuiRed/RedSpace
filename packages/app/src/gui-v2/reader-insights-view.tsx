@@ -39,7 +39,7 @@ import { readerText, type ReaderInsightsKey } from "./reader-insights.strings"
 import type { SessionFeed, SessionFeedRow } from "./session-feed"
 import { createSessionQuota, quotaRows, type SessionQuota } from "./session-quota"
 import { errorDetail } from "./session-error"
-import { SessionSearch, type SessionSearchLocate } from "./session-search"
+import { SessionSearch, type SessionSearchProps, type SessionSearchLocate } from "./session-search"
 import { setPartExpanded, type SessionViewState } from "./session-view"
 import { createV2Tooltip } from "./v2-tooltip"
 import { guiV2Locale } from "./strings"
@@ -102,6 +102,7 @@ export type ReaderCapsulesProps = {
   onJump?: (messageID: string) => void
   /** 轮次页的全会话搜索：传入后「轮次」标签顶部出现搜索面板，命中交给 reader 定位。 */
   onSearchHit?: SessionSearchLocate
+  onSearchPage?: SessionSearchProps["onPage"]
   /** 显式清除或提交新搜索时清掉正文旧高亮；窄窗自动收起不调用。 */
   onClearSearch?: () => void
 }
@@ -1320,6 +1321,7 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
               if (located && !wide()) setOpen(false)
               return located
             }}
+            onPage={props.onSearchPage}
             onClear={props.onClearSearch}
           />
         )}

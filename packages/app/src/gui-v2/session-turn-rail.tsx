@@ -14,6 +14,7 @@ export function SessionTurnRail(props: {
   sessionID: string
   visible: boolean
   revision: string
+  registerNavigation?: (navigate: (current: string, step: number) => Promise<void>) => void
   onJump: (messageID: string) => Promise<boolean | undefined>
 }) {
   const [entries, setEntries] = createSignal<SessionOutlineResponse["entries"]>([])
@@ -42,7 +43,30 @@ export function SessionTurnRail(props: {
     })()
   })
 
-  onCleanup(() => navigation++)
+  let lookup: AbortController | undefined
+  props.registerNavigation?.(async (current, step) => {
+    lookup?.abort()
+    const { client, sessionID, revision } = props
+    if (!loaded || loaded.client !== client || loaded.sessionID !== sessionID || loaded.revision !== revision) {
+      const request = lookup = new AbortController()
+      try {
+        const { data } = await client.session.outline({ sessionID }, { signal: request.signal, throwOnError: true })
+        if (request.signal.aborted || data.sessionID !== sessionID || revision !== props.revision) return
+        loaded = { client, sessionID, revision }
+        setEntries(data.entries)
+      } catch {
+        if (!request.signal.aborted) setFailed(true)
+        return
+      }
+    }
+    const i = entries().findIndex((item) => item.messageID === current)
+    const next = entries()[i + step]
+    if (i >= 0 && next) await jump(next.messageID)
+  })
+  onCleanup(() => {
+    lookup?.abort()
+    navigation++
+  })
 
   async function jump(messageID: string) {
     const request = ++navigation

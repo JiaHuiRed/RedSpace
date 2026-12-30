@@ -65,7 +65,8 @@ export type SessionSearchProps = {
   /** Chat 阅读器用折叠面板；默认常驻（Code 轮次页）。 */
   collapsible?: boolean
   toggleHost?: HTMLElement
-  request?: { query?: string }
+  request?: { query?: string; fill?: boolean }
+  onPage?: (page: SearchState | undefined) => void
   onCollapse?: () => void
   onTitles?: (query: string) => void
 }
@@ -162,6 +163,11 @@ export function SessionSearch(props: SessionSearchProps) {
   let queryAbort: AbortController | undefined
   let locateAbort: AbortController | undefined
 
+  createEffect(() => {
+    const page = state()
+    props.onPage?.(page?.q === input().trim() ? page : undefined)
+  })
+
   function save() {
     writeCache(activeClient, activeScope, {
       input: input(),
@@ -231,6 +237,10 @@ export function SessionSearch(props: SessionSearchProps) {
     if (collapsible() && !open()) return
     const q = page ? state()?.q : input().trim()
     if (!q || running()) return
+    if (!page && state()?.q === q && !state()?.error && state()?.hits.length) {
+      resultsEl?.querySelector<HTMLElement>("[data-slot=session-search-hit]")?.focus()
+      return
+    }
     stopLocate()
     setLocateError(undefined)
     if (!page) {
@@ -326,7 +336,7 @@ export function SessionSearch(props: SessionSearchProps) {
       queryAbort?.abort()
       setRunning(false)
       setInput(request.query.slice(0, 256))
-      void runSearch()
+      if (!request.fill) void runSearch()
     }
     queueMicrotask(() => field?.focus({ preventScroll: true }))
   }))
@@ -342,7 +352,18 @@ export function SessionSearch(props: SessionSearchProps) {
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    if (event.key !== "Escape" || isImeKey(event)) return
+    if (event.defaultPrevented || isImeKey(event)) return
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      const items = Array.from(resultsEl?.querySelectorAll<HTMLElement>("[data-slot=session-search-hit]:not(:disabled)") ?? [])
+      if (!items.length || state()?.q !== input().trim()) return
+      const index = items.indexOf(document.activeElement as HTMLElement)
+      if (index < 0 && document.activeElement !== field) return
+      const down = event.key === "ArrowDown"
+      event.preventDefault()
+      items[index < 0 ? (down ? 0 : items.length - 1) : (index + (down ? 1 : -1) + items.length) % items.length]?.focus()
+      return
+    }
+    if (event.key !== "Escape") return
     if (collapsible() && open()) {
       event.preventDefault()
       const reader = field?.closest('[data-component="session-reader"]')

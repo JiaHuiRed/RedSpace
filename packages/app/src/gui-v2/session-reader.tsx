@@ -36,7 +36,7 @@ import { buildContextParts } from "@/components/prompt-input/build-request-parts
 import { formatCommentNote } from "@/utils/comment-note"
 import { classifyClipboard, normalizePaste } from "@/components/prompt-input/paste"
 import { encodeFilePath } from "@/context/file/path"
-import type { SessionSearchHit } from "@/pages/session/search-scope"
+import type { SearchState, SessionSearchHit } from "@/pages/session/search-scope"
 import { submitAcknowledgedChat } from "@/utils/chat-send-ack"
 import { compareTime, Identifier } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
@@ -118,6 +118,7 @@ import { setSessionArchived } from "./session-archive"
 import {
   isTypingKey,
   matchesSendShortcut, matchesWorkspaceShortcut, queueOnceKey, shortcutTooltip,
+  bindShortcut, findTextKey, nextMatchKey, previousMatchKey, previousTurnKey, nextTurnKey, focusDraftKey,
   shortcutAria,
   shortcutLabel,
   workspaceSendBinding,
@@ -378,7 +379,13 @@ export function SessionReader(props: SessionReaderProps) {
   const sessionTabDock = useContext(SessionTabDock)
   const inspector = useContext(WorkspaceInspector)
   const readerActions = useReaderActions()
-  const [searchRequest, setSearchRequest] = createSignal<{ query?: string }>()
+  const [searchRequest, setSearchRequest] = createSignal<{ query?: string; fill?: boolean }>()
+  let matches: SearchState | undefined
+  let matchPosition = -1
+  function rememberMatches(page: SearchState | undefined) {
+    if (matches !== page) matchPosition = -1
+    matches = page
+  }
   const localPet = useContext(WorkspacePetContext)?.baby
   function submitOptions(signal: AbortSignal, attempt: SendAttempt, voiceRoute?: string) {
     // The composer has already handed off its files. Use the submitted snapshot, not the next draft.
@@ -933,6 +940,7 @@ export function SessionReader(props: SessionReaderProps) {
       signal.throwIfAborted()
       if (disposed || !part.isConnected) return false
       searchMark = markSearchPart(part, query)
+      if (matches?.q === query) matchPosition = matches.hits.indexOf(hit)
       if (!searchMark) return false
       const rect = searchMark.range.getClientRects()[0] ?? part.getBoundingClientRect()
       // Leave some of the original context above the hit, including the tool's header where it fits.
@@ -1260,6 +1268,8 @@ export function SessionReader(props: SessionReaderProps) {
 
   async function refreshBranch() {
     const revision = outlineBranch() + 1
+    matches = undefined
+    matchPosition = -1
     setOutlineBranch(revision)
     retryBranch = true
     try {
@@ -2932,6 +2942,42 @@ export function SessionReader(props: SessionReaderProps) {
   const temporary = () => props.compact ? dock?.store() : sideChat()
   const askTemporary = (text: string) => paired()?.show("temporary", text) ?? !!sideChat()?.open(text)
 
+  let moveTurn: ((current: string, step: number) => Promise<void>) | undefined
+  if (!props.compact) {
+    bindShortcut(focusDraftKey, () => {
+      if (!draftElement) return false
+      const side = document.querySelectorAll<HTMLTextAreaElement>('#daily-dock textarea[data-slot="draft"], #daily-dock textarea[data-slot="side-chat-input"]')
+      const other = Array.from(side).find((editor) => !editor.disabled && editor.getClientRects().length)
+      const target = other && (document.activeElement === draftElement || !draftElement.getClientRects().length) ? other : draftElement
+      target.focus({ preventScroll: true })
+    })
+    bindShortcut(findTextKey, () => {
+      if (!liveSessionID || !viewport || !viewport.getClientRects().length) return false
+      const selected = window.getSelection()
+      const query = selected && viewport.contains(selected.anchorNode) && viewport.contains(selected.focusNode)
+        ? selected.toString().trim() : ""
+      setSearchRequest({ query: query.length <= 256 ? query : "", fill: true })
+    })
+    const matchScope = new AbortController()
+    onCleanup(() => matchScope.abort())
+    function stepMatch(step: number) {
+      if (!matches?.hits.length || !viewport?.getClientRects().length) return false
+      const n = matches.hits.length
+      matchPosition = matchPosition < 0 ? (step > 0 ? 0 : n - 1) : (matchPosition + step + n) % n
+      void locateSearchHit(matches.hits[matchPosition]!, matches.q, matchScope.signal).catch(() => {})
+    }
+    bindShortcut(previousMatchKey, () => stepMatch(-1))
+    bindShortcut(nextMatchKey, () => stepMatch(1))
+    const stepTurn = (step: number) => {
+      if (!viewport || !liveSessionID || !navigationReady() || completion() || !viewport.getClientRects().length) return false
+      const visible = turnAnchor ?? turns().findLast((turn) =>
+        (rowWindow.top(turn.user.id) ?? Infinity) <= viewport!.scrollTop + 10)?.user.id ?? turns()[0]?.user.id
+      if (visible) void moveTurn?.(visible, step)
+    }
+    bindShortcut(previousTurnKey, () => stepTurn(-1))
+    bindShortcut(nextTurnKey, () => stepTurn(1))
+  }
+
   const reader = (
     <section
       data-component="session-reader"
@@ -2952,6 +2998,7 @@ export function SessionReader(props: SessionReaderProps) {
         {(id) => (
           <SessionSearch
             request={searchRequest()}
+            onPage={rememberMatches}
             toggleHost={props.dailyHistory ? props.titleRow : undefined}
             onTitles={readerActions?.titles()}
             onCollapse={props.mode === "code" ? () => setSearchRequest(undefined) : undefined}
@@ -2974,6 +3021,7 @@ export function SessionReader(props: SessionReaderProps) {
               visible={navigationReady() && railFits() && !inspector?.isOpen?.() && !sideChatOpen()}
               revision={`${outlineBranch()}:${outlineTail() ?? ""}`}
               onJump={jumpToTurn}
+              registerNavigation={(navigate) => { moveTurn = navigate }}
             />
           )}
         </Show>
@@ -3196,6 +3244,7 @@ export function SessionReader(props: SessionReaderProps) {
             providerID={identity().model?.providerID}
             busy={running()}
             onJump={jumpToRow}
+            onSearchPage={rememberMatches}
             onSearchHit={searchRequest() ? undefined : locateSearchHit}
             onClearSearch={clearSearchMark}
             reviewRequest={reviewFocus()}
