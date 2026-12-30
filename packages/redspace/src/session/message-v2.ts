@@ -847,7 +847,10 @@ export function toStoredPart(part: Part): Part {
 }
 
 export function fromStoredPart(part: Part): Part {
-  part = Attachment.restore(part)
+  return publicStoredPart(Attachment.restore([part])[0])
+}
+
+function publicStoredPart(part: Part): Part {
   if (part.type !== "tool" || part.tool !== "edit" || part.state.status === "pending")
     return ComputerPrivacy.publicPart(part)
   const metadata = part.state.metadata
@@ -872,13 +875,17 @@ export function fromStoredPart(part: Part): Part {
   }
 }
 
-const part = (row: typeof PartTable.$inferSelect) =>
-  fromStoredPart({
-    ...row.data,
+type StoredRow = typeof PartTable.$inferSelect
+
+function partsFromRows(rows: (Omit<StoredRow, "data"> & { data: StoredRow["data"] | string })[]) {
+  const parts = rows.map((row) => ({
+    ...(typeof row.data === "string" ? JSON.parse(row.data) : row.data),
     id: row.id,
     sessionID: row.session_id,
     messageID: row.message_id,
-  } as Part)
+  } as Part))
+  return Attachment.restore(parts).map(publicStoredPart)
+}
 
 // Keep the cursor predicate in the same order as the session/time/id index.
 const older = (row: Cursor) =>
@@ -916,11 +923,10 @@ function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryPar
         .orderBy(PartTable.message_id, PartTable.id)
         .all(),
     )
-    for (const row of partRows) {
-      const next = part({ ...row, data: typeof row.data === "string" ? JSON.parse(row.data) : row.data })
-      const list = partByMessage.get(row.message_id)
+    for (const next of partsFromRows(partRows)) {
+      const list = partByMessage.get(next.messageID)
       if (list) list.push(next)
-      else partByMessage.set(row.message_id, [next])
+      else partByMessage.set(next.messageID, [next])
     }
   }
 
@@ -1886,7 +1892,7 @@ export function parts(message_id: MessageID) {
   const rows = Database.use((db) =>
     db.select().from(PartTable).where(eq(PartTable.message_id, message_id)).orderBy(PartTable.id).all(),
   )
-  return rows.map(part)
+  return partsFromRows(rows)
 }
 
 export function hasTaskSteerTrace(input: { sessionID: SessionID; taskSessionID: SessionID; requestID: string }) {
@@ -1925,7 +1931,7 @@ export function getPart(input: { sessionID: SessionID; messageID: MessageID; par
         ),
       )
       .get()
-    return row ? part(row.part) : undefined
+    return row ? partsFromRows([row.part])[0] : undefined
   })
 }
 
@@ -2038,7 +2044,7 @@ export function findToolPartByCallID(messageID: MessageID, callID: string): Tool
       .get(),
   )
   if (!row) return undefined
-  const item = part(row.part)
+  const item = partsFromRows([row.part])[0]
   return item.type === "tool" ? item : undefined
 }
 

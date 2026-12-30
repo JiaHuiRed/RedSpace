@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { eq, sql } from "drizzle-orm"
+import { sql } from "drizzle-orm"
 import type { MessageV2 } from "../session/message-v2"
 import { AttachmentBlobTable as Blob, PartAttachmentTable as Link } from "./attachment.sql"
 import { marker } from "./attachment-url"
@@ -93,27 +93,44 @@ export function link(db: Database.TxOrDb, id: string, pending: Pending) {
   }
 }
 
-export function restore(part: Part): Part {
-  if (part.type !== "file" && part.type !== "tool") return part
-  if (!files(part).some((file) => typeof file?.url === "string" && file.url.startsWith(marker))) return part
-  return Database.use((db) => {
-    const rows = db
-      .select({ digest: Blob.digest, data: Blob.data })
-      .from(Link)
-      .innerJoin(Blob, eq(Blob.digest, Link.digest))
-      .where(eq(Link.part_id, part.id))
-      .all()
-    const bodies = new Map<string, string>()
-    for (const row of rows) {
-      const data = Buffer.from(row.data)
+function referenced(part: Part) {
+  if (part.type !== "file" && part.type !== "tool") return false
+  return files(part).some((file) => typeof file?.url === "string" && file.url.startsWith(marker))
+}
+
+// Collect only links owned by this read. Group before joining the BLOB so
+// duplicate references never pull the same binary through SQLite twice.
+// Stream distinct originals one by one to avoid retaining a page of buffers.
+export function restore(parts: Part[]): Part[] {
+  const ids = parts.filter(referenced).map((part) => part.id)
+  if (!ids.length) return parts
+  const statement = Database.Client().$client.prepare<{ digest: string; owners: string; data: Uint8Array }, [string]>(`
+    SELECT links.digest, links.owners, b.data
+    FROM (
+      SELECT digest, json_group_array(part_id) AS owners
+      FROM part_attachment
+      WHERE part_id IN (SELECT value FROM json_each(?))
+      GROUP BY digest
+    ) AS links
+    JOIN attachment_blob AS b ON b.digest = links.digest
+  `)
+  const bodies = new Map<string, { owners: Set<string>; body: string }>()
+  try {
+    for (const row of statement.iterate(JSON.stringify(ids))) {
+      const data = Buffer.from(row.data.buffer, row.data.byteOffset, row.data.byteLength)
       if (digest(data) !== row.digest) throw new Error("Attachment payload failed verification")
-      bodies.set(row.digest, data.toString("base64"))
+      bodies.set(row.digest, { owners: new Set(JSON.parse(row.owners)), body: data.toString("base64") })
     }
+  } finally {
+    statement.finalize?.()
+  }
+  return parts.map((part) => {
+    if (!referenced(part)) return part
     return transform(part, (file) => {
       if (typeof file?.url !== "string" || !file.url.startsWith(marker)) return file
-      const body = bodies.get(file.url.slice(marker.length))
-      if (!body) throw new Error("Missing attachment payload for this part")
-      return { ...file, url: prefix(file) + body }
+      const payload = bodies.get(file.url.slice(marker.length))
+      if (!payload?.owners.has(part.id)) throw new Error("Missing attachment payload for this part")
+      return { ...file, url: prefix(file) + payload.body }
     })
   })
 }

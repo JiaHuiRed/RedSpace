@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { Effect, Layer } from "effect"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { ModelID, ProviderID } from "@/provider/schema"
@@ -187,6 +187,32 @@ it.live("a failed binary verification rolls back a historical rewrite and leaves
         db.run("UPDATE attachment_blob SET data = ? WHERE digest = ?", [data, digest])
         yield* session.remove(owner.sessionID)
       }
+    }),
+  ),
+)
+
+it.live("a page fetches shared originals together but still requires a separate link for every part", () =>
+  provideTmpdirInstance(() =>
+    Effect.gen(function* () {
+      const { session, owner, file } = yield* fixture()
+      const db = Database.Client().$client
+      const parts = [file(19), file(19), file(20)]
+      for (const part of parts) yield* session.updatePart(part)
+      const prepare = spyOn(db, "prepare")
+      const query = spyOn(db, "query")
+      try {
+        const page = yield* MessageV2.page({ sessionID: owner.sessionID, limit: 50 })
+        expect(page.items[0].parts).toEqual(parts)
+        const reads = [...prepare.mock.calls, ...query.mock.calls].filter(([sql]) => sql.includes("attachment_blob"))
+        expect(reads).toHaveLength(1)
+      } finally {
+        prepare.mockRestore()
+        query.mockRestore()
+      }
+      // A broken link must not borrow a neighbouring part's matching payload.
+      db.run("DELETE FROM part_attachment WHERE part_id = ?", [parts[1].id])
+      expect(() => MessageV2.parts(owner.messageID)).toThrow("Missing attachment payload")
+      yield* session.remove(owner.sessionID)
     }),
   ),
 )
