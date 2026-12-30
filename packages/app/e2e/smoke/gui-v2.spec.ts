@@ -47,7 +47,8 @@ test("workspace links only mount a reader for their recorded owner", async ({ pa
   await openHistory(page)
   await expect(page.locator(`[data-session-id="${code!.id}"] a`)).toBeVisible()
   await expect(page.locator(`[data-session-id="${chat.id}"]`)).toHaveCount(0)
-  await page.locator('[data-mode="chat"]').click()
+  await page.keyboard.press("Escape")
+  await page.locator('[data-action="rail-manage-companions"]').click()
   await page.locator(`[data-entry-id="${companion.id}"] a`).click()
   await expect(page.locator(`[data-session-id="${chat.id}"] a`)).toBeVisible()
   await expect(page.locator(`[data-session-id="${code!.id}"]`)).toHaveCount(0)
@@ -401,16 +402,17 @@ test("a companion draft creates its Chat session in the companion workspace on f
 
   await page.goto("/v2.html#chat")
   await page.locator(`[data-entry-id="${companion.id}"] a`).click()
-  await expect(page.getByText("No recent conversations here.")).toBeVisible()
-  await page.locator('[data-action="new-session"]').click()
+  const main = page.getByRole("main")
+  await expect(main.getByText("No recent conversations here.")).toBeVisible()
+  await main.locator('[data-action="new-session"]').click()
   await expect(page).toHaveURL(new RegExp(`#chat/${companion.id}/new$`))
-  const draft = page.locator('textarea[data-slot="draft"]')
+  const draft = main.locator('textarea[data-slot="draft"]')
   await expect(draft).toBeVisible()
   expect(creates).toEqual([])
 
   const text = "hello chat"
   await draft.fill(text)
-  await page.locator('[data-action="send-message"]').click()
+  await main.locator('[data-action="send-message"]').click()
   await expect.poll(() => prompts.length).toBe(1)
   expect(creates).toHaveLength(1)
   expect(creates[0]?.directory).toBe(companion.directory)
@@ -418,10 +420,10 @@ test("a companion draft creates its Chat session in the companion workspace on f
   expect(prompts[0]?.directory).toBe(companion.directory)
   expect(prompts[0]?.body.parts?.filter((part) => part.type === "text").map((part) => part.text)).toEqual([text])
   await expect(page).toHaveURL(new RegExp(`#chat/${companion.id}/${created.id}$`))
-  await expect(page.locator('[data-slot="session-directory"]')).toHaveCount(0)
+  await expect(main.locator('[data-slot="session-directory"]')).toHaveCount(0)
 
-  await page.locator("nav.gui-v2-crumbs").getByRole("link", { name: companion.name, exact: true }).click()
-  const row = page.locator(`[data-session-id="${created.id}"] a`)
+  await main.locator("nav.gui-v2-crumbs").getByRole("link", { name: companion.name, exact: true }).click()
+  const row = main.locator(`[data-session-id="${created.id}"] a`)
   await expect(row).toBeVisible()
   expect(listReads.some((url) => url.searchParams.get("withUserMessages") === "true")).toBe(true)
   await row.click()
@@ -657,11 +659,15 @@ test("a non-Git global project lists old sessions but offers no broken new-sessi
   }
   await mockRedCodeServer(page, { ...fixture, project: globalProject, sessions: [loose], pageMessages })
 
+  // global 聚合多个目录，侧栏只提供工作区入口，不把根目录当成可新建的项目。
   await page.goto("/v2.html")
-  await openProjectHome(page, "global")
+  await page.locator('#gui-v2-rail a[href="#code"]').click()
+  await expect(page.locator('main[data-workspace="code"] [data-state="empty"]')).toBeVisible()
+  await expect(page.locator('main textarea[data-slot="draft"]')).toHaveCount(0)
   await openHistory(page)
   await expect(page.locator(`[data-session-id="${loose.id}"] a`)).toBeVisible()
-  await expect(page.locator('[data-action="new-session"]')).toHaveCount(0)
+  const create = page.locator('[data-action="new-session"], [data-action="rail-new"], [data-action="project-new"]')
+  await expect(create).toHaveCount(0)
   await page.locator(`[data-session-id="${loose.id}"] a`).click()
   // reader 显示会话真正保存的目录，而不是 global sentinel 的 "/"。
   await expect(page.locator('[data-slot="session-directory"]')).toHaveText(loose.directory)
