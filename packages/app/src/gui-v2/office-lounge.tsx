@@ -1,16 +1,28 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { center, chooseMove, size, stones, undoRound, winningLine } from "./office-gomoku"
-import { actionLimit, readChapter, shortStory, storyPrompt, type Chapter } from "./office-story"
+import {
+  actionLimit,
+  openingPage,
+  readChapter,
+  shortPrompts,
+  shortStory,
+  storyPrompt,
+  type Chapter,
+  type Choice,
+} from "./office-story"
 import "./office-lounge.css"
 
 type Game = { first: boolean; moves: number[] }
-type Book = { path: number[]; chapters: Chapter[]; draft: string; custom: boolean }
+type Book = { path: Choice[]; shortDraft: string; chapters: Chapter[]; draft: string; custom: boolean }
 export type Play = { book: Book; game: Game }
 type Generate = (prompt: string, signal: AbortSignal) => Promise<string | undefined>
 
 export function newPlay(): Play {
-  return { book: { path: [], chapters: [], draft: "", custom: false }, game: { first: false, moves: [] } }
+  return {
+    book: { path: [], shortDraft: "", chapters: [], draft: "", custom: false },
+    game: { first: false, moves: [] },
+  }
 }
 
 type Treat = "chicken" | "coffee"
@@ -139,7 +151,7 @@ export function OfficeLounge(props: { play: Play; name: string; onClose: () => v
             <span>
               {custom()
                 ? "继续即兴故事"
-                : story().path.length === 3
+                : story().path.length === shortPrompts.length
                   ? "回看结局"
                   : story().path.length
                     ? "从书签继续"
@@ -174,7 +186,13 @@ export function OfficeLounge(props: { play: Play; name: string; onClose: () => v
 function Reader(props: { book: Book; generate?: Generate }) {
   const [book, setBook] = createStore(props.book)
   const [ui, setUI] = createStore({ pending: false, error: "", discard: false, previous: 0 })
-  const current = createMemo(() => (book.custom ? book.chapters.at(-1 - ui.previous) : shortStory(book.path)))
+  const current = createMemo(() =>
+    book.custom ? (book.chapters.at(-1 - ui.previous) ?? openingPage) : shortStory(book.path),
+  )
+  const draftKey = () => (book.custom ? "draft" : "shortDraft")
+  const draft = () => book[draftKey()]
+  const prompt = () =>
+    book.custom ? (book.chapters.length ? "或者，我想这样做……" : "写下你自己的开场……") : shortPrompts[book.path.length]
   let request: AbortController | undefined
   let article!: HTMLElement
   onCleanup(() => request?.abort())
@@ -187,12 +205,20 @@ function Reader(props: { book: Book; generate?: Generate }) {
   function top() {
     article.scrollTop = 0
     article.focus({ preventScroll: true })
-    article.scrollIntoView({ block: "nearest" })
+    article.closest("dialog")?.scrollTo({ top: 0 })
   }
 
-  async function advance(value: string) {
-    const action = value.trim()
-    if (!action || ui.pending || ui.previous || !props.generate) return
+  async function advance(value: Choice) {
+    if (ui.pending || ui.previous || ui.discard || !current().choices.length) return
+    const choice = typeof value === "string" ? value.trim() : value
+    if (choice === "") return
+    if (!book.custom) {
+      setBook({ path: [...book.path, choice], shortDraft: "" })
+      top()
+      return
+    }
+    const action = typeof choice === "number" ? current().choices[choice] : choice
+    if (!action || !props.generate) return
     const turn = new AbortController()
     request = turn
     setUI({ pending: true, error: "", discard: false })
@@ -213,7 +239,10 @@ function Reader(props: { book: Book; generate?: Generate }) {
 
   function back() {
     if (book.custom) setBook({ draft: book.chapters.at(-1)?.action ?? "", chapters: book.chapters.slice(0, -1) })
-    else setBook("path", book.path.slice(0, -1))
+    else {
+      const last = book.path.at(-1)
+      setBook({ path: book.path.slice(0, -1), shortDraft: typeof last === "string" ? last : "" })
+    }
     setUI({ error: "", discard: false })
     top()
   }
@@ -237,8 +266,7 @@ function Reader(props: { book: Book; generate?: Generate }) {
         </Show>
       </div>
       <article ref={article} tabIndex={-1}>
-        {current()?.body ??
-          "如果今晚可以去任何地方，你想在哪里醒来？\n\n写下主角、地点，或者一句没说完的话。接下来，你可以选一个行动，也可以自己写。"}
+        {current().body}
       </article>
       <Show when={book.custom && book.chapters.length > 1}>
         <div class="studio-tools">
@@ -274,42 +302,37 @@ function Reader(props: { book: Book; generate?: Generate }) {
         </div>
       </Show>
       <Show when={!ui.previous}>
-        <For each={current()?.choices}>
-          {(choice, index) => (
-            <button
-              class="studio-choice"
-              disabled={ui.pending || ui.discard}
-              onClick={() => {
-                if (book.custom) return void advance(choice)
-                setBook("path", [...book.path, index()])
-                top()
-              }}
-            >
-              <b>{index() + 1}</b>
-              {choice}
-            </button>
-          )}
-        </For>
-        <Show when={book.custom}>
+        <Show when={current().choices.length}>
+          <div class="studio-choices">
+            <For each={current().choices}>
+              {(choice, index) => (
+                <button class="studio-choice" disabled={ui.pending || ui.discard} onClick={() => void advance(index())}>
+                  <b>{index() + 1}</b>
+                  <span>{choice}</span>
+                </button>
+              )}
+            </For>
+          </div>
           <form
             onSubmit={(event) => {
               event.preventDefault()
-              void advance(book.draft)
+              void advance(draft())
             }}
           >
             <textarea
               maxLength={actionLimit}
-              aria-label="故事内容"
-              placeholder={book.chapters.length ? "或者，我想这样做……" : "例如，末班地铁在一座已经拆掉的站台停了。"}
-              value={book.draft}
+              rows={2}
+              aria-label={book.custom ? "故事内容" : "自由输入"}
+              placeholder={prompt()}
+              value={draft()}
               disabled={ui.pending || ui.discard}
-              onInput={(e) => setBook("draft", e.currentTarget.value)}
+              onInput={(e) => setBook(draftKey(), e.currentTarget.value)}
             />
             <Show
               when={ui.pending}
               fallback={
-                <button type="submit" disabled={!book.draft.trim() || ui.discard}>
-                  {book.chapters.length ? "续写" : "开篇"}
+                <button type="submit" disabled={!draft().trim() || ui.discard}>
+                  {book.custom ? (book.chapters.length ? "续写" : "开篇") : "写入"}
                 </button>
               }
             >
@@ -340,10 +363,10 @@ function Reader(props: { book: Book; generate?: Generate }) {
                     清空故事
                   </button>
                 </Show>
-                <Show when={!book.custom && book.path.length === 3}>
+                <Show when={!book.custom && !current().choices.length}>
                   <button
                     onClick={() => {
-                      setBook("path", [])
+                      setBook({ path: [], shortDraft: "" })
                       top()
                     }}
                   >
@@ -370,8 +393,10 @@ function Reader(props: { book: Book; generate?: Generate }) {
       </Show>
       <p class="studio-note">
         {book.custom
-          ? "开篇或续写会把本书内容发给服务端默认模型。仅在本次连接中保留，不写入日常会话或伙伴记忆。"
-          : "本地短篇 · 选择留在这本书里，不调用模型。"}
+          ? "点选或提交会将本书内容发给默认模型。故事只留在本次连接，不写入日常会话或伙伴记忆。"
+          : current().choices.length
+            ? "本地短篇 · 自写的台词会出现在下一页，不调用模型。"
+            : "本地短篇 · 完。退回一页可以换个结尾。"}
       </p>
     </div>
   )

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { center, chooseMove, size, stones, undoRound, winningLine } from "./office-gomoku"
-import { readChapter, shortStory, storyPrompt } from "./office-story"
+import { openingPage, readChapter, shortStory, storyPrompt, type Choice } from "./office-story"
 
 test("Five in a row accepts overlines in every direction but never wraps over an edge", () => {
   for (const step of [1, size, size + 1, size - 1]) {
@@ -29,17 +29,47 @@ test("The caller's edit changes what Jiang Yao knows six weeks later", () => {
   expect(shortStory([0, 0]).body).toContain("谁呀")
   expect(shortStory([1, 0]).body).toContain("为什么要敲")
   expect(shortStory([2, 0]).body).toContain("江对岸")
-  for (const i of [0, 1, 2]) {
-    for (const j of [0, 1]) {
-      for (const k of [0, 1]) expect(shortStory([i, j, k]).choices).toEqual([])
+  expect(shortStory([3, 0]).body).toContain("三下")
+})
+
+test("Every local decision has four distinct choices and an independent write-in route", () => {
+  const endings = new Set<string>()
+  function visit(path: Choice[]) {
+    const page = shortStory(path)
+    expect(page.body).not.toContain("undefined")
+    if (typeof path.at(-1) === "string") expect(page.body).toContain("我写的第" + path.length + "句")
+    if (path.length === 3) {
+      expect(page.choices).toEqual([])
+      endings.add(page.body)
+      return
     }
+    expect(page.choices).toHaveLength(4)
+    expect(new Set(page.choices).size).toBe(4)
+    for (let i = 0; i < 4; i++) visit([...path, i])
+    visit([...path, "我写的第" + (path.length + 1) + "句"])
   }
+  visit([])
+  expect(endings.size).toBeGreaterThanOrEqual(5)
+})
+
+test("Improvisation offers four actions even if a response repeats or omits suggestions", () => {
+  expect(openingPage.choices).toHaveLength(4)
+  expect(storyPrompt([], "冬夜")).toContain("四个")
+  const page = readChapter("抬头", "雪落了。\n> 出门\n＞ 带伞\n3. 回家\n> 4、伸出手\n> 多余选项\n@ 下雪")!
+  expect(page.choices).toEqual(["出门", "带伞", "回家", "伸出手"])
+  expect(page.body).toBe("雪落了。")
+  expect(page.note).toBe("下雪")
+  const incomplete = readChapter("抬头", "雪落了。\n> 出门\n> 出门\n> ")!
+  expect(incomplete.choices[0]).toBe("出门")
+  expect(new Set(incomplete.choices).size).toBe(4)
+  expect(readChapter("抬头", "雪落了。")?.choices).toHaveLength(4)
+  expect(readChapter("抬头", "8.14，第一场雪。")?.body).toBe("8.14，第一场雪。")
 })
 
 test("An improvised story keeps a bounded recent history, isolating its notes and opening", () => {
   const chapter = readChapter("旧书", "渡口\n> 过去\n> 等一等\n@ 钥匙在她手里")!
   expect(chapter.body).toBe("渡口")
-  expect(chapter.choices).toEqual(["过去", "等一等"])
+  expect(chapter.choices.slice(0, 2)).toEqual(["过去", "等一等"])
   const next = storyPrompt([chapter], "上船")
   expect(next).toContain("钥匙在她手里")
   expect(next).toContain("上船")
