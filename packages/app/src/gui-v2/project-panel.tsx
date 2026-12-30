@@ -22,6 +22,7 @@ import {
   onMount,
   Show,
   Switch,
+  untrack,
   useContext,
 } from "solid-js"
 import { createStore, reconcile } from "solid-js/store"
@@ -251,7 +252,8 @@ function SelectedPatch(
       setPatch(props.inline)
       return
     }
-    const cached = props.reusable && !retry ? props.cache.patch(source, file) : undefined
+    // A disconnect already schedules a refresh. Check cache eligibility only when reading.
+    const cached = untrack(() => props.reusable) && !retry ? props.cache.patch(source, file) : undefined
     if (cached !== undefined) {
       setPatch(cached)
       return
@@ -662,6 +664,11 @@ export function ProjectPanel(props: ProjectPanelProps) {
   // 工作区变更只认 git 工作树（vcs.diff mode git，含暂存与未跟踪文件）；branch 是同一接口
   // 对默认分支的比较。session.diff 的会话快照属于另一层语义，不能拿来冒充这里的结果。
   function loadChanges(preview = false) {
+    // A scope switch supersedes a pending refresh, including its branch lookup.
+    if (refreshTimer !== undefined) {
+      cancelRefresh()
+      loadVcs()
+    }
     const signal = controller.signal
     const seq = ++changesSeq
     setState("changes", "status", "loading")
@@ -717,6 +724,14 @@ export function ProjectPanel(props: ProjectPanelProps) {
     return !!info?.branch && !!info?.default_branch && info.branch !== info.default_branch
   }
 
+  function changeScope(scope: ChangeScope) {
+    // Drop the old selection before the patch reader can see the new source.
+    batch(() => {
+      setState("changes", { status: "idle", items: [], selected: undefined })
+      setState("scope", scope)
+    })
+  }
+
   // 默认分支只在 git 项目里可用；取不到信息（非 git、失败）就当没有这个来源。
   function applyVcs(info: VcsInfo | undefined) {
     // The initial branch lookup races the first stats response. It is not a branch change.
@@ -729,8 +744,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (branchAvailable() || state.scope !== "branch") return
     // 分支来源失效（切回默认分支或换了项目）：退回工作树并按当前视图重取，不留在空列表上。
     setFocus(undefined)
-    setState("scope", "worktree")
-    setState("changes", { status: "idle", items: [], selected: undefined })
+    changeScope("worktree")
     if (state.open && !files()) loadChanges()
   }
 
@@ -762,7 +776,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   function openPanel() {
     if (state.open) return
-    clearTimeout(refreshTimer)
+    cancelRefresh()
     setState("open", true)
     loadPanel()
     if (!files()) loadVcs()
@@ -798,10 +812,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
     if (disposed || files() || note?.source === "file") return
     if (note) {
       setFocus({ ...note })
-      if (state.scope !== note.source) {
-        setState("scope", note.source)
-        setState("changes", { status: "idle", items: [], selected: undefined })
-      }
+      if (state.scope !== note.source) changeScope(note.source)
       selectChange(note.path)
     }
     if (!state.open) openPanel()
@@ -847,7 +858,13 @@ export function ProjectPanel(props: ProjectPanelProps) {
     setState("changes", "selected", path)
   }
 
+  function cancelRefresh() {
+    clearTimeout(refreshTimer)
+    refreshTimer = undefined
+  }
+
   function refreshChanges() {
+    cancelRefresh()
     cache.invalidate()
     loadChanges()
     loadVcs()
@@ -856,10 +873,11 @@ export function ProjectPanel(props: ProjectPanelProps) {
   function invalidate() {
     cache.invalidate()
     changesSeq++
-    clearTimeout(refreshTimer)
+    cancelRefresh()
     // Coalesce a tool's burst of file events. Closed panels only drop content;
     // they keep lightweight positions and never start background file reads.
     refreshTimer = setTimeout(() => {
+      refreshTimer = undefined
       if (!state.open || disposed) return
       if (files()) refreshTree()
       else refreshChanges()
@@ -921,7 +939,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
         // 目标一换就撤销上一目标的所有在途请求与缓存；仍打开时按当前视图重新取。
         controller.abort()
         controller = new AbortController()
-        clearTimeout(refreshTimer)
+        cancelRefresh()
         releaseContent()
         cache.clear()
         vcsKnown = false
@@ -942,7 +960,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
 
   onCleanup(() => {
     disposed = true
-    clearTimeout(refreshTimer)
+    cancelRefresh()
     controller.abort()
     cache.clear()
   })
@@ -1063,8 +1081,7 @@ export function ProjectPanel(props: ProjectPanelProps) {
                 hasBranch={branchAvailable()}
                 onScope={(scope) => {
                   setFocus(undefined)
-                  setState("scope", scope)
-                  setState("changes", { items: [], selected: undefined })
+                  changeScope(scope)
                   loadChanges()
                 }}
                 onRefresh={refreshChanges}

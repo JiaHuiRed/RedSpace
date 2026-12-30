@@ -1188,6 +1188,32 @@ test("watched source files reuse content and individual positions, then refresh 
   expect(text()!.scrollTop).toBe(81)
 })
 
+test("a disconnect during auto-preview followed by a scope switch refreshes only the new list", async () => {
+  const watched = watchedWorkspace()
+  const reads: string[] = []
+  const stale = Promise.withResolvers<Response>()
+  const client = clientFor((request) => {
+    const url = new URL(request.url)
+    if (url.pathname === "/vcs") return Response.json({ branch: "dev", default_branch: "main" })
+    const mode = url.searchParams.get("mode")
+    const selected = url.searchParams.get("file")
+    reads.push(mode + "/" + (selected ?? "list"))
+    if (selected) return stale.promise
+    return Response.json([{ file: mode + ".ts", additions: 1, deletions: 1 }])
+  })
+  cleanups.push(render(() => (
+    <ProjectPanel kind="changes" open autoPreview client={client} directory={directory} sessionID="ses" eventSource={watched.source} />
+  ), document.body))
+  await waitFor(() => reads.includes("git/git.ts") && !!document.querySelector('[data-change-scope="branch"]'))
+  watched.disconnect()
+  switchScope("branch")
+  await waitFor(() => !!row("project-panel-change", "branch.ts"))
+  stale.resolve(Response.json([]))
+  // Let the invalidation debounce expire, including any stale timer from the old scope.
+  await Bun.sleep(150)
+  expect(reads).toEqual(["git/list", "git/git.ts", "branch/list"])
+})
+
 test("watched session patches are reused on A to B to A and invalidated by summary updates and refresh", async () => {
   const watched = watchedWorkspace()
   const reads: string[] = []

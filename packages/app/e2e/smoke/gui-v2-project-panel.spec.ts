@@ -90,6 +90,16 @@ test("the changes tab offers a default-branch comparison only off the default br
 }) => {
   const requests: URL[] = []
   await mockRedCodeServer(page, { ...fixture, pageMessages })
+  // The default stub ends the stream immediately. Keep it open so this request count
+  // measures the scope switch alone. project-panel.test.tsx covers a disconnect mid-switch.
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window)
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input, location.href)
+      if (url.pathname !== "/global/event") return original(input, init)
+      return Promise.resolve(new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } }))
+    }
+  })
   // 外壳当前目录一路带到 git 信息与两种 diff；mock 兜底给的是 main/main。
   await page.route(api("/vcs"), (route) => {
     requests.push(new URL(route.request().url()))
