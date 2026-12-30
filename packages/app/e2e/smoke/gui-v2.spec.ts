@@ -9,6 +9,8 @@ const api = (path: string) => (url: URL) =>
   url.port === (process.env.PLAYWRIGHT_SERVER_PORT ?? "4096") && url.pathname === path
 const companion = { id: "companion_v2", name: "Maple", soulID: "maple", directory: fixture.directory }
 
+const daily = (page: Page) => page.getByRole("main").getByRole("region", { name: companion.name, exact: true })
+
 async function openProjectHome(page: Page, id: string = fixture.project.id) {
   // 首页选择器只就地切换草稿目标，不再导航；项目主页从展开后的侧栏项目链接进入。
   const toggle = page.locator('[data-action="toggle-sidebar"]')
@@ -89,19 +91,19 @@ test("V2 keeps its shell during navigation and ignores a late first visit to Cod
   })
   await page.route(api("/companion"), (route) => route.fulfill({ json: [companion] }))
 
-  await page.goto("/v2.html")
+  await page.goto("/v2.html#code")
   const shell = page.locator('[data-component="gui-v2"]')
-  const code = shell.locator('nav [data-mode="code"]')
-  const chat = shell.locator('nav [data-mode="chat"]')
+  const home = shell.locator('[data-action="rail-home"]')
   const main = shell.getByRole("main")
-  await expect(code).toHaveAttribute("aria-current", "page")
+  const project = main.locator("[data-home-project]").filter({ hasText: "Current project" })
+  await expect(main).toHaveAttribute("data-workspace", "code")
   const original = await shell.elementHandle()
   const first = await late
-  await chat.click()
+  await home.click()
   await expect(main).toHaveAttribute("data-workspace", "chat")
-  await expect(main.getByText(companion.name, { exact: true })).toBeVisible()
-  await code.click()
-  await expect(main.getByText("Current project", { exact: true })).toBeVisible()
+  await expect(daily(page)).toBeVisible()
+  await openProjectHome(page)
+  await expect(project).toBeVisible()
 
   const oldResponse = first.request().response()
   await first.fulfill({ json: [{ ...fixture.project, name: "Obsolete project" }] })
@@ -110,16 +112,16 @@ test("V2 keeps its shell during navigation and ignores a late first visit to Cod
     () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
   )
   await expect(main).toHaveAttribute("data-workspace", "code")
-  await expect(main.getByText("Current project", { exact: true })).toBeVisible()
+  await expect(project).toBeVisible()
   await expect(main).not.toContainText("Obsolete project")
   expect(await original!.evaluate((node) => node === document.querySelector('[data-component="gui-v2"]'))).toBe(true)
 
   await page.goBack()
-  await expect(chat).toHaveAttribute("aria-current", "page")
-  await expect(main).toContainText(companion.name)
+  await expect(page).toHaveURL(/#home$/)
+  await expect(daily(page)).toBeVisible()
   await page.reload()
   await expect(main).toHaveAttribute("data-workspace", "chat")
-  await expect(main).toContainText(companion.name)
+  await expect(daily(page)).toBeVisible()
   // V1 已退役：刷新后仍停在 V2，不再切到旧壳。
   await expect(shell).toBeVisible()
 })
@@ -131,16 +133,19 @@ test("a failed workspace read can be retried without replacing the V2 shell", as
   await page.route(api("/companion"), (route) =>
     ++attempts === 1 ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: [companion] }),
   )
-  await page.goto("/v2.html#chat")
+  await page.goto("/v2.html#home")
   const shell = page.locator('[data-component="gui-v2"]')
-  await expect(shell.locator('[data-mode="chat"]')).toHaveAttribute("aria-current", "page")
-  const retry = shell.locator('[data-action="retry"]')
+  const original = await shell.elementHandle()
+  const main = shell.getByRole("main")
+  await expect(main).toHaveAttribute("data-workspace", "chat")
+  const retry = main.locator('[data-action="retry"]')
   await expect(retry).toBeVisible()
   await retry.click()
-  await expect(shell.getByRole("main")).toContainText(companion.name)
+  await expect(daily(page)).toBeVisible()
+  expect(await original!.evaluate((node) => node === document.querySelector('[data-component="gui-v2"]'))).toBe(true)
   await expect(retry).toHaveCount(0)
   expect(attempts).toBe(2)
-  await shell.locator('[data-mode="code"]').click()
+  await shell.locator('#gui-v2-rail a[href="#code"]').click()
   await expect(shell.locator('main[data-workspace="code"] [data-state="empty"]')).toBeVisible()
   await expect(retry).toHaveCount(0)
 })
@@ -172,34 +177,41 @@ test.describe("server sign-in", () => {
     const username = "smoke-user"
     const password = crypto.randomUUID()
     const token = Buffer.from(`${username}:${password}`).toString("base64")
-    let denials = 0
-    const guard = (json: unknown) => async (route: Route) => {
-      if ((await route.request().headerValue("authorization")) === `Basic ${token}`) return route.fulfill({ json })
-      denials++
+    // 两份目录会并发读取。分接口核对凭据状态，失败日志不记录请求头。
+    const denials: Record<"project" | "companion", string[]> = { project: [], companion: [] }
+    const expectDenials = (...attempts: string[]) =>
+      expect.poll(() => denials).toEqual({ project: attempts, companion: attempts })
+    const guard = (catalog: keyof typeof denials, json: unknown) => async (route: Route) => {
+      const auth = await route.request().headerValue("authorization")
+      if (auth === `Basic ${token}`) return route.fulfill({ json })
+      denials[catalog].push(auth ? "invalid" : "anonymous")
       return route.fulfill({ status: 401 })
     }
-    await page.route(api("/project"), guard([fixture.project]))
-    await page.route(api("/companion"), guard([companion]))
+    await page.route(api("/project"), guard("project", [fixture.project]))
+    await page.route(api("/companion"), guard("companion", [companion]))
 
-    await page.goto("/v2.html")
+    await page.goto("/v2.html#code")
     const form = page.locator('main [data-state="unauthorized"] form')
     const user = form.locator('[name="username"]')
     const pass = form.locator('[type="password"]')
     await expect(form).toBeVisible()
     await expect(page.locator('[data-action="retry"]')).toHaveCount(0)
+    await expectDenials("anonymous")
     await user.fill(username)
     await pass.fill(crypto.randomUUID())
     await form.getByRole("button").click()
     await expect(form.getByRole("status")).toContainText("did not accept")
     await expect(user).toHaveValue(username)
     await expect(pass).toHaveValue("")
-    expect(denials).toBe(2)
+    await expectDenials("anonymous", "invalid")
 
     await pass.fill(password)
     await pass.press("Enter")
-    await expect(page.getByRole("main").getByText(fixture.project.name, { exact: true })).toBeVisible()
-    await page.locator('nav [data-mode="chat"]').click()
-    await expect(page.getByRole("main").getByText(companion.name, { exact: true })).toBeVisible()
+    const main = page.getByRole("main")
+    await expect(main.locator("[data-home-project]").filter({ hasText: fixture.project.name })).toBeVisible()
+    await page.locator('[data-action="rail-home"]').click()
+    await expect(daily(page)).toBeVisible()
+    await expectDenials("anonymous", "invalid")
 
     const leaked = await page.evaluate(
       (secrets) => {
@@ -211,7 +223,7 @@ test.describe("server sign-in", () => {
     expect(leaked).toBe(false)
     await page.reload()
     await expect(form).toBeVisible()
-    expect(denials).toBe(3)
+    await expectDenials("anonymous", "invalid", "anonymous")
   })
 })
 
