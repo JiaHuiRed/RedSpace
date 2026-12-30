@@ -60,6 +60,8 @@ export function WorkbenchHomeImages(props: {
   const [open, setOpen] = createSignal(false)
   const [phase, setPhase] = createSignal<"idle" | "loading" | "ready" | "error">("idle")
   const [images, setImages] = createSignal<RecentImage[]>([])
+  const tiles = new Map<RecentImage, () => void>()
+  const activate = (image?: RecentImage) => image ? () => tiles.get(image)?.() : undefined
   let controller: AbortController | undefined
 
   async function load(signal: AbortSignal) {
@@ -174,7 +176,17 @@ export function WorkbenchHomeImages(props: {
                   }
                 >
                   <div class="workbench-home-images-grid">
-                    <For each={images()}>{(image) => <ImageTile client={props.client} image={image} />}</For>
+                    <For each={images()}>{(image, i) => (
+                      <ImageTile client={props.client} image={image}
+                        register={(show) => {
+                          tiles.set(image, show)
+                          onCleanup(() => tiles.delete(image))
+                        }}
+                        group={images().length > 1 ? {
+                          previous: activate(images()[i() - 1]),
+                          next: activate(images()[i() + 1]),
+                        } : undefined} />
+                    )}</For>
                   </div>
                 </Show>
               </Show>
@@ -193,7 +205,13 @@ export function WorkbenchHomeImages(props: {
   )
 }
 
-function ImageTile(props: { client: OpencodeClient; image: RecentImage }) {
+function ImageTile(props: {
+  client: OpencodeClient
+  image: RecentImage
+  group?: Parameters<typeof ImageDialog>[0]["group"]
+  register: (show: () => void) => void
+}) {
+  let tile!: HTMLButtonElement
   const [requested, setRequested] = createSignal(false)
   const [preview, setPreview] = createSignal(false)
   const [attempt, setAttempt] = createSignal(0)
@@ -225,6 +243,12 @@ function ImageTile(props: { client: OpencodeClient; image: RecentImage }) {
     }),
   )
 
+  props.register(() => {
+    if (!tile.isConnected) return
+    tile.focus()
+    reveal()
+  })
+
   function reveal() {
     setPreview(true)
     if (failed()) setAttempt((value) => value + 1)
@@ -235,6 +259,7 @@ function ImageTile(props: { client: OpencodeClient; image: RecentImage }) {
     <>
       <button
         type="button"
+        ref={tile}
         class="workbench-home-image-tile"
         data-slot="home-image-tile"
         data-v2-tooltip={props.image.path}
@@ -266,7 +291,10 @@ function ImageTile(props: { client: OpencodeClient; image: RecentImage }) {
         <span class="workbench-home-image-name">{label()}</span>
       </button>
       <Show when={preview() && source()}>
-        {(src) => <ImageDialog src={src()} filename={label()} onClose={() => setPreview(false)} />}
+        {(src) => <ImageDialog src={src()} filename={label()} group={props.group} onClose={() => {
+          setPreview(false)
+          tile.focus({ preventScroll: true })
+        }} />}
       </Show>
     </>
   )

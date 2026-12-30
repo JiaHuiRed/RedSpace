@@ -35,6 +35,23 @@ afterEach(() => {
   delete (window as unknown as { api?: unknown }).api
 })
 
+test("arrows navigate the sampled previews while showing their source page numbers", () => {
+  const output = file("slides.pptx", "document")
+  output.delivery = { attachment: false, external: false, bytes: 1400, modified: 1,
+    pages: [1, 8, 13, 24, 36].map((number) => ({ number, path: number + ".png" })) }
+  const root = mount({ files: [output], directory: "/work", onSource: () => {} })
+  const press = (node: Element) => node.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }))
+  const position = () => root.querySelector("[data-slot=office-preview-position]")?.textContent
+  press(root.querySelector("article")!)
+  expect(position()).toContain("2 / 5 · Page 8")
+  const input = root.querySelector("input")!
+  press(input)
+  expect(position()).toContain("2 / 5")
+  input.value = "5"
+  input.dispatchEvent(new Event("change", { bubbles: true }))
+  expect(position()).toContain("5 / 5 · Page 36")
+})
+
 test("renders nothing for an empty turn", () => {
   const root = mount({ files: [], directory: "D:\\work", onSource: () => {} })
   expect(root.querySelector('[data-component="turn-deliverables"]')).toBeNull()

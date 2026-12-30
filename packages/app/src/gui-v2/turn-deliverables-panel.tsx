@@ -179,7 +179,17 @@ export function TurnDeliverablesPanel(props: {
       }
     }
     return (
-      <article class="gui-v2-turn-deliverable gui-v2-office-output" data-kind={entry.kind}>
+      <article class="gui-v2-turn-deliverable gui-v2-office-output" data-kind={entry.kind}
+        tabIndex={pages.length > 1 ? 0 : undefined}
+        onKeyDown={(event) => {
+          if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+            pages.length < 2 || (event.target as Element).closest("input, textarea, select, [contenteditable], dialog")) return
+          const step = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0
+          if (!step) return
+          event.preventDefault()
+          event.stopPropagation()
+          setIndex((n) => Math.min(pages.length - 1, Math.max(0, n + step)))
+        }}>
         <button type="button" class="gui-v2-turn-deliverable-open" data-action="open-deliverable"
           aria-label={`${action(entry)} ${file}`} data-v2-tooltip={file} onClick={() => void open(entry)}>
           <span class="gui-v2-turn-deliverable-kind">
@@ -219,7 +229,19 @@ export function TurnDeliverablesPanel(props: {
         <Show when={pages.length > 1}>
           <div class="gui-v2-turn-deliverable-footer">
             <button type="button" disabled={index() === 0} onClick={() => setIndex(index() - 1)}>{zh ? "上一页" : "Previous"}</button>
-            <span>{deck && deck.slides !== pages.length && (zh ? "预览 " : "Preview ")}{index() + 1} / {pages.length}</span>
+            <span aria-live="polite" data-slot="office-preview-position">
+              {zh ? "预览 " : "Preview "}{index() + 1} / {pages.length} · {label()}
+            </span>
+            <Show when={pages.length > 4}>
+              <input type="number" min="1" max={pages.length} value={index() + 1} style={{ width: "5em" }}
+                aria-label={zh ? "跳到预览序号" : "Go to preview number"}
+                onChange={(event) => {
+                  const n = event.currentTarget.valueAsNumber
+                  if (Number.isInteger(n) && n >= 1 && n <= pages.length) setIndex(n - 1)
+                  event.currentTarget.value = String(index() + 1)
+                }}
+                onKeyDown={(event) => { if (event.key === "Enter" && !event.isComposing) event.currentTarget.blur() }} />
+            </Show>
             <button type="button" disabled={index() >= pages.length - 1} onClick={() => setIndex(index() + 1)}>{zh ? "下一页" : "Next"}</button>
           </div>
         </Show>
