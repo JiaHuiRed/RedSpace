@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test"
 import { openV2RailTool } from "../utils/v2-rail"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { mockRedCodeServer } from "../utils/mock-server"
+import { apiPath, json, mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
 
 function silentWav(seconds: number) {
@@ -43,6 +43,9 @@ test("a local song keeps playing through session and Chat views while the island
     writeFile(join(folder, "Disc 1", "02 Space.wav"), wav),
   ])
   await mockRedCodeServer(page, { ...fixture, pageMessages })
+  await page.route(apiPath("/companion"), (route) => json(route, [
+    { id: "music_guest", name: "Music guest", directory: "D:/test/companions/music" },
+  ]))
   await page.goto("/v2.html#code")
   const island = page.locator(".gui-v2-header .workbench-island"),
     caption = island.locator("[data-slot=music-caption]")
@@ -82,7 +85,7 @@ test("a local song keeps playing through session and Chat views while the island
   await page.keyboard.press("Control+Alt+b")
   await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(false)
   await expect(island.locator("[data-island-tab=idle]")).toBeVisible()
-  await page.locator(".gui-v2-rail [data-mode=chat]").click()
+  await page.locator('[data-rail-owner="music_guest"]').click()
   await expect(page.locator("main")).toHaveAttribute("data-workspace", "chat")
   expect(await audio.evaluate((el: HTMLAudioElement) => [el.currentSrc, el.paused, el.currentTime >= 12])).toEqual([
     src,
@@ -120,7 +123,8 @@ test("a local song keeps playing through session and Chat views while the island
   await expect.poll(clock).toBeGreaterThan(0)
   await action("play").click()
   await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.paused)).toBe(true)
-  await page.locator(".gui-v2-rail [data-mode=code]").click()
+  await page.locator('[data-rail-owner="' + fixture.project.id + '"]').click()
+  await expect(page.locator("main")).toHaveAttribute("data-workspace", "code")
   await expect(caption).toHaveText("02 Space")
   await openV2RailTool(page, "browser")
   await expect(page.locator("[data-component=html-preview-pane]")).toBeVisible()
