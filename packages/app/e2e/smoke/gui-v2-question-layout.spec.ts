@@ -71,3 +71,33 @@ for (const viewport of [{ width: 1366, height: 768 }, { width: 960, height: 620 
     await expect(input).toHaveValue("保留这一份会话草稿")
   })
 }
+
+test("one double click or held Enter answers only the current single-choice question", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const replies: unknown[] = []
+  await page.route(/\/question(\?|$)/, (route) => route.fulfill({ json: [{
+    id: "que_keys", sessionID: fixture.sourceID, questions: ["A", "B", "C"].map((header) => ({
+      header, question: header + "?", custom: false,
+      options: ["1", "2"].map((n) => ({ label: header + n, description: n })),
+    })),
+  }] }))
+  await page.route(/\/question\/que_keys\/reply/, (route) => {
+    replies.push(route.request().postDataJSON())
+    return route.fulfill({ json: true })
+  })
+  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  const option = page.locator('[data-slot="question-option"]')
+  await option.first().dblclick({ delay: 35 })
+  await expect(option.first()).toContainText("B1")
+  await expect(option.first()).toBeFocused()
+  await page.keyboard.down("Enter")
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await expect(option.first()).toContainText("C1")
+  await expect(option.first()).toHaveAttribute("aria-checked", "false")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("Enter")
+  expect(replies).toEqual([])
+  await page.keyboard.press("Control+Enter")
+  await expect.poll(() => replies).toEqual([{ answers: [["A1"], ["B1"], ["C2"]] }])
+})

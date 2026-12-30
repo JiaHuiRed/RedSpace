@@ -649,7 +649,12 @@ export function SessionControls(props: SessionControlsProps) {
 
   return (
     <Show when={visible()}>
-      <section ref={controls} data-component="session-controls">
+      <section ref={controls} data-component="session-controls"
+        onKeyDown={(event) => {
+          // Returning early from a shortcut still lets Enter activate the next native button.
+          if (event.repeat && event.target instanceof HTMLButtonElement && (event.key === "Enter" || event.key === " "))
+            event.preventDefault()
+        }}>
         <Show when={showStop()}>
           <div class="session-controls-stop" data-slot="stop">
             <span class="session-controls-status" data-state={status()?.type}>
@@ -720,6 +725,14 @@ function SubagentBadge(props: { label?: string }) {
       )}
     </Show>
   )
+}
+
+// Removing a card or advancing a question can put another action under the same pointer.
+// Native keyboard/assistive clicks have detail 0, the first pointer click has detail 1.
+function singleActivation(run: () => void) {
+  return (event: MouseEvent) => {
+    if (event.detail <= 1) run()
+  }
 }
 
 function visibleRequest(card: HTMLElement) {
@@ -846,7 +859,7 @@ function PermissionCard(props: {
           data-action="permission-reject"
           aria-keyshortcuts="Escape"
           disabled={props.busy}
-          onClick={() => props.onDecide("reject")}
+          onClick={singleActivation(() => props.onDecide("reject"))}
         >
           {sessionControlsT("permission.reject")}<kbd>Esc</kbd>
         </button>
@@ -859,7 +872,7 @@ function PermissionCard(props: {
             aria-keyshortcuts={shortcutAria(alwaysKey)}
             data-v2-tooltip={sessionControlsT("permission.focusAlways")}
             disabled={props.busy}
-            onClick={() => props.onDecide("always")}
+            onClick={singleActivation(() => props.onDecide("always"))}
           >
             {sessionControlsT("permission.always")}<kbd>{shortcutLabel(alwaysKey)}</kbd>
           </button>
@@ -871,7 +884,7 @@ function PermissionCard(props: {
           aria-keyshortcuts={shortcutAria(onceKey())}
           data-tone="primary"
           disabled={props.busy}
-          onClick={() => props.onDecide("once")}
+          onClick={singleActivation(() => props.onDecide("once"))}
         >
           {sessionControlsT("permission.once")}<kbd>{shortcutLabel(onceKey())}</kbd>
         </button>
@@ -1157,7 +1170,7 @@ function QuestionCard(props: {
                       role={item().multiple ? "checkbox" : "radio"}
                       aria-checked={picked(option.label)}
                       disabled={props.busy}
-                      onClick={() => choose(option.label)}
+                      onClick={singleActivation(() => choose(option.label))}
                     >
                       <span class="session-controls-option-label">{option.label}</span>
                       <Show when={option.description}>
@@ -1209,7 +1222,7 @@ function QuestionCard(props: {
             class="session-controls-button"
             data-action="question-reject"
             disabled={props.busy}
-            onClick={() => props.onReject()}
+            onClick={singleActivation(() => props.onReject())}
           >
             {sessionControlsT("question.reject")}
           </button>
@@ -1218,7 +1231,7 @@ function QuestionCard(props: {
             class="session-controls-button"
             data-action="question-skip"
             disabled={props.busy}
-            onClick={() => toggleSkip()}
+            onClick={singleActivation(() => toggleSkip())}
           >
             {skipped(ui.tab) ? sessionControlsT("question.unskip") : sessionControlsT("question.skip")}
           </button>
@@ -1230,7 +1243,7 @@ function QuestionCard(props: {
                 class="session-controls-button"
                 data-action="question-next"
                 disabled={props.busy}
-                onClick={advance}
+                onClick={singleActivation(advance)}
               >
                 {sessionControlsT("question.next")}<kbd>{shortcutLabel("mod+enter")}</kbd>
               </button>
@@ -1242,7 +1255,7 @@ function QuestionCard(props: {
               data-action="question-reply"
               data-tone="primary"
               disabled={props.busy || unanswered() > 0}
-              onClick={() => submit()}
+              onClick={singleActivation(() => submit())}
             >
               {questions().length > 1 ? sessionControlsT("question.submitAll") : sessionControlsT("question.reply")}<kbd>{shortcutLabel("mod+enter")}</kbd>
             </button>

@@ -158,3 +158,31 @@ test("long-term approval respects the focused action and opens clipped rules for
   await page.locator("[data-action=confirm-permission-scope]").click()
   await expect.poll(() => replies).toEqual([{ reply: "always" }])
 })
+
+for (const choice of ["always", "once"]) {
+  test(`a double click cannot approve two different rules · ${choice}`, async ({ page }) => {
+    const requests = [0, 1].map((i) => ({
+      id: "per_" + i, sessionID: fixture.sourceID, permission: "edit", metadata: {},
+      patterns: ["file-" + i], always: ["folder-" + i + "/*"],
+    }))
+    const replies: string[] = []
+    await mockRedCodeServer(page, { ...fixture, pageMessages })
+    await page.route(/\/permission(\?|$)/, (route) => route.fulfill({ json: requests }))
+    await page.route(/\/permission\/per_.*\/reply/, (route) => {
+      const path = new URL(route.request().url()).pathname
+      replies.push(path)
+      requests.splice(requests.findIndex((r) => path.includes(r.id)), 1)
+      return route.fulfill({ json: true })
+    })
+    await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+    const cards = page.locator("[data-slot=permission]")
+    await expect(cards).toHaveCount(2)
+    await cards.last().locator(`[data-action=permission-${choice}]`).dblclick({ delay: 130 })
+    await expect(cards).toHaveCount(1)
+    await expect(cards.first()).toHaveAttribute("data-request-id", "per_0")
+    expect(replies).toEqual(["/permission/per_1/reply"])
+    await cards.first().locator("[data-action=permission-reject]").click()
+    await expect(cards).toHaveCount(0)
+    expect(replies).toEqual(["/permission/per_1/reply", "/permission/per_0/reply"])
+  })
+}
