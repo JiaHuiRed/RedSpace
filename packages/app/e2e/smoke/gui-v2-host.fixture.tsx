@@ -7,6 +7,7 @@ const host = window as Window & {
   notifyTask?: GuiV2ShellProps["notifyTask"]
   voice?: GuiV2ShellProps["voice"]
   computerUse?: GuiV2ShellProps["computerUse"]
+  projectBrowser?: GuiV2ShellProps["projectBrowser"]
 }
 const { target } = resolveBrowserConnection()
 const localMedia = new URLSearchParams(location.search).has("local-media")
@@ -23,6 +24,7 @@ render(
       notifyTask={host.notifyTask}
       voice={host.voice}
       computerUse={host.computerUse}
+      projectBrowser={host.projectBrowser}
       subscribeDeepLinks={(receive) => {
         if (host.firstDeepLink) receive([host.firstDeepLink])
         const listener = (event: Event) => receive((event as CustomEvent<string[]>).detail)

@@ -123,6 +123,7 @@ export function WorkspaceSplit(props: {
   const stacked = () => size().width <= 740
   const compact = () => !!pane() && stacked() && size().height < 840
   const [reading, setReading] = createSignal(false)
+  const obscured = () => compact() && reading()
   function switchView() {
     setReading(!reading())
     if (reading()) frame.querySelector<HTMLTextAreaElement>(".gui-v2-main .session-reader-draft")?.focus({ preventScroll: true })
@@ -160,7 +161,6 @@ export function WorkspaceSplit(props: {
     const scope = props.webQaTarget
     if (draft && scope?.sessionID === draft.sessionID && scope.directory === draft.directory) return draft
   }
-  const live = createWebQaLive(() => props.client, () => props.eventSource, () => props.webQaTarget)
   // Only the visible Code session can open its preview. A dismissal lasts for that turn.
   const dismissed = new Map<string, string>()
   const dismissalKey = () => JSON.stringify([props.serverKey, props.scope])
@@ -180,14 +180,22 @@ export function WorkspaceSplit(props: {
     () => props.projectBrowser,
     () => props.webQaTarget,
     () => {
-      if (!pane() || (activePage() && !activePage()?.target)) show({ kind: "project" })
+      if (!pane() || activeWebQa() || (activePage() && !activePage()?.target)) show({ kind: "project" })
     },
-    (text) => eligibleVisualDraft()?.add({text}) ?? false,
+    (text) => eligibleVisualDraft()?.add({ text }) ?? false,
   )
-  const addresses = () => [...new Set([
-    ...terminalServices(props.client!, props.webQaTarget?.directory ?? ""),
-    ...serviceHints(eligibleVisualDraft()?.rows?.() ?? []),
-  ])].slice(0, 8)
+  const live = createWebQaLive(() => props.client, () => props.eventSource, () => props.webQaTarget, () => !!project.state())
+  // Annotation callbacks also read these outside render. Keep JSX getters free of new computations.
+  const currentFrame = () => activeWebQa() ? live.snapshot() : undefined
+  const lastCapture = () => live.snapshot()?.jpeg ? () => show({ kind: "webqa" }) : undefined
+  const addresses = () => {
+    const client = props.client
+    const target = props.webQaTarget
+    if (!client || !target) return []
+    const terminal = terminalServices(client, target.directory)
+    const recent = serviceHints(eligibleVisualDraft()?.rows?.() ?? [])
+    return [...new Set([...terminal, ...recent])].slice(0, 8)
+  }
   function goBack() {
     const target = back().at(-1)
     if (!target) return
@@ -204,7 +212,7 @@ export function WorkspaceSplit(props: {
     if (!pane() || (activePage() && !activePage()?.target)) show({ kind: "webqa" })
   }))
   const close = () => {
-    if (activeProject()) void project.send({action:"destroy"})
+    if (activeProject()) void project.send({ action: "destroy" })
     if (activeWebQa() && live.snapshot()) {
       dismissed.set(dismissalKey(), live.snapshot()!.run)
       if (dismissed.size > 24) dismissed.delete(dismissed.keys().next().value!)
@@ -221,10 +229,12 @@ export function WorkspaceSplit(props: {
   const sidebar = () => {
     if (activePage() || activeWebQa() || activeProject()) {
       if (compact() && reading()) return setReading(false)
+      // Toggling the rail only hides the page. The pane's close button releases it.
+      if (activeProject()) return show(undefined)
       return close()
     }
-    if (project.connected() && !live.snapshot()?.active) {
-      show({kind:"project"})
+    if (project.connected() && (project.state() || !live.snapshot()?.active)) {
+      show({ kind: "project" })
       return
     }
     if (live.snapshot()) {
@@ -469,9 +479,15 @@ export function WorkspaceSplit(props: {
               </header>
             </Show>
             <Show when={activeProject() && project.connected()}>
-              <ProjectBrowserPane controller={project} addresses={addresses()} obscured={compact() && reading()}
-                close={close} html={() => show({kind:"html",directory:props.directory ?? ""})}
-                add={eligibleVisualDraft()?.add}/>
+              <ProjectBrowserPane
+                controller={project}
+                addresses={addresses()}
+                obscured={obscured()}
+                close={close}
+                html={() => show({ kind: "html", directory: props.directory ?? "" })}
+                snapshot={lastCapture()}
+                add={eligibleVisualDraft()?.add}
+              />
             </Show>
             <Show when={activeWebQa()}>
               <header class="gui-v2-side-title gui-v2-webqa-header">
@@ -492,7 +508,7 @@ export function WorkspaceSplit(props: {
             </Show>
             <Show when={props.webQaTarget?.sessionID} keyed>
               <div hidden={!activeWebQa()} class="gui-v2-webqa-stage-host">
-                <WebQaAnnotation frame={activeWebQa() ? live.snapshot() : undefined}
+                <WebQaAnnotation frame={currentFrame()}
                   alt={labels.webqa} waiting={labels.webqaWaiting} add={eligibleVisualDraft()?.add} />
               </div>
             </Show>

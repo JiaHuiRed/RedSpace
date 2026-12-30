@@ -25,16 +25,21 @@ export function projectServices(chunk: string) {
 
 export function serviceHints(rows: readonly SessionFeedRow[]) {
   const links = new Set<string>()
+  // A long-running assistant message may contain hundreds of tool calls.
+  let budget = 96_000
   for (const row of rows.slice(-50).reverse()) {
-    for (const part of row.parts) {
+    for (let index = row.parts.length - 1; index >= 0; index--) {
+      const part = row.parts[index]
       if (part.type !== "tool" || !["bash", "shell", "background_output", "webqa_webqa_interact"].includes(part.tool))
         continue
       const state = part.state
       const output =
         state.status === "completed" ? state.output : state.status === "running" ? state.metadata?.output : undefined
       if (typeof output !== "string") continue
-      for (const href of projectServices(output)) links.add(href)
-      if (links.size >= 8) return [...links].slice(0, 8)
+      const tail = output.slice(-Math.min(12000, budget))
+      budget -= tail.length
+      for (const href of projectServices(tail)) links.add(href)
+      if (links.size >= 8 || !budget) return [...links].slice(0, 8)
     }
   }
   return [...links]

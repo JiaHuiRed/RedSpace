@@ -8,6 +8,7 @@ export function createWebQaLive(
   client: () => OpencodeClient | undefined,
   source: () => SessionEventSource | undefined,
   target: () => Scope | undefined,
+  hasProjectPage: () => boolean = () => false,
 ) {
   const [snapshot, setSnapshot] = createSignal<NonNullable<SessionWebQaPreviewResponses[200]["snapshot"]>>()
   let refresh = () => Promise.resolve()
@@ -23,6 +24,7 @@ export function createWebQaLive(
       let active = false
       let misses = 0
       let quiet = 0
+      let interactive = false
       let unavailable = false
       const read = async () => {
         if (unavailable || controller.signal.aborted) return
@@ -61,7 +63,7 @@ export function createWebQaLive(
         clearTimeout(timer)
         pending = read().finally(() => {
           pending = undefined
-          if (!unavailable && !controller.signal.aborted && (active || keepUntil > Date.now())) {
+          if (!unavailable && !controller.signal.aborted && !(interactive && hasProjectPage()) && (active || keepUntil > Date.now())) {
             timer = setTimeout(request, quiet >= 5 ? 1120 : quiet >= 3 ? 560 : 280)
           }
         })
@@ -78,6 +80,11 @@ export function createWebQaLive(
           const part = event.properties.part
           if (part.type !== "tool" || part.sessionID !== scope.sessionID) return
           if (part.tool !== "webqa_webqa_interact" && part.tool !== "webqa_webqa_screenshot") return
+          interactive = part.tool === "webqa_webqa_interact"
+          if (interactive && hasProjectPage()) {
+            clearTimeout(timer)
+            return
+          }
           keepUntil = Date.now() + 1800
           void refresh()
         },

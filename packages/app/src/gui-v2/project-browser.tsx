@@ -27,7 +27,7 @@ const labels = zh
       address: "输入本机地址，如 localhost:5173",
       open: "打开",
       html: "单文件 HTML",
-      close: "关闭网页预览",
+      close: "关闭并释放网页",
       services: "项目地址",
       empty: "打开本地项目",
       intro: "在项目终端启动开发服务，或粘贴本机地址。",
@@ -61,7 +61,7 @@ const labels = zh
       address: "Local address, e.g. localhost:5173",
       open: "Open",
       html: "HTML file",
-      close: "Close web preview",
+      close: "Close and discard page",
       services: "Project addresses",
       empty: "Open a local project",
       intro: "Start a development server in the terminal or enter its address.",
@@ -149,6 +149,8 @@ type Controller = ReturnType<typeof createProjectBrowser>
 function PageSurface(props: { controller: Controller; hidden: boolean }) {
   let surface!: HTMLDivElement
   const c = props.controller
+  // Resolve JSX accessors under this component's owner, never in a native resize callback.
+  const hidden = createMemo(() => props.hidden)
   onMount(() => {
     let last = ""
     let frame = 0
@@ -157,7 +159,7 @@ function PageSurface(props: { controller: Controller; hidden: boolean }) {
       frame = 0
       const { x, y, width, height } = surface.getBoundingClientRect()
       const blocked =
-        props.hidden ||
+        hidden() ||
         document.hidden ||
         !surface.isConnected ||
         document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), [role="dialog"]:not([hidden])')
@@ -194,9 +196,14 @@ function PageSurface(props: { controller: Controller; hidden: boolean }) {
       attributeFilter: ["open", "aria-modal"],
     })
     window.addEventListener("resize", queue)
-    document.addEventListener("visibilitychange", queue)
+    // Hidden documents may not get another animation frame until the window is restored.
+    const visibility = () => {
+      cancelAnimationFrame(frame)
+      measure()
+    }
+    document.addEventListener("visibilitychange", visibility)
     createEffect(() => {
-      void props.hidden
+      void hidden()
       queue()
     })
     measure()
@@ -205,7 +212,7 @@ function PageSurface(props: { controller: Controller; hidden: boolean }) {
       sizes.disconnect()
       dialogs.disconnect()
       window.removeEventListener("resize", queue)
-      document.removeEventListener("visibilitychange", queue)
+      document.removeEventListener("visibilitychange", visibility)
       void c.send({ action: "bounds" })
     })
   })
@@ -233,10 +240,12 @@ export function ProjectBrowserPane(props: {
   obscured: boolean
   close: () => void
   html: () => void
+  snapshot?: () => void
   add?: (note: WebQaNote) => boolean
 }) {
   const c = props.controller
   const page = c.state
+  const addresses = createMemo(() => props.addresses)
   const [ui, set] = createStore({ address: "", editing: false, services: false })
   createEffect(() => {
     const url = page()?.url
@@ -248,7 +257,12 @@ export function ProjectBrowserPane(props: {
     set({ services: false, editing: false })
     void c.send({ action: "navigate", url: target.href })
   }
-  function button(label: string, icon: Parameters<typeof Icon>[0]["name"], action: () => void, disabled = false) {
+  function button(
+    label: string,
+    icon: Parameters<typeof Icon>[0]["name"] | "refresh",
+    action: () => void,
+    disabled = false,
+  ) {
     return (
       <button
         type="button"
@@ -258,7 +272,21 @@ export function ProjectBrowserPane(props: {
         disabled={disabled}
         onClick={action}
       >
-        <Icon name={icon} size="small" />
+        {icon === "refresh" ? (
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            aria-hidden="true"
+          >
+            <path d="M16 8a6.4 6.4 0 1 0 0 4M16 3v5h-5" />
+          </svg>
+        ) : (
+          <Icon name={icon} size="small" />
+        )}
       </button>
     )
   }
@@ -269,7 +297,7 @@ export function ProjectBrowserPane(props: {
   }
   const native = {
     capture,
-    surface: () => <PageSurface controller={c} hidden={props.obscured || !!page()?.error || !!page()?.detached} />,
+    surface: () => <PageSurface controller={c} hidden={props.obscured || !!page()?.error} />,
   }
   onCleanup(() => {
     void c.send({ action: "hide" })
@@ -304,6 +332,7 @@ export function ProjectBrowserPane(props: {
           class="project-page-icon"
           data-action="close-side-pane"
           aria-label={labels.close}
+          data-v2-tooltip={labels.close}
           onClick={props.close}
         >
           <Icon name="close-small" />
@@ -321,7 +350,7 @@ export function ProjectBrowserPane(props: {
           {button(labels.next, "arrow-right", () => void c.send({ action: "forward" }), !page()?.forward)}
           {button(
             page()?.loading ? labels.stop : labels.reload,
-            page()?.loading ? "stop" : "reset",
+            page()?.loading ? "stop" : "refresh",
             () => void c.send({ action: page()?.loading ? "stop" : "reload" }),
           )}
         </Show>
@@ -333,20 +362,23 @@ export function ProjectBrowserPane(props: {
             autocomplete="off"
             aria-label={labels.address}
             placeholder={labels.address}
-            onInput={(e) => set("address", e.currentTarget.value)}
+            onInput={(e) => set({ editing: true, address: e.currentTarget.value })}
             onFocus={(e) => {
               set("editing", true)
               e.currentTarget.select()
             }}
             onKeyDown={(e) => {
-              if (isImeKey(e)) return
+              if (isImeKey(e)) {
+                if (e.key === "Enter") e.preventDefault()
+                return
+              }
               if (e.key === "Escape") {
                 set({ editing: false, services: false, address: page()?.url ?? "" })
                 e.currentTarget.blur()
               }
             }}
           />
-          <Show when={page() && props.addresses.length}>
+          <Show when={page() && addresses().length}>
             <button
               type="button"
               aria-label={labels.services}
@@ -368,6 +400,11 @@ export function ProjectBrowserPane(props: {
           )}
         </Show>
       </form>
+      <Show when={props.snapshot}>
+        <button type="button" class="project-page-text" onClick={() => props.snapshot?.()}>
+          {zh ? "查看 WebQA 最后画面" : "Last WebQA capture"}
+        </button>
+      </Show>
       <Show when={c.notice()}>
         <div class="project-page-notice" role="status">
           {c.notice()}
@@ -377,9 +414,9 @@ export function ProjectBrowserPane(props: {
         <div class="project-page-addresses" data-empty={!page() || undefined}>
           <Show when={!page()}>
             <Icon name="window-cursor" />
-            <h3>{props.addresses.length ? labels.services : labels.empty}</h3>
+            <h3>{addresses().length ? labels.services : labels.empty}</h3>
           </Show>
-          <For each={props.addresses} fallback={<p>{labels.intro}</p>}>
+          <For each={addresses()} fallback={<p>{labels.intro}</p>}>
             {(url) => (
               <button type="button" data-action="open-project-service" onClick={() => open(url)}>
                 <Icon name="server" size="small" />
