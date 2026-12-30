@@ -2951,25 +2951,32 @@ export function SessionReader(props: SessionReaderProps) {
   const askTemporary = (text: string) => paired()?.show("temporary", text) ?? !!sideChat()?.open(text)
 
   let moveTurn: ((current: string, step: number) => Promise<void>) | undefined
+  const ownsSearch = () => {
+    const side = document.activeElement?.closest("#daily-dock")
+    return props.compact ? !!side && !!document.activeElement?.closest("#dock-daily") : !side
+  }
+  bindShortcut(findTextKey, () => {
+    if (!ownsSearch() || !liveSessionID || !viewport?.getClientRects().length) return false
+    const selected = window.getSelection()
+    const query = selected && viewport.contains(selected.anchorNode) && viewport.contains(selected.focusNode)
+      ? selected.toString().trim() : ""
+    setSearchRequest({ query: query.length <= 256 ? query : "", fill: true })
+  })
   if (!props.compact) {
     bindShortcut(focusDraftKey, () => {
       if (!draftElement) return false
-      const side = document.querySelectorAll<HTMLTextAreaElement>('#daily-dock textarea[data-slot="draft"], #daily-dock textarea[data-slot="side-chat-input"]')
-      const other = Array.from(side).find((editor) => !editor.disabled && editor.getClientRects().length)
-      const target = other && (document.activeElement === draftElement || !draftElement.getClientRects().length) ? other : draftElement
+      const side = dock?.state.active === "temporary" ? '#dock-temporary textarea[data-slot="side-chat-input"]'
+        : '#dock-daily textarea[data-slot="draft"]'
+      const other = dock?.state.open && document.querySelector<HTMLTextAreaElement>(side)
+      const target = other && !other.disabled && other.getClientRects().length &&
+        (document.activeElement === draftElement || !draftElement.getClientRects().length) ? other : draftElement
+      if (target.disabled || !target.getClientRects().length) return false
       target.focus({ preventScroll: true })
-    })
-    bindShortcut(findTextKey, () => {
-      if (!liveSessionID || !viewport || !viewport.getClientRects().length) return false
-      const selected = window.getSelection()
-      const query = selected && viewport.contains(selected.anchorNode) && viewport.contains(selected.focusNode)
-        ? selected.toString().trim() : ""
-      setSearchRequest({ query: query.length <= 256 ? query : "", fill: true })
     })
     const matchScope = new AbortController()
     onCleanup(() => matchScope.abort())
     function stepMatch(step: number) {
-      if (!matches?.hits.length || !viewport?.getClientRects().length) return false
+      if (!ownsSearch() || !matches?.hits.length || !viewport?.getClientRects().length) return false
       const n = matches.hits.length
       matchPosition = matchPosition < 0 ? (step > 0 ? 0 : n - 1) : (matchPosition + step + n) % n
       void locateSearchHit(matches.hits[matchPosition]!, matches.q, matchScope.signal).catch(() => {})
@@ -2977,7 +2984,7 @@ export function SessionReader(props: SessionReaderProps) {
     bindShortcut(previousMatchKey, () => stepMatch(-1))
     bindShortcut(nextMatchKey, () => stepMatch(1))
     const stepTurn = (step: number) => {
-      if (!viewport || !liveSessionID || !navigationReady() || completion() || !viewport.getClientRects().length) return false
+      if (!ownsSearch() || !viewport || !liveSessionID || !navigationReady() || completion() || !viewport.getClientRects().length) return false
       const visible = turnAnchor ?? turns().findLast((turn) =>
         (rowWindow.top(turn.user.id) ?? Infinity) <= viewport!.scrollTop + 10)?.user.id ?? turns()[0]?.user.id
       if (visible) void moveTurn?.(visible, step)

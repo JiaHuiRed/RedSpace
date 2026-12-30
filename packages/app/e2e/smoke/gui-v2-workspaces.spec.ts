@@ -132,6 +132,15 @@ test("side chat switches companions without losing drafts or temporary discussio
   await side.locator('[data-action="dock-split"]').click()
   const temporary = side.locator('[data-slot="side-chat-input"]')
   await temporary.fill("讨论草稿")
+  for (const editor of [draft, temporary]) {
+    await editor.focus()
+    await page.keyboard.press("Control+Alt+m")
+    await expect(page.locator("main textarea[data-slot=draft]")).toBeFocused()
+    await page.keyboard.press("Control+Alt+m")
+    await expect(editor).toBeFocused()
+  }
+  await page.keyboard.press("Control+Shift+k")
+  await expect(temporary).toBeFocused()
   await summer.click()
   await expect(draft).toHaveValue("")
   await draft.fill("给小满")
