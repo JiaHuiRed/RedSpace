@@ -517,6 +517,7 @@ export function SessionReader(props: SessionReaderProps) {
           props.client.find
             .files({ directory: props.directory, query, dirs: "true", limit: 10 }, { signal, throwOnError: true })
             .then((result) => result.data),
+          props.client,
         )
       : undefined
   createEffect(() => {

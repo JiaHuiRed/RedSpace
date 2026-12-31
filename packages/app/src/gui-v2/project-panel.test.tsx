@@ -1365,9 +1365,19 @@ test("an identical reread preserves the source comment range but a changed file 
   expect(editor() === selected).toBe(true)
   line(3)!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }))
   expect(editor()?.getAttribute("aria-label")).toBe("a.ts:2–3")
+  await waitFor(() => !!editor()?.querySelector("textarea"))
+  const input = editor()!.querySelector("textarea")!
+  input.value = "unfinished"
+  input.dispatchEvent(new InputEvent("input", { bubbles: true }))
+  line(1)!.click()
+  expect(draft.items()).toHaveLength(0)
+  line(2)!.click()
+  await waitFor(() => editor()?.querySelector("textarea")?.value === "unfinished")
+  expect(editor()?.getAttribute("aria-label")).toBe("a.ts:2–3")
   watched.push({ id: "edited", type: "file.edited", properties: { file: "a.ts" } })
   await waitFor(() => document.querySelector('[data-slot="file-text"]')?.textContent?.includes("changed") === true)
-  expect(editor()).toBeNull()
+  expect(document.querySelector('[data-slot="file-text"] .gui-v2-review-editor')).toBeNull()
+  expect(document.querySelector<HTMLTextAreaElement>('[data-slot="review-drafts"] textarea')?.value).toBe("unfinished")
 })
 
 test("switching environments at one directory aborts old file reads and never retries locally", async () => {

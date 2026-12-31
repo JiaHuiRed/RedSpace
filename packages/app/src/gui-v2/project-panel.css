@@ -630,6 +630,12 @@
   line-height: 1.5;
 }
 
+.gui-v2-review-pending {
+  max-height: 8rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .gui-v2-project-diffrange {
   flex: 1 1 160px;
   min-width: 0;

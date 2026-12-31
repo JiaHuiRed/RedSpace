@@ -3350,7 +3350,7 @@ function queueClient() {
 
 const queueItems = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[data-slot="queue-item"]')]
 const queueButton = (root: HTMLElement, action: string) =>
-  root.querySelector<HTMLButtonElement>(`[data-slot="queue"] [data-action="${action}"]`)
+  root.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)
 const queueEditor = (root: HTMLElement) => root.querySelector<HTMLTextAreaElement>('[data-slot="queue-editor"]')
 const queueText = (root: HTMLElement) => root.querySelector('[data-slot="queue-text"]')?.textContent ?? null
 
@@ -3615,7 +3615,33 @@ test("a waiting message without editable text cannot be edited but can still be 
   }
 })
 
-test("the entry being edited is dropped with a notice when the server claims it, not silently", async () => {
+test("saving one queued edit leaves other messages editable and preserves both drafts", async () => {
+  resetReaderStorage()
+  const gate = Promise.withResolvers<void>()
+  const { client, reply, calls } = queueClient()
+  reply("edit", { wait: gate.promise })
+  const view = await mount(fakeFeed({ rows: [queuedRow("msg_a", "one", "queued"), queuedRow("msg_b", "two", "queued")] }), client)
+  try {
+    const [a, b] = queueItems(view.root)
+    queueButton(a!, "queue-edit")!.click()
+    typeQueue(a!, "changed A")
+    queueButton(b!, "queue-edit")!.click()
+    typeQueue(b!, "changed B")
+    expect(queueEditor(a!)!.value).toBe("changed A")
+    queueButton(a!, "queue-save")!.click()
+    expect(queueEditor(b!)!.readOnly).toBe(false)
+    typeQueue(b!, "still writing B")
+    gate.resolve()
+    await waitFor(() => !queueEditor(a!), "A saved")
+    expect(queueEditor(b!)!.value).toBe("still writing B")
+    expect(calls.edit).toHaveLength(1)
+  } finally {
+    gate.resolve()
+    view.dispose()
+  }
+})
+
+test("claiming a queued message leaves its edit available for copying without resending", async () => {
   resetReaderStorage()
   const { client, calls } = queueClient()
   const feed = fakeFeed({ rows: [...rows, queuedRow("msg_queued", "original", "queued")] })
@@ -3630,6 +3656,7 @@ test("the entry being edited is dropped with a notice when the server claims it,
       "This message is no longer in the waiting list.",
     )
     expect(queueItems(view.root)).toHaveLength(0)
+    expect(view.root.querySelector<HTMLTextAreaElement>('[data-slot="queue-copy"]')?.value).toBe("unsaved changes")
     expect(calls.edit).toHaveLength(0)
   } finally {
     view.dispose()

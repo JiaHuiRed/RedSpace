@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js"
 import { selectionFromLines } from "@/context/file/types"
 import { isReviewSource, type ReviewRevision } from "@/utils/comment-note"
-import { readDraftValue, readPersistedDraftValue, writeDraftValue } from "./draft-storage"
+import { readDraftValue, readPersistedDraftValue, windowDrafts, writeDraftValue } from "./draft-storage"
 
 export type ReviewSource = "file" | ReviewRevision["source"]
 export type ReviewComment = {
@@ -50,7 +50,18 @@ export function readReviewComments(value: unknown): ReviewComment[] {
   )
 }
 
-export function createReviewDraft(key: string, search: (query: string, signal: AbortSignal) => Promise<string[]>) {
+export type PendingComment = Omit<ReviewAnchor, "preview"> & {
+  version: string
+  anchor: number
+  last: number
+  text: string
+}
+
+const inlineDrafts = windowDrafts<PendingComment[]>()
+
+export function createReviewDraft(key: string, search: (query: string, signal: AbortSignal) => Promise<string[]>, client?: object) {
+  const pending = client && inlineDrafts(client, key)
+  const [edits, setEdits] = createSignal<PendingComment[]>(pending?.read() ?? [])
   const [items, setItems] = createSignal(readReviewComments(readDraftValue(key)))
   const encode = (notes: ReviewComment[]) => (notes.length ? JSON.stringify(notes) : "")
   function replace(notes: ReviewComment[]) {
@@ -60,6 +71,14 @@ export function createReviewDraft(key: string, search: (query: string, signal: A
   return {
     items,
     search,
+    edits,
+    updateEdit(previous: PendingComment | undefined, next?: PendingComment) {
+      const list = setEdits((all) => {
+        const others = all.filter((entry) => entry !== previous)
+        return next ? [...others, next] : others
+      })
+      pending?.write(list.length ? list : undefined)
+    },
     replace,
     saved: () => !items().length || readPersistedDraftValue(key) === encode(items()),
     put(note: ReviewComment) {

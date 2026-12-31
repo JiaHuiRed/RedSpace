@@ -3,6 +3,8 @@ import { createTranslator } from "./strings"
 
 const en = {
   "review.label": "Line comments",
+  "review.unsaved": "Resume draft",
+  "review.previous": "Draft from an earlier revision",
   "review.line": "Comment on line {line}",
   "review.rangeHint": "Shift-click another line to select a range.",
   "review.save": "Save",
@@ -84,6 +86,8 @@ export type ProjectPanelKey = keyof typeof en
 
 const zh: Record<ProjectPanelKey, string> = {
   "review.label": "行内评论",
+  "review.unsaved": "继续编辑",
+  "review.previous": "旧版本未保存的评论",
   "review.line": "评论第 {line} 行",
   "review.rangeHint": "按住 Shift 再点一个行号可选择多行。",
   "review.save": "保存",

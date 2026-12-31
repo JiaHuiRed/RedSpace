@@ -1,9 +1,10 @@
+import { checksum } from "@redcode-ai/core/util/encode"
 import { copyText } from "@redcode-ai/ui/clipboard"
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from "solid-js"
 import { Identifier } from "@/utils/id"
 import { projectT } from "./project-panel.strings"
 import { ReviewCommentEditor, ReviewCommentList, reviewLocation } from "./review-comment-list"
-import type { ReviewAnchor, ReviewComment, ReviewDraft, ReviewSource } from "./review-comments"
+import type { PendingComment, ReviewAnchor, ReviewComment, ReviewDraft, ReviewSource } from "./review-comments"
 import { indexReviewLines, PAGE_LINES, type CodeLine, type ReviewSide } from "./review-lines"
 import { SideDock } from "./side-dock"
 import { WorkspaceInspector } from "./workspace-inspector"
@@ -97,7 +98,32 @@ export function ReviewCode(props: {
     return { groups: [...groups.values()], target: { path } }
   }, props.source === "file")
   const [selection, setSelection] = createSignal<Range>()
-  const [body, setBody] = createSignal("")
+  const [activeEdit, setActiveEdit] = createSignal<PendingComment>()
+  const body = () => activeEdit()?.text ?? ""
+  const pending = createMemo(() => props.review?.edits().filter((entry) =>
+    entry !== activeEdit() && entry.path === props.path && entry.source === props.source) ?? [])
+  // 只在实际编辑或恢复时校验版本，避免为每次文件预览额外扫描全文。
+  let revision: string | undefined
+  const version = () => (revision ??= checksum(props.content) ?? "")
+  function setBody(text: string) {
+    const range = selection()
+    const place = location()
+    if (!range || !place) return
+    const next = text ? { ...place, version: version(), anchor: range.anchor.index, last: range.last.index, text } : undefined
+    props.review?.updateEdit(activeEdit(), next)
+    setActiveEdit(next)
+  }
+  function resume(edit: PendingComment) {
+    if (version() !== edit.version) return
+    const rowAt = (n: number) => shape().rows(Math.floor(n / PAGE_LINES))[n % PAGE_LINES]
+    const anchor = rowAt(edit.anchor)
+    const last = rowAt(edit.last)
+    if (!anchor || !last) return
+    setActiveEdit(edit)
+    setSelection({ anchor, last, side: edit.side })
+    goToPage(Math.floor(edit.last / PAGE_LINES))
+    queueMicrotask(() => surface?.querySelector(".gui-v2-review-editor")?.scrollIntoView({ block: "nearest" }))
+  }
   const [missing, setMissing] = createSignal(false)
   const [copyState, setCopyState] = createSignal<"idle" | "copied" | "error">("idle")
   let surface: HTMLDivElement | undefined
@@ -129,9 +155,15 @@ export function ReviewCode(props: {
   function pick(row: CodeLine, side: ReviewSide, extend: boolean) {
     const previous = selection()
     const keep = extend && previous?.side === side && previous.anchor.hunk === row.hunk
-    if (!keep) setBody("")
     setMissing(false)
+    if (!keep) {
+      if (previous?.side === side && previous.last.index === row.index) return
+      const saved = pending().find((entry) => entry.side === side && entry.anchor === row.index && entry.version === version())
+      if (saved) return resume(saved)
+      setActiveEdit(undefined)
+    }
     setSelection({ anchor: keep ? previous.anchor : row, last: row, side })
+    if (keep && body()) setBody(body())
   }
 
   const location = createMemo(() => {
@@ -154,8 +186,8 @@ export function ReviewCode(props: {
         comment: body().trim(),
         preview: shape().preview(range.anchor, range.last, range.side),
       })
-    setSelection(undefined)
     setBody("")
+    setSelection(undefined)
     surface
       ?.querySelector<HTMLButtonElement>(`[data-review-row="${range.last.index}"] [data-side="${range.side}"]`)
       ?.focus({ preventScroll: true })
@@ -235,6 +267,24 @@ export function ReviewCode(props: {
         </p>
       }
     >
+      <Show when={pending().length}>
+        <div class="gui-v2-project-diffnav gui-v2-review-pending" data-slot="review-drafts">
+          <For each={pending()}>{(edit) => (
+            <Show when={edit.version === version()} fallback={
+              <div class="gui-v2-review-editor">
+                <label>{projectT("review.previous")} · {reviewLocation(edit)}
+                  <textarea readOnly value={edit.text} onFocus={(e) => e.currentTarget.select()} />
+                </label>
+                <button type="button" onClick={() => props.review?.updateEdit(edit)}>{projectT("review.remove")}</button>
+              </div>
+            }>
+              <button type="button" onClick={() => resume(edit)}>
+                {projectT("review.unsaved")} · {reviewLocation(edit)}
+              </button>
+            </Show>
+          )}</For>
+        </div>
+      </Show>
       <Show when={shape().pages > 1}>
         <div class="gui-v2-project-diffnav" data-slot="diff-window">
           <span class="gui-v2-project-diffrange">
@@ -402,8 +452,8 @@ export function ReviewCode(props: {
                           const excerpt = shape().preview(range.anchor, range.last, range.side)
                           const text = [props.navigation?.directory, reviewLocation(place()), excerpt, body().trim()].filter(Boolean).join("\n")
                           if (daily()?.insert(text)) {
-                            setSelection(undefined)
                             setBody("")
+                            setSelection(undefined)
                           }
                         },
                       }}
