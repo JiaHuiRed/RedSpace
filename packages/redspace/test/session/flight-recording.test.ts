@@ -797,6 +797,23 @@ test("coalesces short attempts and skips a deleted parent without losing its bat
   expect(Writer.stats().batches - before.batches).toBe(1)
 })
 
+test("a row constraint does not discard another session's flight record", () => {
+  const db = Database.Client().$client
+  seed("ses_bad_row", "msg_bad_row")
+  seed("ses_good_row", "msg_good_row")
+  const before = Writer.stats().dropped
+  db.run(`CREATE TEMP TRIGGER reject_flight BEFORE INSERT ON flight_request
+    WHEN NEW.id = 'req_bad_row' BEGIN SELECT RAISE(ABORT, 'invalid row'); END`)
+  try {
+    flightFor("ses_bad_row", "msg_bad_row").started("req_bad_row", 1)
+    flightFor("ses_good_row", "msg_good_row").started("req_good_row", 2)
+    expect(rows("ses_good_row")).toMatchObject([{ id: "req_good_row" }])
+    expect(Writer.stats()).toMatchObject({ pending: 0, dropped: before + 1 })
+  } finally {
+    db.run("DROP TRIGGER reject_flight")
+  }
+})
+
 test("settles already written attempts in a batch using the usage from each request", () => {
   const sessionID = "ses_flight_late_batch"
   const messageID = "msg_flight_late_batch"

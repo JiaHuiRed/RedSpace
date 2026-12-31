@@ -165,22 +165,42 @@ export function flush(closing = false) {
   const batch = Array.from(pending.entries()).slice(0, BATCH_SIZE)
   const start = performance.now()
   try {
-    writeBatch(owner, batch)
+    // Five bisections isolate one bad row among 32. A failed transaction has already rolled back.
+    let splits = closing ? 0 : Math.ceil(Math.log2(batch.length))
+    let budget = CLEANUP_CHUNK
+    const db = owner
+    function persist(rows: typeof batch) {
+      try {
+        budget = writeBatch(db, rows, budget)
+      } catch (error) {
+        if (!isConstraint(error)) throw error
+        if (rows.length > 1 && splits > 0) {
+          splits--
+          const mid = Math.floor(rows.length / 2)
+          persist(rows.slice(0, mid))
+          persist(rows.slice(mid))
+          return
+        }
+        drop(rows.length, "row-constraint")
+      }
+      // A later sub-batch can hit a write lock. Never resubmit a committed half.
+      for (const [id] of rows) pending.delete(id)
+    }
+    persist(batch)
   } catch (error) {
-    // 261126 Red 写锁走定时重试，其他 SQLite 写入失败丢当前批，避免阻断模型流。
     const locked = isLocked(error)
     if (locked && !closing) {
       retryUntil ??= performance.now() + RETRY_WINDOW_MS
       if (performance.now() < retryUntil) return schedule(RETRY_DELAY_MS)
       return discard("writer-locked")
     }
-    drop(batch.length, locked ? "writer-locked" : "write-failed")
+    drop(batch.filter(([id]) => pending.has(id)).length, locked ? "writer-locked" : "write-failed")
+    for (const [id] of batch) pending.delete(id)
   } finally {
     batches++
     lastWriteMs = performance.now() - start
   }
   retryUntil = undefined
-  for (const [id] of batch) pending.delete(id)
   if (closing) return discard("shutdown")
   if (pending.size > 0) schedule()
   if (!ready) return
@@ -189,7 +209,7 @@ export function flush(closing = false) {
     scheduleCleanup(CLEANUP_WRITE_DELAY_MS)
 }
 
-function writeBatch(db: Client, batch: [string, Write][]) {
+function writeBatch(db: Client, batch: [string, Write][], budget: number) {
   // 261126 Red 同一条同步回调内恢复连接的等待设置，普通会话写入仍用自己的 busy_timeout。
   immediate(db, (tx) => {
     const insertions = batch.flatMap(([, write]) => (write.row ? [{ ...write.row, data: write.data }] : []))
@@ -213,7 +233,6 @@ function writeBatch(db: Client, batch: [string, Write][]) {
         if (ready) {
           // 写批最多删一个 CLEANUP_CHUNK 的窗口超额行；没轮到的活跃会话转入 deferred，
           // 由后续 tick 继续，避免配置缩容后某一批一次删掉整段积压。
-          let budget = CLEANUP_CHUNK
           for (const session of new Set(surviving.map((row) => row.session_id))) {
             if (budget <= 0) {
               deferred.add(session)
@@ -241,6 +260,7 @@ function writeBatch(db: Client, batch: [string, Write][]) {
       `)
     }
   })
+  return budget
 }
 
 function needsWork() {
@@ -339,6 +359,13 @@ function runStep() {
   cleanupDeleted += result.deleted
   lastCleanupMs = performance.now() - start
   return result
+}
+
+function isConstraint(error: unknown) {
+  const cause = error instanceof Error && error.cause !== undefined ? error.cause : error
+  if (typeof cause !== "object" || cause === null) return false
+  if ("code" in cause && typeof cause.code === "string" && cause.code.startsWith("SQLITE_CONSTRAINT")) return true
+  return "errcode" in cause && typeof cause.errcode === "number" && (cause.errcode & 255) === 19
 }
 
 function isLocked(error: unknown) {
