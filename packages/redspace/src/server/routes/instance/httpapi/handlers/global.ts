@@ -144,6 +144,7 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
       return eventResponse(ConfigServer.resolveEventBuffer((yield* config.getGlobal()).server), {
         attachmentReferences: parameters.includes("attachments=reference"),
         omitSync: parameters.includes("sync=omit"),
+        display: parameters.includes("view=display"),
       })
     })
 

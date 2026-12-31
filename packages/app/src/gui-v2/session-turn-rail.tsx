@@ -11,6 +11,7 @@ const copy = {
 
 export function SessionTurnRail(props: {
   client: OpencodeClient
+  directory: string
   sessionID: string
   visible: boolean
   revision: string
@@ -21,21 +22,21 @@ export function SessionTurnRail(props: {
   const [active, setActive] = createSignal<string>()
   const [jumping, setJumping] = createSignal<string>()
   const [failed, setFailed] = createSignal(false)
-  let loaded: { client: OpencodeClient; sessionID: string; revision: string } | undefined
+  let loaded: { client: OpencodeClient; directory: string; sessionID: string; revision: string } | undefined
   let navigation = 0
 
   createEffect(() => {
     // Hiding cancels the in-flight read. Only a completed revision can be reused on return.
     if (!props.visible) return
-    const { client, sessionID, revision } = props
-    if (loaded?.client === client && loaded.sessionID === sessionID && loaded.revision === revision) return
+    const { client, directory, sessionID, revision } = props
+    if (loaded?.client === client && loaded.directory === directory && loaded.sessionID === sessionID && loaded.revision === revision) return
     const request = new AbortController()
     onCleanup(() => request.abort())
     void (async () => {
       try {
-        const { data } = await client.session.outline({ sessionID }, { signal: request.signal, throwOnError: true })
+        const { data } = await client.session.outline({ directory, sessionID }, { signal: request.signal, throwOnError: true })
         if (request.signal.aborted || data.sessionID !== sessionID) return
-        loaded = { client, sessionID, revision }
+        loaded = { client, directory, sessionID, revision }
         setEntries(data.entries)
       } catch {
         // Keep the current outline on a transient failure; the transcript still works without it.
@@ -46,13 +47,13 @@ export function SessionTurnRail(props: {
   let lookup: AbortController | undefined
   props.registerNavigation?.(async (current, step) => {
     lookup?.abort()
-    const { client, sessionID, revision } = props
-    if (!loaded || loaded.client !== client || loaded.sessionID !== sessionID || loaded.revision !== revision) {
+    const { client, directory, sessionID, revision } = props
+    if (!loaded || loaded.client !== client || loaded.directory !== directory || loaded.sessionID !== sessionID || loaded.revision !== revision) {
       const request = lookup = new AbortController()
       try {
-        const { data } = await client.session.outline({ sessionID }, { signal: request.signal, throwOnError: true })
-        if (request.signal.aborted || data.sessionID !== sessionID || revision !== props.revision) return
-        loaded = { client, sessionID, revision }
+        const { data } = await client.session.outline({ directory, sessionID }, { signal: request.signal, throwOnError: true })
+        if (request.signal.aborted || data.sessionID !== sessionID || revision !== props.revision || directory !== props.directory || sessionID !== props.sessionID) return
+        loaded = { client, directory, sessionID, revision }
         setEntries(data.entries)
       } catch {
         if (!request.signal.aborted) setFailed(true)

@@ -12,6 +12,7 @@ import { SessionSummary } from "../../src/session/summary"
 import { SessionRunState } from "../../src/session/run-state"
 import { MessageV2 } from "../../src/session/message-v2"
 import { Snapshot } from "../../src/snapshot"
+import { writeReceipt } from "../../src/tool/file-lock"
 import * as Log from "@redcode-ai/core/util/log"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { ModelID, ProviderID } from "../../src/provider/schema"
@@ -67,11 +68,16 @@ const edit = Effect.fn("test.edit")(function* (
   file: string,
   content: string,
   preHash: string,
+  receipt?: ReturnType<typeof writeReceipt>,
 ) {
   const ssn = yield* Session.Service
   const snapshot = yield* Snapshot.Service
   yield* ssn.updatePart({ id: PartID.ascending(), messageID, sessionID, type: "step-start", snapshot: preHash })
   yield* Effect.promise(() => fs.writeFile(file, content))
+  yield* ssn.updatePart({
+    sessionID, messageID, id: PartID.ascending(), type: "tool", tool: "write", callID: "write",
+    state: { status: "completed", title: path.basename(file), input: {}, metadata: { filepath: file, ...receipt }, output: "ok", time: { start: 0, end: 1 } },
+  })
   const after = yield* snapshot.track()
   if (!after) throw new Error("missing end snapshot")
   yield* ssn.updatePart({ id: PartID.ascending(), messageID, sessionID, type: "snapshot", snapshot: after })
@@ -127,6 +133,7 @@ describe("session.branch.versions", () => {
           const u3 = yield* user(sessionID, "q3")
           const a3 = yield* assistant(sessionID, u3.id, dir)
 
+          expect(yield* branch.versions({ sessionID })).toEqual([])
           // revert 到 u2：岛 = [u2, a2, u3, a3]（u3 在岛链中间），新分支 u2' 落在 a1 下
           yield* revertAndIsland(revert, sessionID, u2.id)
           const u2b = yield* user(sessionID, "q2'")
@@ -214,10 +221,6 @@ describe("session.revise", () => {
     const base = yield* Snapshot.Service.use((s) => s.track())
     if (!base) throw new Error("missing snapshot")
     yield* edit(sessionID, reply.id, file, "agent", base)
-    yield* sessions.updatePart({
-      sessionID, messageID: reply.id, id: PartID.ascending(), type: "tool", tool: "write", callID: "write",
-      state: { status: "completed", title: "made.txt", input: {}, metadata: { filepath: file }, output: "ok", time: { start: 0, end: 1 } },
-    })
     const next = yield* user(sessionID, "thanks")
     const target = { sessionID, messageID: root.id }
     const undo = service.revise({ ...target, action: "undo-files" })
@@ -238,6 +241,27 @@ describe("session.revise", () => {
     yield* service.unrevert({ sessionID })
     expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
   }, { git: true }))
+
+  for (const phase of ["before", "after"]) {
+    it.live(`keeps an editor save ${phase} a tool write inside the same snapshot pair`, inDirectory(function* (dir) {
+      const sessionID = (yield* Session.Service.use((s) => s.create({}))).id
+      const turn = yield* user(sessionID, "change the status")
+      const reply = yield* assistant(sessionID, turn.id, dir)
+      const file = path.join(dir, "plan.txt")
+      yield* Effect.promise(() => fs.writeFile(file, "10 draft"))
+      const base = yield* Snapshot.Service.use((s) => s.track())
+      if (!base) throw new Error("missing snapshot")
+      const budget = phase === "before" ? 20 : 10
+      const receipt = writeReceipt(base, `${budget} draft`, `${budget} ready`)
+      yield* edit(sessionID, reply.id, file, "20 ready", base, receipt)
+      const service = yield* SessionRevert.Service
+      const input = { sessionID, messageID: turn.id }
+      const error = yield* Effect.flip(service.revise({ ...input, action: "undo-files" }))
+      expect(error).toMatchObject({ _tag: "SnapshotRestoreError", file: "plan.txt" })
+      expect((yield* Effect.flip(service.revert(input)))._tag).toBe("SnapshotRestoreError")
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("20 ready")
+    }, { git: true }))
+  }
 
   it.live("a foreign edit during the same step cannot be undone as an agent file", inDirectory(function* (dir) {
     const sessions = yield* Session.Service
@@ -303,6 +327,38 @@ describe("session.revise", () => {
 })
 
 describe("session.branch.select", () => {
+  it.live("legacy text-only snapshots never own a file created while chatting", inDirectory(function* (dir) {
+    const sessions = yield* Session.Service
+    const snapshot = yield* Snapshot.Service
+    const revert = yield* SessionRevert.Service
+    const branch = yield* SessionBranch.Service
+    const sessionID = (yield* sessions.create({})).id
+    const first = yield* user(sessionID, "first")
+    yield* assistant(sessionID, first.id, dir)
+    yield* revertAndIsland(revert, sessionID, first.id)
+    const second = yield* user(sessionID, "second")
+    const ids = { sessionID, messageID: (yield* assistant(sessionID, second.id, dir)).id }
+    const file = path.join(dir, "manual.md")
+    const read = Effect.promise(() => fs.readFile(file, "utf8"))
+    const before = yield* snapshot.track()
+    yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "step-start", snapshot: before })
+    yield* Effect.promise(() => fs.writeFile(file, "my draft"))
+    yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "text", text: "hello" })
+    const { hash, patch } = yield* snapshot.finish(before)
+    if (!hash || !patch) throw new Error("missing legacy patch")
+    yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "step-finish", snapshot: hash, reason: "stop", cost: 0, tokens })
+    yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "patch", ...patch })
+    yield* branch.select({ sessionID, messageID: first.id })
+    expect(yield* read).toBe("my draft")
+    yield* Effect.promise(() => fs.writeFile(file, "my revision"))
+    yield* branch.select({ sessionID, messageID: second.id })
+    expect(yield* read).toBe("my revision")
+    yield* revert.revert({ sessionID, messageID: second.id })
+    expect(yield* read).toBe("my revision")
+    yield* revert.unrevert({ sessionID })
+    expect(yield* read).toBe("my revision")
+  }, { git: true }))
+
   it.live("concurrent selections leave only one visible branch and its files", inDirectory(function* (dir) {
     const sessions = yield* Session.Service
     const branch = yield* SessionBranch.Service
@@ -353,6 +409,7 @@ describe("session.branch.select", () => {
     yield* edit(sessionID, a1b.id, file, "new branch", before!)
 
     const beforeSwitch = changes(-1).latest
+    expect((yield* branch.versions({ sessionID }))[0]!.current).toBe(u1b.id)
     // 旧根有快照但没有 patch，仍要撤销新根创建的文件。
     yield* branch.select({ sessionID, messageID: u1.id })
     expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
@@ -366,6 +423,7 @@ describe("session.branch.select", () => {
 
     // 切回新根：往返
     yield* branch.select({ sessionID, messageID: u1b.id })
+    expect((yield* branch.versions({ sessionID }))[0]!.current).toBe(u1b.id)
     expect(yield* Effect.promise(() => fs.readFile(file, "utf-8"))).toBe("new branch")
     expect(ids(yield* ssn.messages({ sessionID }))).toEqual([u1b.id, a1b.id].map(String))
     detached = yield* detachMap(sessionID)

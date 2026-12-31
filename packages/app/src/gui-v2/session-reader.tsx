@@ -1327,6 +1327,7 @@ export function SessionReader(props: SessionReaderProps) {
     const sessionID = liveSessionID
     if (!sessionID || disposed) return
     versionRead?.abort()
+    feed.rememberVersions?.(undefined)
     const request = (versionRead = new AbortController())
     try {
       const result = await props.client.session.messageVersions(
@@ -1338,6 +1339,7 @@ export function SessionReader(props: SessionReaderProps) {
       if (!Array.isArray(result.data)) return
       const previous = versionGroups()
       setVersionGroups(result.data)
+      feed.rememberVersions?.(result.data)
       if (checkSelection) {
         const selected = new Set(previous.map((group) => group.current))
         if (selected.size !== result.data.length || result.data.some((group) => !selected.has(group.current)))
@@ -2141,6 +2143,11 @@ export function SessionReader(props: SessionReaderProps) {
       }
     }
   }
+  // Keep a connection free for the transcript. An explicit slash command can still load immediately.
+  createEffect(() => {
+    if (commandRead || (feed.status === "loading" && !action.prefix.startsWith("/"))) return
+    void loadCommands()
+  })
   const direct = createMemo(() => action.literal ? undefined : composerIntent(action.prefix, commandList()))
   createEffect(() => {
     if (!running()) setAction("queued", false)
@@ -2518,7 +2525,9 @@ export function SessionReader(props: SessionReaderProps) {
   createEffect(
     on(navigationReady, (ready) => {
       if (!liveSessionID || !ready) return
-      void loadVersions()
+      const groups = feed.cachedVersions
+      if (groups) setVersionGroups(groups)
+      else void loadVersions()
       const stop = feed.subscribeConnected?.(() => void loadVersions(true))
       if (stop) onCleanup(stop)
     }),
@@ -2533,7 +2542,6 @@ export function SessionReader(props: SessionReaderProps) {
     }
     document.fonts?.addEventListener?.("loadingdone", remeasure)
     onCleanup(() => document.fonts?.removeEventListener?.("loadingdone", remeasure))
-    void loadCommands()
     rowWindow.observe(() => {
       if (stick) scheduleFollow()
       else scheduleWindow()
@@ -3086,6 +3094,7 @@ export function SessionReader(props: SessionReaderProps) {
           {(sessionID) => (
             <SessionTurnRail
               client={props.client}
+              directory={props.directory}
               sessionID={sessionID()}
               visible={navigationReady() && railFits() && !inspector?.isOpen?.() && !sideChatOpen()}
               revision={`${outlineBranch()}:${outlineTail() ?? ""}`}
@@ -3150,10 +3159,11 @@ export function SessionReader(props: SessionReaderProps) {
                       type="button"
                       class="gui-v2-button session-reader-older"
                       data-slot="older"
+                      aria-live="polite"
                       disabled={feed.loadingOlder || feed.status !== "ready"}
                       onClick={() => void loadOlder()}
                     >
-                      {feed.loadingOlder ? t("reader.loadingOlder") : t("reader.older")}
+                      {feed.loadingOlder ? t("reader.loadingOlder") : feed.olderFailed ? t("reader.olderFailed") : t("reader.older")}
                     </button>
                   </Show>
                 </div>

@@ -69,7 +69,7 @@ const quotaResetFormat = new Intl.DateTimeFormat(guiV2Locale, {
 const formatter = createSessionContextFormatter(guiV2Locale)
 const formatTokens = (tokens: number | undefined) => tokens === undefined ? readerText("none") : compactTokens(tokens)
 
-type ReaderFeed = Pick<SessionFeed, "rows" | "subscribe" | "subscribeConnected"> & Partial<Pick<SessionFeed, "newer">>
+type ReaderFeed = Pick<SessionFeed, "rows" | "subscribe" | "subscribeConnected"> & Partial<Pick<SessionFeed, "newer" | "status">>
 
 export type ReaderContextUsageProps = {
   client: OpencodeClient
@@ -1023,9 +1023,6 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     const onCatalogChanged = () => void refreshProviders(true)
     window.addEventListener("gui-v2:catalog-changed", onCatalogChanged)
     onCleanup(() => window.removeEventListener("gui-v2:catalog-changed", onCatalogChanged))
-    void loadChildren(true)
-    void quota.load(15_000)
-    void loadPlan()
     if (!props.feed) return
     const off = props.feed.subscribe((event) => {
       if (event.type === "message.part.updated") {
@@ -1075,14 +1072,23 @@ export function ReaderCapsules(props: ReaderCapsulesProps) {
     onCleanup(off)
     const offConnected = props.feed.subscribeConnected?.(() => {
       setLedgerDirty(true)
+      if (props.feed?.status === "loading") return
       void loadPlan(true)
       void loadChildren(true)
     })
     if (offConnected) onCleanup(offConnected)
   })
 
+  createEffect(on(() => props.feed?.status === "loading", (loading) => {
+    if (loading) return
+    void loadChildren()
+    void quota.load(15_000)
+    // An early event may have supplied just one of the two plan fields.
+    void loadPlan(true)
+  }))
+
   createEffect(() => {
-    if (!open()) return
+    if (!open() || props.feed?.status === "loading") return
     if (tab() === "context") {
       void loadChildren()
       void quota.load(15_000)

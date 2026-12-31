@@ -74,6 +74,11 @@ it.live("shares only bytes, restores file and tool URLs, and releases only the l
   })
   expect(body(first.id)).toContain(Attachment.marker)
   expect(body(tool.id)).not.toContain("base64")
+  const projected = MessageV2.parts(owner.messageID, "reference")
+  expect(projected.slice(0, 3)).toEqual([first, second, third])
+  expect(projected[3]).toMatchObject({
+    state: { attachments: [0, 1, 2].map((index) => ({ url: `redcode-attachment:${index}` })) },
+  })
   expect(MessageV2.parts(owner.messageID)).toEqual([first, second, third, tool])
   expect(MessageV2.getPart({ ...owner, partID: second.id })).toEqual(second)
   expect(MessageV2.readPromptSource(owner.sessionID, owner.messageID)?.parts).toEqual([first, second, third, tool])
@@ -87,6 +92,29 @@ it.live("shares only bytes, restores file and tool URLs, and releases only the l
   expect(copy[0]?.parts[1]).toMatchObject({ filename: second.filename, url: second.url, metadata: second.metadata })
   yield* session.remove(fork.id)
   expect(Capacity.stats()).toMatchObject({ uniqueFiles: before.uniqueFiles, references: before.references })
+}))
+
+it.live("reference reads check tool ownership without decoding the original", inDirectory(function* () {
+  const { session, owner, file } = yield* fixture()
+  const db = Database.Client().$client
+  const id = PartID.ascending()
+  const image = file(21)
+  yield* session.updatePart({
+    ...owner, id, type: "tool", tool: "read", callID: "image",
+    state: { status: "completed", title: "", metadata: {}, input: {}, output: "", time: { start: 1, end: 2 }, attachments: [image] },
+  })
+  const { digest, data } = Attachment.decode(image)!
+  db.run("UPDATE attachment_blob SET data = ? WHERE digest = ?", [Buffer.from("broken"), digest])
+  try {
+    const page = yield* MessageV2.page({ sessionID: owner.sessionID, limit: 1, attachments: "reference" })
+    expect(page.items[0].parts[0]).toMatchObject({ state: { attachments: [{ url: "redcode-attachment:0" }] } })
+    expect(() => MessageV2.readStored(owner)).toThrow("failed verification")
+  } finally {
+    db.run("UPDATE attachment_blob SET data = ? WHERE digest = ?", [data, digest])
+  }
+  db.run("DELETE FROM part_attachment WHERE part_id = ?", [id])
+  expect(() => MessageV2.readStored({ ...owner, attachments: "reference" })).toThrow("Missing attachment payload")
+  yield* session.remove(owner.sessionID)
 }))
 
 it.live("a scan is read-only, token-bound and rechecks edits before replacing duplicate inline URLs", inDirectory(function* () {

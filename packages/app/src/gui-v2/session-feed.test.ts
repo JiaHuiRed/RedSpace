@@ -359,7 +359,7 @@ describe("createSessionFeed", () => {
     }, { following: () => false, anchor: () => "msg_210" })
     try {
       await waitFor(() => harness.feed.status === "ready")
-      expect(harness.calls.changes[0]?.after).toBe("-1")
+      expect(harness.calls.changes[0]).toMatchObject({ after: "-1", directory: "/gui-v2/session-feed" })
       expect(harness.calls.messages.map((query) => [query.before, query.after])).toEqual([
         ["msg_210", undefined], [undefined, "msg_209"],
       ])
@@ -413,13 +413,18 @@ describe("createSessionFeed", () => {
 
   test("an unchanged idle latest window needs only a watermark, a new revision refetches", async () => {
     let revision = "one"
+    const rows = historyOf(1)
+    const diff = { file: "a.ts", patch: "x".repeat(256 * 1024), additions: 1, deletions: 0 }
+    const stat = { file: "b.ts", additions: 0, deletions: 3 }
+    Object.assign(rows[0]!.info, { summary: { diffs: [diff, stat] } })
     const options = { cache: { server: "local", revision: 1 } }
     const harness = setup({
       changes: () => ({ latest: 3, oldest: 0, cursor: 3, changes: [], hasMore: false, reset: false,
         window: { revision, tails: [] } }),
-      messages: async () => page(historyOf(1)),
+      messages: async () => page(rows),
     }, options)
     await waitFor(() => harness.feed.status === "ready")
+    harness.feed.rememberVersions!([])
     harness.dispose()
     for (const rev of ["one", "two"]) {
       revision = rev
@@ -431,7 +436,10 @@ describe("createSessionFeed", () => {
       try {
         await waitFor(() => feed.status === "ready")
         expect(harness.calls.messages.length).toBe(rev === "one" ? 1 : 2)
-        expect(feed.rows[0]?.info.id).toBe("msg_001")
+        expect(feed.cachedVersions).toEqual(rev === "one" ? [] : undefined)
+        const info = feed.rows[0]?.info
+        expect(info?.id).toBe("msg_001")
+        expect(info?.role === "user" && info.summary?.diffs).toEqual([{ ...diff, patch: "" }, { ...stat, patch: "" }])
       } finally { dispose() }
     }
   })
@@ -629,7 +637,7 @@ describe("createSessionFeed", () => {
       expect(feed.preview).toBe(false)
       const fresh = feed.rows[0]?.info
       if (fresh?.role !== "user") throw new Error("Expected refreshed user message")
-      expect(fresh.summary?.diffs[0]?.patch?.length).toBe(1024 * 1024)
+      expect(fresh.summary?.diffs[0]).toEqual({ ...diff, patch: "" })
       expect(feed.rows[0]?.parts[0]).toMatchObject({ filename: "frame.png", url: file.url })
       harness.stream()!.push("/gui-v2/session-feed", partDelta(info.id, part.id, "D"))
       await waitFor(() => (feed.rows[1]?.parts[0] as { text?: string })?.text === "ABCD")
@@ -1182,6 +1190,31 @@ describe("createSessionFeed", () => {
     harness.dispose()
   })
 
+  test("an older-page failure preserves the cursor and only successful retry prepends rows", async () => {
+    const rows = historyOf(3)
+    const cursors: string[] = []
+    const harness = setup({
+      messages: async (query) => {
+        if (!query.before) return page(rows.slice(1), "older")
+        cursors.push(query.before)
+        if (cursors.length === 1) throw new Error("offline")
+        return page(rows.slice(0, 1))
+      },
+    })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      await harness.feed.loadOlder()
+      expect(harness.feed.olderFailed).toBe(true)
+      expect(harness.feed.more).toBe(true)
+      expect(harness.feed.rows[0]?.info.id).toBe("msg_002")
+      await harness.feed.loadOlder()
+      expect(cursors).toEqual(["msg_002", "msg_002"])
+      expect(harness.feed.olderFailed).toBe(false)
+      expect(harness.feed.rows[0]?.info.id).toBe("msg_001")
+      expect(harness.feed.more).toBe(false)
+    } finally { harness.dispose() }
+  })
+
   test("loads older pages without duplicates and never resurrects a message removed while the page was in flight", async () => {
     const { harness, history, older } = setupOlderPage()
 
@@ -1452,6 +1485,7 @@ describe("createSessionFeed", () => {
     const first = harness.feed.loadLatest()
     const second = harness.feed.loadLatest()
     await older
+    expect(harness.feed.olderFailed).toBe(false)
     const firstResult = await settled(first)
     const secondResult = await settled(second)
 
@@ -1875,6 +1909,30 @@ describe("createSessionFeed", () => {
 
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1"])
     harness.dispose()
+  })
+
+  test("a transient first watermark failure recovers automatically without reading an unverified page", async () => {
+    let reads = 0
+    vi.useFakeTimers()
+    const harness = setup({
+      changes: () => {
+        if (!reads++) throw new Error("unavailable", { cause: { status: 503 } })
+        return { latest: 1, oldest: 0, cursor: 1, changes: [], hasMore: false, reset: false }
+      },
+      messages: async () => page(historyOf(1)),
+    })
+    try {
+      await settleMicrotasks()
+      expect(harness.feed.status).toBe("loading")
+      expect(harness.calls.messages).toHaveLength(0)
+      vi.advanceTimersByTime(500)
+      await settleMicrotasks()
+      expect(harness.feed.status).toBe("ready")
+      expect(harness.calls.messages).toHaveLength(1)
+    } finally {
+      harness.dispose()
+      vi.useRealTimers()
+    }
   })
 
   test("retries the watermark/snapshot after the first catch-up fails", async () => {

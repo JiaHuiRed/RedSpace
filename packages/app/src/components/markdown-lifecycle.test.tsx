@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { render } from "solid-js/web"
@@ -92,6 +92,7 @@ test("a cached Markdown remount builds the final DOM once and still invalidates 
     container,
   )
   const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML")!
+  const selection = spyOn(window, "getSelection")
   let writes = 0
   Object.defineProperty(Element.prototype, "innerHTML", {
     ...descriptor,
@@ -106,18 +107,21 @@ test("a cached Markdown remount builds the final DOM once and still invalidates 
     expect(container.querySelector("strong")?.textContent).toBe("finished")
     setState("open", false)
     writes = 0
+    selection.mockClear()
 
     setState("open", true)
     expect(container.querySelector("strong")?.textContent).toBe("finished")
     await flush()
     expect(writes).toBe(1)
     expect(parses).toBe(1)
+    expect(selection).not.toHaveBeenCalled()
 
     setState("text", "### Updated heading\n\nThe **new** paragraph.")
     await flush()
     expect(container.querySelector("strong")?.textContent).toBe("new")
     expect(parses).toBe(2)
   } finally {
+    selection.mockRestore()
     Object.defineProperty(Element.prototype, "innerHTML", descriptor)
     dispose()
     container.remove()

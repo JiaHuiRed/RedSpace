@@ -879,7 +879,7 @@ type StoredRow = typeof PartTable.$inferSelect
 
 type PartRow = Omit<StoredRow, "data"> & { data: StoredRow["data"] | string }
 
-function readParts(select: (db: Database.TxOrDb) => PartRow[]) {
+function readParts(select: (db: Database.TxOrDb) => PartRow[], attachments?: "reference") {
   function read(db: Database.TxOrDb) {
     const parts = select(db).map((row) => ({
       ...(typeof row.data === "string" ? JSON.parse(row.data) : row.data),
@@ -887,7 +887,7 @@ function readParts(select: (db: Database.TxOrDb) => PartRow[]) {
       sessionID: row.session_id,
       messageID: row.message_id,
     } as Part))
-    return Attachment.restore(parts).map(publicStoredPart)
+    return Attachment.restore(parts, attachments).map(publicStoredPart)
   }
   // A plain Database.use context isn't a transaction, but Database.transaction
   // would reuse it. Pin the part SELECT and restore's raw SELECT on the same client.
@@ -902,7 +902,9 @@ const newer = (row: Cursor) =>
   sql`(${MessageTable.time_created}, ${MessageTable.id}) > (${row.time}, ${row.id})`
 
 // Keep full output, partial failures, attachments and provider metadata.
-function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryParts, projection?: "prompt") {
+function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryParts, projection?: "prompt", attachments?: "reference") {
+  // A reference-only view must not consume or populate the prompt history cache.
+  if (attachments) reader = undefined
   reader?.selectProjection(projection)
   const ids: MessageID[] = []
   const partByMessage = new Map<string, Part[]>()
@@ -929,6 +931,7 @@ function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryPar
         .where(inArray(PartTable.message_id, ids))
         .orderBy(PartTable.message_id, PartTable.id)
         .all(),
+      attachments,
     )
     for (const next of loaded) {
       const list = partByMessage.get(next.messageID)
@@ -1795,6 +1798,7 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   direction?: "newer"
   filter?: (info: Info) => boolean
   history?: HistoryParts
+  attachments?: "reference"
   // Prompt 路径不需要 user.summary.diffs；在 SQL 出口裁剪，避免大 blob 出库和 JS 反序列化。
   projection?: "prompt"
 }) {
@@ -1825,7 +1829,7 @@ export const page = Effect.fn("MessageV2.page")(function* (input: {
   // 若按过滤后的末行编码，下一页会跳过这些消息。
   const tail = slice.at(-1)
   const selected = input.filter ? slice.filter((row) => input.filter!(info(row))) : slice
-  const items = hydrate(selected, input.history, input.projection)
+  const items = hydrate(selected, input.history, input.projection, input.attachments)
   if (input.direction !== "newer") items.reverse()
   return {
     items,
@@ -1962,9 +1966,10 @@ export function* stream(
   }
 }
 
-export function parts(message_id: MessageID) {
+export function parts(message_id: MessageID, attachments?: "reference") {
   return readParts((db) =>
     db.select().from(PartTable).where(eq(PartTable.message_id, message_id)).orderBy(PartTable.id).all(),
+    attachments,
   )
 }
 
@@ -2230,7 +2235,9 @@ export function readPromptSource(sessionID: SessionID, messageID: MessageID): Wi
   return hydrate(rows, undefined, "prompt")[0]
 }
 
-export function readStored(input: { sessionID: SessionID; messageID: MessageID }): WithParts | undefined {
+type StoredMessageRead = { sessionID: SessionID; messageID: MessageID; attachments?: "reference" }
+
+export function readStored(input: StoredMessageRead): WithParts | undefined {
   const row = Database.use((db) =>
     db
       .select()
@@ -2238,10 +2245,10 @@ export function readStored(input: { sessionID: SessionID; messageID: MessageID }
       .where(and(eq(MessageTable.id, input.messageID), eq(MessageTable.session_id, input.sessionID)))
       .get(),
   )
-  return row ? { info: info(row), parts: parts(input.messageID) } : undefined
+  return row ? { info: info(row), parts: parts(input.messageID, input.attachments) } : undefined
 }
 
-export const get = Effect.fn("MessageV2.get")(function* (input: { sessionID: SessionID; messageID: MessageID }) {
+export const get = Effect.fn("MessageV2.get")(function* (input: StoredMessageRead) {
   const message = readStored(input)
   if (!message) return yield* new NotFoundError({ message: `Message not found: ${input.messageID}` })
   return message

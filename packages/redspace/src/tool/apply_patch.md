@@ -2,7 +2,7 @@ Group related changes between `*** Begin Patch` and `*** End Patch`. Start each 
 
 Use one Update header per file with `@@` sections in source order. For repeated text, include distinguishing context. `@@ <existing line>` starts the search below it. A `+`-only section inserts there, or appends with bare `@@`. End a section with `*** End of File` to match at EOF.
 
-Add can overwrite an existing file. Read before deleting or replacing a whole file. After a partial write failure, inspect affected paths and retry only the outstanding edits.
+Move requires an unused destination. Add can overwrite an existing file. Read before deleting or replacing a whole file. After a partial write failure, inspect affected paths and retry only the outstanding edits.
 
 ```
 *** Begin Patch

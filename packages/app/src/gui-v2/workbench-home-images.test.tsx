@@ -56,6 +56,7 @@ function createImagesClient(
     transcripts?: Record<string, { info: Message; parts: Part[] }[]>
     failFirst?: boolean
     pending?: Promise<void>
+    history?: (signal: AbortSignal) => Promise<void>
   } = {},
 ) {
   const calls = { list: [] as unknown[], messages: [] as unknown[], read: [] as unknown[] }
@@ -65,8 +66,9 @@ function createImagesClient(
         calls.list.push(params)
         return { data: input.sessions ?? [] }
       },
-      messages: async (params: { sessionID: string }) => {
+      messages: async (params: { sessionID: string }, request: { signal: AbortSignal }) => {
         calls.messages.push(params)
+        if (input.history) await input.history(request.signal)
         return { data: input.transcripts?.[params.sessionID] ?? [] }
       },
     },
@@ -120,9 +122,35 @@ test("opening the strip is what starts history reads: six sessions at most, dedu
   expect(calls.list).toHaveLength(1)
   expect(calls.messages).toHaveLength(3)
   expect(calls.messages.length).toBeLessThanOrEqual(RECENT_IMAGE_SESSION_LIMIT)
-  expect(calls.messages[0]).toMatchObject({ sessionID: "ses_0", directory, limit: 16 })
+  expect(calls.messages[0]).toMatchObject({
+    sessionID: "ses_0", directory, limit: 16, view: "display", attachments: "reference",
+  })
   expect(Array.from(tiles(), (tile) => tile.getAttribute("data-v2-tooltip"))).toEqual(["img/a.png", "img/b.png", "img/c.png"])
   await waitFor(() => calls.read.length === 3, "thumbnails for small images")
+})
+
+test("closing during a history read cancels the scan and reopening starts a fresh one", async () => {
+  const pending = Promise.withResolvers<void>()
+  const reads: AbortSignal[] = []
+  const { client } = createImagesClient({
+    sessions: [session("a", 2), session("b", 1)],
+    transcripts: { b: [imageMessage("image", "img/output.png")] },
+    history: async (signal) => {
+      reads.push(signal)
+      if (reads.length === 1) await pending.promise
+    },
+  })
+  mount(client)
+  openStrip()
+  await waitFor(() => reads.length === 1)
+  openStrip()
+  expect(reads[0]?.aborted).toBe(true)
+  openStrip()
+  await waitFor(() => tiles().length === 1)
+  pending.resolve()
+  await Bun.sleep(0)
+  expect(reads).toHaveLength(3)
+  expect(tiles()).toHaveLength(1)
 })
 
 test("an already loaded tile opens and reopens the original without rereading the file", async () => {

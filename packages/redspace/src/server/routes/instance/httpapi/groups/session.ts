@@ -127,6 +127,7 @@ export const FlightRecorderRowsQuery = Schema.Struct({
   ),
 })
 export const ChangesQuery = Schema.Struct({
+  ...WorkspaceRoutingQueryFields,
   window: Schema.optional(Schema.Literal("display-v1")),
   after: Schema.optional(
     Schema.NumberFromString.check(
@@ -454,6 +455,7 @@ export const SessionApi = HttpApi.make("session")
         ),
         HttpApiEndpoint.get("outline", SessionPaths.outline, {
           params: { sessionID: SessionID },
+          query: WorkspaceRoutingQuery,
           success: described(SessionOutline.Info, "Turn outline for the whole session log"),
         }).annotateMerge(
           OpenApi.annotations({

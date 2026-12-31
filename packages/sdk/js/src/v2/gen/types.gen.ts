@@ -9285,7 +9285,10 @@ export type SessionOutlineData = {
   path: {
     sessionID: string
   }
-  query?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
   url: "/session/{sessionID}/outline"
 }
 
@@ -9468,6 +9471,8 @@ export type SessionChangesData = {
     sessionID: string
   }
   query?: {
+    directory?: string
+    workspace?: string
     window?: "display-v1"
     after?: string
     until?: string

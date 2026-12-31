@@ -480,6 +480,18 @@ function generateUnifiedDiff(oldContent: string, newContent: string): string {
   return hasChanges ? diff : ""
 }
 
+export function moveConflict(target: string) {
+  return new Error(`Move destination already exists: ${target}. Choose a new name or review both files before merging.`)
+}
+
+// A different writer may create the destination after the batch preflight.
+export const createMoveTarget = Effect.fnUntraced(function* (fs: AppFileSystem.Interface, target: string, content: string) {
+  yield* fs.ensureDir(path.dirname(target))
+  yield* fs.writeFileString(target, content, { flag: "wx" }).pipe(
+    Effect.mapError((error) => (error.reason._tag === "AlreadyExists" ? moveConflict(target) : error)),
+  )
+})
+
 // Apply hunks to filesystem
 export const applyHunksToFiles = Effect.fn("Patch.applyHunksToFiles")(function* (hunks: Hunk[]) {
   if (hunks.length === 0) {
@@ -492,7 +504,12 @@ export const applyHunksToFiles = Effect.fn("Patch.applyHunksToFiles")(function* 
   const modified: string[] = []
   const deleted: string[] = []
 
-  for (const hunk of planFiles(hunks, (file) => path.resolve(file))) {
+  const files = planFiles(hunks, (file) => path.resolve(file))
+  for (const hunk of files) {
+    if (hunk.type === "update" && hunk.move_path && (yield* fs.exists(hunk.move_path)))
+      return yield* Effect.fail(moveConflict(hunk.move_path))
+  }
+  for (const hunk of files) {
     switch (hunk.type) {
       case "add": {
         yield* fs.writeWithDirs(hunk.path, hunk.contents)
@@ -513,7 +530,7 @@ export const applyHunksToFiles = Effect.fn("Patch.applyHunksToFiles")(function* 
         const fileUpdate = deriveUpdates(hunk.path, hunk.groups, originalText)
 
         if (hunk.move_path) {
-          yield* fs.writeWithDirs(hunk.move_path, Bom.join(fileUpdate.content, fileUpdate.bom))
+          yield* createMoveTarget(fs, hunk.move_path, Bom.join(fileUpdate.content, fileUpdate.bom))
           yield* fs.remove(hunk.path)
           modified.push(hunk.move_path)
           log.info(`Moved file: ${hunk.path} -> ${hunk.move_path}`)
@@ -576,6 +593,12 @@ export const maybeParseApplyPatchVerified = Effect.fn("Patch.maybeParseApplyPatc
       }
       for (const hunk of files) {
         const resolvedPath = hunk.type === "update" ? hunk.move_path ?? hunk.path : hunk.path
+        if (hunk.type === "update" && hunk.move_path && (yield* fs.exists(resolvedPath))) {
+          return {
+            type: MaybeApplyPatchVerified.CorrectnessError,
+            error: moveConflict(resolvedPath),
+          } satisfies MaybeApplyPatchVerifiedResult
+        }
 
         switch (hunk.type) {
           case "add":

@@ -1,5 +1,5 @@
-import type { FilePart, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
-import { sessionDiffs } from "@/utils/diffs"
+import type { FilePart, MessageVersionGroup, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
+import { messageForDisplay } from "@redcode-ai/core/util/message-display"
 import type { SessionFeedRow } from "./session-feed"
 
 export type SessionWindowScope = {
@@ -13,6 +13,7 @@ export type SessionWindowScope = {
 
 export type SessionWindowSnapshot = {
   revisionKey?: string
+  versions?: MessageVersionGroup[]
   rows: SessionFeedRow[]
   more: boolean
   newer: boolean
@@ -35,9 +36,7 @@ function previewPart(part: Part): Part {
 
 function previewRow(row: SessionFeedRow): SessionFeedRow {
   const info = row.info
-  const slim = info.role === "user" && info.summary?.diffs.length
-    ? { ...info, summary: { ...info.summary, diffs: sessionDiffs(info.summary.diffs) } }
-    : info
+  const slim = messageForDisplay(info)
   let parts = row.parts
   for (let i = 0; i < row.parts.length; i++) {
     const current = row.parts[i]!

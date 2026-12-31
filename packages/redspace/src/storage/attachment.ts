@@ -1,3 +1,4 @@
+import { toolAttachmentReference } from "@redcode-ai/core/util/tool-attachment"
 import { createHash } from "node:crypto"
 import { sql } from "drizzle-orm"
 import type { MessageV2 } from "../session/message-v2"
@@ -39,8 +40,8 @@ function digest(data: Buffer) {
   return createHash("sha256").update(data).digest("hex")
 }
 
-function transform(part: Part, replace: (file: File) => File): Part {
-  if (part.type === "file") return replace(part)
+function transform(part: Part, replace: (file: File, index: number) => File): Part {
+  if (part.type === "file") return replace(part, 0)
   if (
     part.type !== "tool" ||
     part.state?.status !== "completed" ||
@@ -101,11 +102,17 @@ function referenced(part: Part) {
 // Collect only links owned by this read. Group before joining the BLOB so
 // duplicate references never pull the same binary through SQLite twice.
 // Stream distinct originals one by one to avoid retaining a page of buffers.
-export function restore(parts: Part[]): Part[] {
-  const ids = parts.filter(referenced).map((part) => part.id)
-  if (!ids.length) return parts
-  const statement = Database.Client().$client.prepare<{ digest: string; owners: string; data: Uint8Array }, [string]>(`
-    SELECT links.digest, links.owners, b.data
+export function restore(parts: Part[], attachments?: "reference"): Part[] {
+  const stored = parts.filter(referenced)
+  if (!stored.length) return parts
+  // Keep the per-part link and blob existence checks even for a reference.
+  // A user upload may share its digest with a tool result on the same page.
+  const originals = attachments ? stored.flatMap((part) => part.type === "file" ? [part.url.slice(marker.length)] : []) : []
+  const statement = Database.Client().$client.prepare<
+    { digest: string; owners: string; data: Uint8Array | null }, [number, string, string]
+  >(`
+    SELECT links.digest, links.owners,
+      CASE WHEN ? OR links.digest IN (SELECT value FROM json_each(?)) THEN b.data END AS data
     FROM (
       SELECT digest, json_group_array(part_id) AS owners
       FROM part_attachment
@@ -114,22 +121,30 @@ export function restore(parts: Part[]): Part[] {
     ) AS links
     JOIN attachment_blob AS b ON b.digest = links.digest
   `)
-  const bodies = new Map<string, { owners: Set<string>; body: string }>()
+  const bodies = new Map<string, { owners: Set<string>; body?: string }>()
+  const ids = JSON.stringify(stored.map((part) => part.id))
   try {
-    for (const row of statement.iterate(JSON.stringify(ids))) {
+    for (const row of statement.iterate(attachments ? 0 : 1, JSON.stringify(originals), ids)) {
+      const owners = new Set<string>(JSON.parse(row.owners))
+      if (row.data === null) {
+        bodies.set(row.digest, { owners })
+        continue
+      }
       const data = Buffer.from(row.data.buffer, row.data.byteOffset, row.data.byteLength)
       if (digest(data) !== row.digest) throw new Error("Attachment payload failed verification")
-      bodies.set(row.digest, { owners: new Set(JSON.parse(row.owners)), body: data.toString("base64") })
+      bodies.set(row.digest, { owners, body: data.toString("base64") })
     }
   } finally {
     statement.finalize?.()
   }
   return parts.map((part) => {
     if (!referenced(part)) return part
-    return transform(part, (file) => {
+    return transform(part, (file, index) => {
       if (typeof file?.url !== "string" || !file.url.startsWith(marker)) return file
       const payload = bodies.get(file.url.slice(marker.length))
       if (!payload?.owners.has(part.id)) throw new Error("Missing attachment payload for this part")
+      if (attachments && part.type === "tool") return { ...file, url: toolAttachmentReference(index) }
+      if (payload.body === undefined) throw new Error("Missing attachment payload for this part")
       return { ...file, url: prefix(file) + payload.body }
     })
   })

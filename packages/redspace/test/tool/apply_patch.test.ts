@@ -254,6 +254,15 @@ describe("tool.apply_patch freeform", () => {
     expect(moveFile.patch).toContain("+new content")
   }, { git: true })
 
+  it.instance("distinguishes an unchanged update from a new file in the same patch", function* () {
+    const { directory } = yield* TestInstance
+    yield* writeText(path.join(directory, "same.txt"), "same\n")
+    const input = ["*** Begin Patch", "*** Update File: same.txt", "@@", "-same", "+same",
+      "*** Add File: new.txt", "+new", "*** End Patch"].join("\n")
+    const result = yield* execute({ input }, makeCtx().ctx)
+    expect(result.metadata.files).toMatchObject([{ changed: false }, { changed: true }])
+  })
+
   it.instance("uses hunk order to distinguish repeated lines in one file", function* () {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
@@ -389,7 +398,7 @@ describe("tool.apply_patch freeform", () => {
     expect(yield* readText(moved)).toBe("new content\n")
   })
 
-  it.instance("moves file overwriting existing destination", function* () {
+  it.instance("a move onto an existing file refuses the whole patch before writing", function* () {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
     const original = path.join(test.directory, "old", "name.txt")
@@ -397,15 +406,15 @@ describe("tool.apply_patch freeform", () => {
     yield* makeDir(path.dirname(original))
     yield* makeDir(path.dirname(destination))
     yield* writeText(original, "from\n")
-    yield* writeText(destination, "existing\n")
+    yield* Effect.promise(() => fs.writeFile(destination, "existing\n"))
 
     const patchText =
-      "*** Begin Patch\n*** Update File: old/name.txt\n*** Move to: renamed/dir/name.txt\n@@\n-from\n+new\n*** End Patch"
+      "*** Begin Patch\n*** Add File: earlier.txt\n+first\n*** Update File: old/name.txt\n*** Move to: renamed/dir/name.txt\n@@\n-from\n+new\n*** End Patch"
 
-    yield* execute({ input: patchText }, ctx)
-
-    yield* expectReadFailure(original)
-    expect(yield* readText(destination)).toBe("new\n")
+    yield* expectFailure(execute({ input: patchText }, ctx), "destination already exists")
+    yield* expectReadFailure(path.join(test.directory, "earlier.txt"))
+    expect(yield* readText(original)).toBe("from\n")
+    expect(yield* readText(destination)).toBe("existing\n")
   })
 
   it.instance("adds file overwriting existing file", function* () {

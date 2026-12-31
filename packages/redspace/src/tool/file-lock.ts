@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { lstatSync, realpathSync } from "node:fs"
 import path from "node:path"
 import { Effect } from "effect"
@@ -85,6 +86,21 @@ export const verifyFile = Effect.fn("FileLock.verifyFile")(function* (
   signal.throwIfAborted()
 })
 
+// Git blob IDs from the exact bytes already in memory. Matching both ends
+// also catches an editor save between parallel tools and the closing tree.
+export function writeReceipt(tree: string | undefined, before?: string | Uint8Array, after?: string, moved = false) {
+  if (!moved && before === after) return { changed: false }
+  if (!tree) return { changed: true }
+  const blob = (text?: string | Uint8Array) => {
+    if (text === undefined) return null
+    return createHash(tree.length === 64 ? "sha256" : "sha1")
+      .update(`blob ${Buffer.byteLength(text)}\0`)
+      .update(text)
+      .digest("hex")
+  }
+  return { changed: true, blobs: { before: blob(before), after: blob(after) } }
+}
+
 // Called inside withFileLock. Both write and edit must journal in disk order,
 // including the final bytes after formatting and BOM restoration.
 export const writeLockedFile = Effect.fn("FileLock.writeLockedFile")(function* (
@@ -119,5 +135,6 @@ export const writeLockedFile = Effect.fn("FileLock.writeLockedFile")(function* (
   if (saved.has(file)) checkpoint?.replaced()
   if (checkpoint) yield* Effect.promise(() => checkpoint.written(formatted))
   yield* FileTime.record(ctx.sessionID, file)
-  return { text: result, notice }
+  const receipt = writeReceipt(ctx.snapshot, oldContent, formatted ? Bom.join(result, bom) : content)
+  return { text: result, notice, receipt }
 })

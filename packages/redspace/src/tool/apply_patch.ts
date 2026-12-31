@@ -17,7 +17,7 @@ import { Format } from "../format"
 import * as Bom from "@/util/bom"
 import { Instruction } from "@/session/instruction"
 import { FileTime } from "@/file/time"
-import { fileSnapshot, verifyFile, withFileLocks } from "./file-lock"
+import { fileSnapshot, verifyFile, withFileLocks, writeReceipt } from "./file-lock"
 import { checkDiary, save } from "@/session/partner-guard"
 
 type Progress = Map<string, { label: string; state: string }>
@@ -87,6 +87,7 @@ export const ApplyPatchTool = Tool.define(
         newContent: string
         type: "add" | "update" | "delete" | "move"
         movePath?: string
+        deleted?: ReturnType<typeof writeReceipt>
         diff: string
         overwrite?: true
         additions: number
@@ -204,8 +205,8 @@ export const ApplyPatchTool = Tool.define(
             const movePath = hunk.move_path
             if (movePath) {
               const destination = yield* reserve(movePath)
-              const target = (yield* afs.existsSafe(movePath)) ? yield* Bom.readFile(afs, movePath) : undefined
-              inputs.set(movePath, { version: destination, source: target })
+              if (yield* afs.exists(movePath)) return yield* Effect.fail(Patch.moveConflict(movePath))
+              inputs.set(movePath, { version: destination })
             }
 
             fileChanges.push({
@@ -227,7 +228,7 @@ export const ApplyPatchTool = Tool.define(
           case "delete": {
             // 删除同样要求本会话读过且未被外部改动——删错版本比写错更不可逆
             yield* FileTime.assert(ctx.sessionID, filePath)
-            const source = yield* Bom.readFile(afs, filePath).pipe(
+            const bytes = yield* afs.readFile(filePath).pipe(
               Effect.catch((error) =>
                 Effect.fail(
                   new Error(
@@ -236,6 +237,7 @@ export const ApplyPatchTool = Tool.define(
                 ),
               ),
             )
+            const source = Bom.decode(bytes)
             inputs.set(filePath, { version, source })
             const contentToDelete = source.text
             const deleteDiff = createTwoFilesPatch(filePath, filePath, contentToDelete, "")
@@ -247,6 +249,8 @@ export const ApplyPatchTool = Tool.define(
               oldContent: source.bom ? "\uFEFF" + contentToDelete : contentToDelete,
               newContent: "",
               type: "delete",
+              // Deletions, unlike edits, also accept legacy encodings.
+              deleted: writeReceipt(ctx.snapshot, bytes),
               diff: deleteDiff,
               additions: 0,
               deletions,
@@ -338,7 +342,8 @@ export const ApplyPatchTool = Tool.define(
           const managed = saved.has(filePath)
           if (!managed) {
             item.state = movePath ? "Target write unconfirmed, source untouched" : "Write unconfirmed"
-            yield* afs.writeWithDirs(edited, change.newContent)
+            if (movePath) yield* Patch.createMoveTarget(afs, movePath, change.newContent)
+            else yield* afs.writeWithDirs(edited, change.newContent)
           }
           updates.push({ file: edited, event: inputs.get(edited)?.source ? "change" : "add" })
           if (movePath) {
@@ -351,7 +356,7 @@ export const ApplyPatchTool = Tool.define(
           item.state = done + ", check final content after formatting"
           let failed = false
           if (!managed && (yield* format.file(edited, () => { failed = true }))) {
-            yield* Bom.syncFile(afs, edited, change.bom)
+            change.newContent = Bom.join(yield* Bom.syncFile(afs, edited, change.bom), change.bom)
           }
           formatFailed ||= failed
           item.state = failed ? done + ", formatting failed" : done
@@ -398,11 +403,17 @@ export const ApplyPatchTool = Tool.define(
         output += `\n\nLSP errors detected in ${rel}, please fix:\n${block}`
       }
 
+      const receipts = files.map((file, i) => {
+        const change = fileChanges[i]!
+        const receipt = change.deleted ?? writeReceipt(ctx.snapshot, change.oldContent, change.newContent, change.type === "move")
+        return { ...file, ...receipt }
+      })
       return {
         title: output,
         metadata: {
           diff: totalDiff,
-          files,
+          files: receipts,
+          changed: receipts.some((file) => file.changed),
           diagnostics,
         },
         output: output + notice,

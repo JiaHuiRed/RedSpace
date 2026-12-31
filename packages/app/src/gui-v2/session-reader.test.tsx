@@ -900,7 +900,7 @@ test("the hidden turn rail cancels stale reads and resumes only the latest unfin
   } as unknown as OpencodeClient
   const root = document.createElement("div")
   const dispose = render(() => (
-    <SessionTurnRail client={client} sessionID={sessionID} visible={visible()} revision={revision()} onJump={async () => true} />
+    <SessionTurnRail client={client} directory={directory} sessionID={sessionID} visible={visible()} revision={revision()} onJump={async () => true} />
   ), root)
   try {
     change("b")

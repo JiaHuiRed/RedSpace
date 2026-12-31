@@ -83,7 +83,10 @@ export function WorkbenchHomeImages(props: {
       for (const session of sessions) {
         if (signal.aborted) return
         const result = await props.client.session.messages(
-          { sessionID: session.id, directory: session.directory, limit: RECENT_IMAGE_MESSAGE_LIMIT },
+          {
+            sessionID: session.id, directory: session.directory, limit: RECENT_IMAGE_MESSAGE_LIMIT,
+            view: "display", attachments: "reference",
+          },
           { signal, throwOnError: true },
         )
         if (signal.aborted) return
@@ -117,6 +120,11 @@ export function WorkbenchHomeImages(props: {
 
   function toggle() {
     if (open()) {
+      if (phase() === "loading") {
+        controller?.abort()
+        controller = undefined
+        setPhase("idle")
+      }
       setOpen(false)
       return
     }

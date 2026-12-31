@@ -12,7 +12,7 @@
  * tools internally during multi-step processing before emitting events.
  */
 import { expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import fs from "fs/promises"
 import path from "path"
@@ -27,7 +27,7 @@ import { MessageV2 } from "../../src/session/message-v2"
 import * as Log from "@redcode-ai/core/util/log"
 import { provideTmpdirServer } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
-import { TestLLMServer } from "../lib/llm-server"
+import { reply, TestLLMServer } from "../lib/llm-server"
 
 // Same layer setup as prompt-effect.test.ts
 import { NodeFileSystem } from "@effect/platform-node"
@@ -204,7 +204,7 @@ function makeHttp() {
 
 const it = testEffect(makeHttp())
 
-const providerCfg = (url: string) => ({
+const providerCfg = (url: string, model = "test-model") => ({
   provider: {
     test: {
       name: "Test",
@@ -212,8 +212,8 @@ const providerCfg = (url: string) => ({
       env: [],
       npm: "@ai-sdk/openai-compatible",
       models: {
-        "test-model": {
-          id: "test-model",
+        [model]: {
+          id: model,
           name: "Test Model",
           attachment: false,
           reasoning: false,
@@ -254,6 +254,8 @@ it.live("a real write stays attributable after a chat-only turn, undo and redo",
       const first = (yield* sessions.messages({ sessionID }))[0]
       if (!first) throw new Error("missing initiating turn")
       yield* send("hello")
+      const chat = (yield* sessions.messages({ sessionID })).at(-1)!.parts
+      expect(chat.some((p) => p.type === "patch" || ("snapshot" in p && !!p.snapshot))).toBe(false)
       const latest = summary.diff({ sessionID, scope: "latest" })
       expect(yield* latest).toMatchObject([{ file: "answer.txt", status: "added", additions: 1, deletions: 0 }])
       expect((yield* latest)[0]?.patch).toContain("+written")
@@ -267,6 +269,60 @@ it.live("a real write stays attributable after a chat-only turn, undo and redo",
       expect((yield* latest).map((item) => item.file)).toEqual(["answer.txt"])
     }),
     { git: true, config: providerCfg },
+  ),
+)
+
+it.live("an ignored write cannot turn a two-file undo into a partial success", () =>
+  provideTmpdirServer(
+    Effect.fnUntraced(function* ({ dir, llm }) {
+      const sessions = yield* Session.Service
+      const { id: sessionID } = yield* sessions.create({ title: "two writes" })
+      const files = ["tracked.txt", "local.txt"]
+      yield* Effect.promise(() => fs.appendFile(path.join(dir, ".gitignore"), "\nlocal.txt\n"))
+      for (const name of files) yield* llm.tool("write", { filePath: path.join(dir, name), content: name })
+      yield* llm.text("done")
+      const prompt = yield* SessionPrompt.Service
+      yield* prompt.prompt({ sessionID, agent: "build", parts: [{ type: "text", text: "write both files" }] })
+      const turn = (yield* sessions.messages({ sessionID }))[0]!.info
+      const rewind = yield* SessionRevert.Service
+      const error = yield* Effect.flip(rewind.revise({ sessionID, messageID: turn.id, action: "undo-files" }))
+      expect(error).toMatchObject({ _tag: "SnapshotRestoreError", file: path.join(dir, "local.txt") })
+      for (const name of files) expect(yield* Effect.promise(() => fs.readFile(path.join(dir, name), "utf8"))).toBe(name)
+      const latest = yield* SessionSummary.Service.use((s) => s.diff({ sessionID, scope: "latest" }))
+      expect(latest.map((item) => item.file)).toEqual(files)
+    }),
+    { git: true, config: providerCfg },
+  ),
+)
+
+it.live("undo and redo keep a line saved while the model was thinking", () =>
+  provideTmpdirServer(
+    Effect.fnUntraced(function* ({ dir, llm }) {
+      const sessions = yield* Session.Service
+      const { id: sessionID } = yield* sessions.create({ title: "change status" })
+      const file = path.join(dir, "plan.txt")
+      const read = Effect.promise(() => fs.readFile(file, "utf8"))
+      yield* Effect.promise(() => fs.writeFile(file, "budget: 10\nstatus: draft\n"))
+      const gate = Promise.withResolvers<void>()
+      const input = "*** Begin Patch\n*** Update File: plan.txt\n@@\n-status: draft\n+status: ready\n*** End Patch"
+      yield* llm.push(reply().wait(gate.promise).tool("apply_patch", { input }))
+      yield* llm.text("done")
+      const prompt = yield* SessionPrompt.Service
+      const run = yield* prompt.prompt({ sessionID, agent: "build", parts: [{ type: "text", text: "mark ready" }] })
+        .pipe(Effect.forkChild)
+      yield* llm.wait(1)
+      yield* Effect.promise(() => fs.writeFile(file, "budget: 20\nstatus: draft\n"))
+      gate.resolve()
+      yield* Fiber.join(run)
+      expect(yield* read).toBe("budget: 20\nstatus: ready\n")
+      const messageID = (yield* sessions.messages({ sessionID }))[0]!.info.id
+      const rewind = yield* SessionRevert.Service
+      yield* rewind.revise({ sessionID, messageID, action: "undo-files" })
+      expect(yield* read).toBe("budget: 20\nstatus: draft\n")
+      yield* rewind.revise({ sessionID, messageID, action: "restore-files" })
+      expect(yield* read).toBe("budget: 20\nstatus: ready\n")
+    }),
+    { git: true, config: (url) => providerCfg(url, "gpt-offline-review") },
   ),
 )
 

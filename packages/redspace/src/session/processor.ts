@@ -81,6 +81,7 @@ export interface CompactionTiming {
 export interface Handle {
   readonly nested?: NestedReceipts
   readonly message: MessageV2.Assistant
+  readonly snapshot?: string
   readonly compactionTiming?: CompactionTiming
   readonly compactionTrigger?: MessageV2.CompactionTrigger
   readonly stoppedByPermission?: boolean
@@ -295,16 +296,8 @@ export const layer = Layer.effect(
     })
 
     const create = Effect.fn("SessionProcessor.create")(function* (input: Input) {
-      // Pre-capture snapshot before the LLM stream starts. The AI SDK
-      // may execute tools internally before emitting start-step events,
-      // so capturing inside the event handler can be too late.
-      const snapshotStartedAt = performance.now()
-      // Summary streams have no executable tools and reject every tool call.
-      // Ordinary turns still capture before the SDK can run any side effects.
-      const capture = !input.assistantMessage.summary
       const privateSummary = input.assistantMessage.summary && input.summaryImages
-      const initialSnapshot = capture ? yield* snapshot.track() : undefined
-      const snapshotMs = Math.round(performance.now() - snapshotStartedAt)
+      let snapshotMs = 0
       const cfg = yield* config.get()
       const failureLimit = ConfigToolFailure.resolve(cfg.experimental?.repeated_tool_failure_limit)
       // 261108 Red 中断预算独立于失败预算：默认 5 步。见 ConfigToolFailure.InterruptLimit。
@@ -320,7 +313,7 @@ export const layer = Layer.effect(
         model: input.model,
         toolcalls: Object.create(null),
         shouldBreak: false,
-        snapshot: initialSnapshot,
+        snapshot: undefined,
         blocked: false,
         toolFailureStopped: false,
         currentText: undefined,
@@ -355,6 +348,26 @@ export const layer = Layer.effect(
         salvaged: [],
         toolsStarted: false,
       }
+      // Dispatch can precede the SDK's step-start event. Share one start part
+      // and one pre-write tree between both orderings and parallel tools.
+      const makeStep = Effect.fnUntraced(function* () {
+        const start = yield* Effect.cached(Effect.suspend(() => session.updatePart({
+          id: PartID.ascending(),
+          messageID: ctx.assistantMessage.id,
+          sessionID: ctx.sessionID,
+          snapshot: ctx.snapshot,
+          type: "step-start" as const,
+        })))
+        const beforeTool = yield* Effect.cached(Effect.gen(function* () {
+          const begin = performance.now()
+          ctx.snapshot = yield* snapshot.track()
+          snapshotMs += Math.round(performance.now() - begin)
+          const part = yield* start
+          if (ctx.snapshot && !part.snapshot) yield* session.updatePart({ ...part, snapshot: ctx.snapshot })
+        }))
+        return { start, beforeTool }
+      })
+      let step = yield* makeStep()
       let aborted = false
       const nested = new NestedReceipts()
       const shellExits = new Map<string, Promise<BackgroundShellReceipt>>()
@@ -598,6 +611,7 @@ export const layer = Layer.effect(
       const guardToolCall = Effect.fn("SessionProcessor.guardToolCall")(function* (callID: string, name: string, input: unknown, builtinRead = false) {
         if (dispatched.has(callID)) return yield* Effect.die(new Error(DUPLICATE_TOOL_CALL))
         dispatched.add(callID)
+        if (!ctx.assistantMessage.summary) yield* step.beforeTool
         if (builtinRead) builtinReads.add(callID)
         // The SDK can dispatch before the processor receives even the first
         // delta. Check the complete local input independently before writing.
@@ -1091,20 +1105,11 @@ export const layer = Layer.effect(
             throw new Error(value.message)
 
           case "step-start":
-            if (capture && !ctx.snapshot) ctx.snapshot = yield* snapshot.track()
             // 260818 Red reasoning stall 检测按 step 重置：每个新 step 重新计数
             ctx.reasoningChars = 0
             ctx.stepProduced = false
             ctx.reasoningStallTripped = false
-            if (!ctx.assistantMessage.summary) {
-            }
-            yield* session.updatePart({
-              id: PartID.ascending(),
-              messageID: ctx.assistantMessage.id,
-              sessionID: ctx.sessionID,
-              snapshot: ctx.snapshot,
-              type: "step-start",
-            })
+            yield* step.start
             return
 
           case "step-finish": {
@@ -1117,7 +1122,7 @@ export const layer = Layer.effect(
             //   原先是 track() 与后面那句 patch(ctx.snapshot) 两次独立调用，各自跑一遍 add()，
             //   而两者之间工作树没有任何变化（中间只有内存记账和写会话库）。等价性推导与
             //   为什么 patch() 自己那个 add() 不能删，见 snapshot/index.ts 的 finish()。
-            const stepSnapshot = capture ? yield* snapshot.finish(ctx.snapshot) : undefined
+            const stepSnapshot = ctx.snapshot ? yield* snapshot.finish(ctx.snapshot) : undefined
             const completedSnapshot = stepSnapshot?.hash
             yield* Effect.forEach(Object.keys(ctx.reasoningMap), finishReasoning)
             const usage = Session.getUsage({
@@ -1205,6 +1210,7 @@ export const layer = Layer.effect(
               }
               ctx.snapshot = undefined
             }
+            step = yield* makeStep()
             yield* summary
               .summarize({
                 sessionID: ctx.sessionID,
@@ -1989,6 +1995,9 @@ export const layer = Layer.effect(
 
       return {
         compactionTiming,
+        get snapshot() {
+          return ctx.snapshot
+        },
         get message() {
           return ctx.assistantMessage
         },

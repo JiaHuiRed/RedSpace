@@ -1,3 +1,4 @@
+import { messageForDisplay } from "@redcode-ai/core/util/message-display"
 import { Agent } from "@/agent/agent"
 import * as path from "node:path"
 import * as WebQaPreview from "@/session/webqa-preview"
@@ -76,6 +77,7 @@ function messageView(message: MessageV2.WithParts, query: typeof MessageQuery.Ty
   if (!query.view && !query.attachments) return message
   return {
     ...message,
+    info: query.view ? messageForDisplay(message.info) : message.info,
     parts: message.parts.map((part) => {
       const displayed = query.view ? partForDisplay(part) : part
       return query.attachments ? referenceToolAttachments(displayed) : displayed
@@ -391,7 +393,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       const view = (items: MessageV2.WithParts[]) =>
         ctx.query.view || ctx.query.attachments ? items.map((item) => messageView(item, ctx.query)) : items
       if (ctx.query.limit === undefined || ctx.query.limit === 0) {
-        const items = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID }))
+        const items = yield* SessionError.mapStorageNotFound(session.messages({ sessionID: ctx.params.sessionID, attachments: ctx.query.attachments }))
         return view(items)
       }
 
@@ -402,6 +404,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
         MessageV2.page({
           sessionID: ctx.params.sessionID,
           limit: ctx.query.limit,
+          attachments: ctx.query.attachments,
           before,
           after: after ?? compactionAfter,
           direction: after ? "newer" : undefined,
@@ -430,7 +433,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       query: typeof MessageQuery.Type
     }) {
       const item = yield* SessionError.mapStorageNotFound(
-        MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID }),
+        MessageV2.get({ sessionID: ctx.params.sessionID, messageID: ctx.params.messageID, attachments: ctx.query.attachments }),
       )
       return messageView(item, ctx.query)
     })

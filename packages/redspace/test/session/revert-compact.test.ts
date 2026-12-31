@@ -83,6 +83,7 @@ describe("revert + compact workflow", () => {
     const file = path.join(dir, "created.txt")
     const before = yield* snapshot.track()
     yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "step-start", snapshot: before })
+    yield* tool(sessionID, messageID)
     yield* write(file, "settled")
     const { hash, patch } = yield* snapshot.finish(before)
     if (!patch || !hash) throw new Error("missing end snapshot")
@@ -466,6 +467,7 @@ describe("revert + compact workflow", () => {
         id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "step-start",
         snapshot: before,
       })
+      yield* tool(sid, a.id)
       yield* session.updatePart({
         id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "step-finish",
         reason: "stop", snapshot: after, cost: 0, tokens,
@@ -529,6 +531,7 @@ describe("revert + compact workflow", () => {
         id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "step-start",
         snapshot: before,
       })
+      yield* tool(sid, a.id)
       yield* session.updatePart({
         id: PartID.ascending(), messageID: a.id, sessionID: sid, type: "step-finish",
         reason: "stop", snapshot: after, cost: 0, tokens,

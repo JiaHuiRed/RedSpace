@@ -204,6 +204,15 @@ PATCH`
       expect(content).toBe("line 1\nline 2 updated\nline 3\n")
     })
 
+    it.live("a competing write wins even after a move was preflighted", function* () {
+      const afs = yield* AppFileSystem.Service
+      const target = path.join(tempDir, "new.txt")
+      yield* Effect.promise(() => fs.writeFile(target, "mine"))
+      const error = yield* Effect.flip(Patch.createMoveTarget(afs, target, "tool"))
+      expect(error.message).toContain("destination already exists")
+      expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("mine")
+    })
+
     it.live("should move and update a file", function* () {
       const oldPath = path.join(tempDir, "old-name.txt")
       const newPath = path.join(tempDir, "new-name.txt")

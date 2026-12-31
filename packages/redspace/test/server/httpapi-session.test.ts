@@ -693,6 +693,9 @@ describe("session HttpApi", () => {
     const session = yield* createSession()
     const other = yield* createSession()
     const message = yield* createTextMessage(session.id, "image")
+    if (message.info.role !== "user") throw new Error("Expected user message")
+    const diff = { file: "a.ts", patch: "large-patch", additions: 1, deletions: 0 }
+    yield* (yield* Session.Service).updateMessage({ ...message.info, summary: { diffs: [diff] } })
     const photon = yield* Effect.promise(loadPhoton)
     const source = new photon.PhotonImage(new Uint8Array(640 * 480 * 4).fill(255), 640, 480)
     const original = source.get_bytes()
@@ -716,15 +719,18 @@ describe("session HttpApi", () => {
       `${messages}?limit=20&view=display&attachments=reference`,
       { headers },
     )
+    const [all] = yield* requestJson<MessageV2.WithParts[]>(`${messages}?view=display&attachments=reference`, { headers })
     const single = yield* requestJson<MessageV2.WithParts>(`${item}?view=display&attachments=reference`, { headers })
     const full = yield* requestJson<MessageV2.WithParts>(item, { headers })
     const getTool = (message: MessageV2.WithParts) => message.parts.find((part) => part.id === tool.id)
-    for (const record of [history!, single]) {
+    for (const record of [history!, all!, single]) {
+      expect(record.info).toMatchObject({ summary: { diffs: [{ ...diff, patch: "" }] } })
       expect(getTool(record)).toMatchObject({
         state: { attachments: [{ url: "redcode-attachment:0" }, { url: "redcode-attachment:1" }] },
       })
       expect(JSON.stringify(record)).not.toContain(url)
     }
+    expect(full.info).toMatchObject({ summary: { diffs: [diff] } })
     expect(getTool(full)).toEqual(tool)
 
     const attachment = (index: string, sessionID = session.id) =>

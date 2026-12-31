@@ -1,6 +1,7 @@
+import { messageForDisplay } from "@redcode-ai/core/util/message-display"
 import { displaySuffix, replayDelta, retainStreamPrefix, type DisplayWindow, type DisplayDelta } from "./stream-replay"
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
-import type { Event, EventSessionError, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
+import type { Event, EventSessionError, Message, MessageVersionGroup, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { createEventBatch } from "@/context/global-sync/event-batch"
@@ -18,7 +19,7 @@ import {
   type SessionChangesPage,
 } from "@/context/session-changes"
 import { appendPartDelta, partIndex, SKIP_PARTS, sortParts, upsertPart } from "@/context/message-parts"
-import { message as cleanMessage } from "@/utils/diffs"
+import { message as normalizeMessage } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { createReaderFrame } from "./reader-frame"
@@ -70,8 +71,11 @@ export type SessionFeed = {
   readonly rows: readonly SessionFeedRow[]
   readonly status: SessionFeedStatus
   readonly preview?: boolean
+  readonly cachedVersions?: MessageVersionGroup[]
+  rememberVersions?(groups: MessageVersionGroup[] | undefined): void
   readonly more: boolean
   readonly loadingOlder: boolean
+  readonly olderFailed?: boolean
   readonly newer: boolean
   readonly lastError: SessionFeedError | undefined
   loadOlder(): Promise<void>
@@ -92,6 +96,7 @@ type FeedState = {
   status: SessionFeedStatus
   more: boolean
   loadingOlder: boolean
+  failedBefore?: string
   newer: boolean
   lastError: SessionFeedError | undefined
 }
@@ -157,6 +162,7 @@ export function createSessionFeed(
   let deleted = false
   let initialWindow = true
   let revisionKey: string | undefined
+  let versions: MessageVersionGroup[] | undefined
   let pendingWindow: DisplayWindow | undefined
   let modified = false
   let reloadGap = false
@@ -269,7 +275,7 @@ export function createSessionFeed(
       if (!info?.id || info.sessionID !== sessionID) continue
       if (seen.has(info.id) || removedMessages.has(info.id)) continue
       seen.add(info.id)
-      rows.push({ info: cleanMessage(info), parts: normalizeParts(item.parts, info.id) })
+      rows.push({ info: normalizeMessage(messageForDisplay(info)), parts: normalizeParts(item.parts, info.id) })
     }
     return rows.sort(byRowTime)
   }
@@ -434,7 +440,7 @@ export function createSessionFeed(
         }
         removedMessages.delete(info.id)
         touchMessage(info.id)
-        upsertMessage(cleanMessage(info))
+        upsertMessage(normalizeMessage(messageForDisplay(info)))
         return
       }
       case "message.removed": {
@@ -615,7 +621,7 @@ export function createSessionFeed(
       message: async (messageID) => {
         try {
           const result = await client.session.message(
-            { sessionID, messageID, view: "display", attachments: "reference" },
+            { directory, sessionID, messageID, view: "display", attachments: "reference" },
             { signal, throwOnError: true },
           )
           return { info: result.data.info, parts: result.data.parts }
@@ -748,6 +754,7 @@ export function createSessionFeed(
       const revision = latest ? pendingWindow?.revision : undefined
       if (revision && revision === cached?.revisionKey && !cached.newer) {
         revisionKey = revision
+        versions = cached.versions
         ready()
         return
       }
@@ -797,6 +804,7 @@ export function createSessionFeed(
       const signal = journalSignal ?? lifetime.signal
       const result = await client.session.changes(
         {
+          directory,
           sessionID,
           after: String(query.after),
           ...(query.until === undefined ? { window: "display-v1" as const } : {}),
@@ -813,12 +821,12 @@ export function createSessionFeed(
       const signal = journalSignal ?? lifetime.signal
       try {
         const result = await client.session.message(
-          { sessionID, messageID, view: "display", attachments: "reference" },
+          { directory, sessionID, messageID, view: "display", attachments: "reference" },
           { signal, throwOnError: true },
         )
         if (!isCurrent()) return
         staged.set(messageID, {
-          message: cleanMessage(result.data.info),
+          message: normalizeMessage(messageForDisplay(result.data.info)),
           parts: normalizeParts(result.data.parts, messageID),
         })
       } catch (error) {
@@ -880,6 +888,7 @@ export function createSessionFeed(
 
   const forgetPreview = () => {
     cacheValid = false
+    versions = undefined
     if (cacheScope) sessionWindowCache.forget(cacheScope)
   }
 
@@ -925,10 +934,12 @@ export function createSessionFeed(
       if (!active() || isAbortError(error)) return
       // 一条消息读取失败时取消同批仍在途的读取，不能把迟到结果写入下一轮。
       controller.abort()
-      if (!hasSnapshot) setState("status", "error")
-      else if (!catchUpQueued && attempt < CATCH_UP_RETRY_MS.length && retryableRead(error)) {
+      // Retry the watermark and snapshot together. A fresh connection already queued a read.
+      if (catchUpQueued) return
+      const budget = hasSnapshot ? CATCH_UP_RETRY_MS.length : 1
+      if (attempt < budget && retryableRead(error)) {
         catchUpTimer = setTimeout(() => requestCatchUp(attempt + 1), CATCH_UP_RETRY_MS[attempt])
-      }
+      } else if (!hasSnapshot) setState("status", "error")
     } finally {
       catchUpRun = undefined
       if (catchUpQueued) {
@@ -965,8 +976,9 @@ export function createSessionFeed(
         commitRows(capped.rows)
         if (capped.removed > 0) setState("newer", true)
         setState("more", !!page.cursor)
-      } catch {
-        // 旧页失败时保留窗口和游标，允许重试。
+      } catch (error) {
+        // Keep the same cursor and rows. A replacement navigation owns its own status.
+        if (lease.isCurrent() && !isAbortError(error)) setState("failedBefore", before)
       } finally {
         resetLive()
         endAuthoritative()
@@ -976,13 +988,14 @@ export function createSessionFeed(
       olderPromise = undefined
       setState("loadingOlder", false)
     })
-    setState("loadingOlder", true)
+    setState({ loadingOlder: true, failedBefore: undefined })
     return olderPromise
   }
 
   // 搜索定位和回到最新都在入队前抢占旧页与补拉。迟到的响应不能覆盖新窗口。
   const replaceWindow = <T>(read: (lease: ReadLease) => Promise<T>, signal?: AbortSignal) => {
     olderReads.abort()
+    setState("failedBefore", undefined)
     cancelCatchUp()
     const lease = windowReads.begin(signal)
     return exclusive(async () => {
@@ -1108,6 +1121,7 @@ export function createSessionFeed(
       const end = Math.min(state.rows.length, start + INITIAL_LIMIT)
       sessionWindowCache.put({ ...cacheScope, generation: options?.networkGeneration?.() }, {
         rows: unwrap(state.rows.slice(start, end)),
+        versions: revisionKey && !modified ? versions : undefined,
         revisionKey: following() && initialWindow && !state.newer && !modified && !journalSignal &&
           state.rows.every(row => row.info.role !== "assistant" || !!row.info.time.completed)
           ? revisionKey : undefined,
@@ -1140,6 +1154,12 @@ export function createSessionFeed(
 
   return {
     source,
+    get cachedVersions() {
+      return revisionKey && !modified ? versions : undefined
+    },
+    rememberVersions(groups) {
+      versions = groups
+    },
     get rows() {
       return state.rows
     },
@@ -1151,6 +1171,9 @@ export function createSessionFeed(
     },
     get more() {
       return state.more
+    },
+    get olderFailed() {
+      return !!state.failedBefore && state.failedBefore === state.rows[0]?.info.id
     },
     get loadingOlder() {
       return state.loadingOlder
