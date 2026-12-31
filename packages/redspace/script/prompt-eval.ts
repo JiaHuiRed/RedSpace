@@ -312,6 +312,7 @@ function virtualProject(scenario: EvalCase) {
             if (hunk.type === "delete") delete updated[file]
             if (hunk.type === "update") {
               const target = hunk.move_path ?? file
+              if (hunk.move_path && Object.hasOwn(updated, target)) return Patch.moveConflict(target).message
               const { content, bom } = Patch.deriveUpdates(file, hunk.groups, updated[file])
               updated[target] = bom ? "\uFEFF" + content : content
               if (target !== file) delete updated[file]

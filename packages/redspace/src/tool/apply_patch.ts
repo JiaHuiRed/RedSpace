@@ -204,8 +204,8 @@ export const ApplyPatchTool = Tool.define(
             const movePath = hunk.move_path
             if (movePath) {
               const destination = yield* reserve(movePath)
-              const target = (yield* afs.existsSafe(movePath)) ? yield* Bom.readFile(afs, movePath) : undefined
-              inputs.set(movePath, { version: destination, source: target })
+              if (yield* afs.exists(movePath)) return yield* Effect.fail(Patch.moveConflict(movePath))
+              inputs.set(movePath, { version: destination })
             }
 
             fileChanges.push({
@@ -338,7 +338,8 @@ export const ApplyPatchTool = Tool.define(
           const managed = saved.has(filePath)
           if (!managed) {
             item.state = movePath ? "Target write unconfirmed, source untouched" : "Write unconfirmed"
-            yield* afs.writeWithDirs(edited, change.newContent)
+            if (movePath) yield* Patch.createMoveTarget(afs, movePath, change.newContent)
+            else yield* afs.writeWithDirs(edited, change.newContent)
           }
           updates.push({ file: edited, event: inputs.get(edited)?.source ? "change" : "add" })
           if (movePath) {
