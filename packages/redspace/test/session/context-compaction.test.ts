@@ -52,6 +52,78 @@ function fixture() {
   })
 }
 
+it.instance("post-compaction source previews stay fixed until the next commit and keep the original page readable", () =>
+  Effect.gen(function* () {
+    const f = yield* fixture()
+    const sessionID = f.chat.id
+    const page = (i: number, name = "module.ts") => {
+      const filePath = `/src/${name}`
+      const output = `<path>${filePath}</path>\n<type>file</type>\n[${filePath}#A123]\n<content>\n` +
+        Array.from({ length: 150 }, (_, n) => `${n + 1}: const row_${i}_${n} = 'source line for review'`).join("\n") +
+        "\n\n(End of file - total 150 lines)\n</content>"
+      return {
+        id: PartID.ascending(), sessionID, messageID: MessageID.ascending(), type: "tool", tool: "read", callID: `page_${i}`,
+        state: { status: "completed", title: name, input: { filePath }, output, time: { start: 4, end: 5 },
+          metadata: { readPath: filePath, loaded: [] as string[] } },
+      } satisfies MessageV2.ToolPart
+    }
+    const first = page(0)
+    first.state.output += `\n<snippets>\n${"  row_0_L1 L1-150 row\n".repeat(32)}</snippets>`
+    const keep = page(1)
+    const other = page(18, "report.log")
+    const command = { ...page(19), tool: "bash" }
+    const failed = page(22)
+    Object.assign(failed.state.metadata, { isError: true })
+    const instructions = page(20)
+    instructions.state.metadata.loaded.push("AGENTS.md")
+    const add = (part: MessageV2.ToolPart, created: number) => Effect.gen(function* () {
+      yield* f.session.updateMessage({ ...f.assistant, id: part.messageID, parentID: f.last.id, time: { created } })
+      yield* f.session.updatePart(part)
+    })
+    const pages = [first, other, command, failed, instructions, keep, ...Array.from({ length: 15 }, (_, i) => page(i + 2))]
+    for (const [i, part] of pages.entries()) yield* add(part, 10 + i)
+    const spec = NativeCompaction.resolve({ enabled: true })
+    const view = () => NativeRuntime.project(sessionID, NativeRuntime.history(sessionID, spec), spec)
+    const output = (rows: MessageV2.WithParts[], id: MessageID) => {
+      const p = rows.find(m => m.info.id === id)?.parts[0]
+      if (p?.type !== "tool" || p.state.status !== "completed") throw new Error("Missing source page")
+      return p.state.output
+    }
+    const all = view()
+    expect(output(all, first.messageID)).toBe(first.state.output)
+    const [block] = ContextCompaction.commit({
+      sessionID, messages: all, limits, mode: "auto", requestID: "first",
+      ranges: [{ startId: f.user.id, endId: f.assistant.id, summary: "Investigation complete." }],
+    })
+    const projected = view()
+    const preview = output(projected, first.messageID)
+    expect(preview).toContain("context_read")
+    expect(preview).toContain("row_0_0")
+    expect(preview).toContain("row_0_149")
+    expect(preview).not.toContain("row_0_70")
+    for (const part of pages.slice(1)) expect(output(projected, part.messageID)).toBe(part.state.output)
+    expect(ContextCompaction.read(sessionID, first.messageID, 0, limits).text).toContain("row_0_70")
+    expect(output(all, first.messageID)).toBe(first.state.output)
+    const wire = yield* MessageV2.toModelMessagesEffect(projected, testModel())
+    expect(MessageV2.toolOutputMatcher(wire)(first)).toBe(false)
+    expect(MessageV2.toolOutputMatcher(wire)(keep)).toBe(true)
+    yield* add(page(21), 40)
+    expect(output(view(), keep.messageID)).toBe(keep.state.output)
+    expect(output(NativeRuntime.project(sessionID, all, { ...spec, protectedTools: ["read"] }), first.messageID)).toBe(first.state.output)
+    const again = NativeRuntime.projection(NativeRuntime.history(sessionID, spec), spec, ContextCompaction.list(sessionID))
+    expect(output(again.view, first.messageID)).toBe(preview)
+    const [second] = ContextCompaction.commit({
+      sessionID, messages: again.sources, limits, mode: "auto", requestID: "next",
+      ranges: [{ startId: first.messageID, endId: first.messageID, summary: "Reviewed the source." }],
+    })
+    expect(output(view(), keep.messageID)).toContain("context_read")
+    if (!block || !second) throw new Error("Missing committed blocks")
+    ContextCompaction.deactivate(sessionID, second.id)
+    expect(output(view(), keep.messageID)).toBe(keep.state.output)
+    ContextCompaction.deactivate(sessionID, block.id)
+    expect(output(view(), first.messageID)).toBe(first.state.output)
+  }))
+
 function backgroundSnapshot() {
   return Effect.gen(function* () {
     const f = yield* fixture()

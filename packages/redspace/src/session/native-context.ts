@@ -1,6 +1,7 @@
 import { MessageV2 } from "./message-v2"
 import { PartID } from "./schema"
 import { stripHistoryReferences } from "./instruction-echo"
+import { recoverWindow } from "@/tool/read-history"
 
 // 261028 Red 已落库的助手回声只在出站副本净化，用户原文与持久化历史不动。
 export function cleanReferenceEchoes(messages: MessageV2.WithParts[]): MessageV2.WithParts[] {
@@ -79,12 +80,60 @@ export function summaryPrompt(maxTokens: number) {
   ].join("\n")
 }
 
+function sourcePage(part: MessageV2.Part) {
+  if (part.type !== "tool" || part.tool !== "read" || part.state.status !== "completed") return
+  const { output, metadata, time, attachments } = part.state
+  if (time.compacted !== undefined || attachments?.length || metadata.isError || metadata.outputPath ||
+      metadata.loaded?.length || typeof metadata.readPath !== "string" ||
+      !/\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|swift|c|cc|cpp|cs|h|hpp|rb|php|lua|gd|vue|svelte|css|html|sql)$/i.test(metadata.readPath)) return
+  if (!output.startsWith("<path>") || !output.includes("</path>\n<type>file</type>\n[") ||
+      (!output.endsWith("</content>") && !output.endsWith("</snippets>")) || !recoverWindow(output)) return
+  // A generated symbol index can fill the entire tail. Keep the last source
+  // lines and pagination footer instead of the end of that index.
+  const index = output.lastIndexOf("\n<snippets>\n")
+  return index < 0 ? output : output.slice(0, index)
+}
+
+// Freeze the first retained page at commit. Keep its entire tool batch, so
+// appending reads or rebuilding a cold prompt cannot slide the old prefix.
+export function readTail(messages: MessageV2.WithParts[]) {
+  let recent = 16
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const row = messages[i]!
+    if (row.info.role !== "assistant" || row.info.error) continue
+    for (const part of row.parts) {
+      if (sourcePage(part) && --recent === 0) return row.info.id
+    }
+  }
+}
+
+export function sourcePreviews(messages: MessageV2.WithParts[], tail: string | undefined, protectedTools: readonly string[]) {
+  if (!tail || protectedTools.includes("read")) return messages
+  const end = messages.findIndex(m => m.info.id === tail)
+  if (end <= 0) return messages
+  return messages.map((row, i) => {
+    if (i >= end || row.info.role !== "assistant" || row.info.error) return row
+    const parts = row.parts.map(part => {
+      if (part.type !== "tool" || part.state.status !== "completed" || part.state.output.length <= 4096) return part
+      const page = sourcePage(part)
+      if (!page || page.length <= 4096) return part
+      const marker = `\n[Source preview. Original: context_read ${row.info.id}]\n`
+      return { ...part, state: { ...part.state, output: preview(page, 1024, marker) } }
+    })
+    return { ...row, parts }
+  })
+}
+
+function preview(text: string, limit: number, marker: string) {
+  const side = Math.floor((limit - marker.length) / 2)
+  return text.slice(0, side).toWellFormed() + marker + text.slice(-side).toWellFormed()
+}
+
 // Applied only to a temporary summary input after both the warm and plain requests
 // exceed the window. Never trim a tool call, an error, a protected record or the ledger.
 export function shortenEvidence(messages: MessageV2.WithParts[], protectedTools: readonly string[], stage: 1 | 2) {
   const limit = stage === 1 ? 4096 : 1024
   const marker = "\n[Middle omitted for summary. Original available via context_read.]\n"
-  const side = Math.floor((limit - marker.length) / 2)
   const retrieval = new Set(["read", "code_symbol", "code_context", "code_refs", "grep", "glob", "fff"])
   return messages.map(message => ({
     ...message,
@@ -93,8 +142,7 @@ export function shortenEvidence(messages: MessageV2.WithParts[], protectedTools:
         part.state.time.compacted !== undefined || protectedTools.includes(part.tool) ||
         (part.tool === "bash" && (part.state.metadata.backgroundJob || ("exit" in part.state.metadata && part.state.metadata.exit !== 0))) ||
         (stage === 1 && !retrieval.has(part.tool)) || part.state.output.length <= limit) return part
-      const text = part.state.output
-      const output = text.slice(0, side).toWellFormed() + marker + text.slice(-side).toWellFormed()
+      const output = preview(part.state.output, limit, marker)
       return { ...part, state: { ...part.state, output } }
     }),
   }))

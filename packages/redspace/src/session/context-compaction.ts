@@ -9,7 +9,7 @@ import { MessageID, PartID, type SessionID } from "./schema"
 import { ContextCompactionTable as Table } from "./context-compaction.sql"
 import * as Log from "@redcode-ai/core/util/log"
 import { codeLocations } from "./compaction-locations"
-import { blocksCompaction, cleanReferenceEchoes, latestRequestIndex } from "./native-context"
+import { blocksCompaction, cleanReferenceEchoes, latestRequestIndex, readTail, sourcePreviews } from "./native-context"
 import { usable as usableCheckpoint, type Checkpoint, type Replay } from "./llm/codex-compaction"
 
 const log = Log.create({ service: "session.context-compaction" })
@@ -49,6 +49,7 @@ export interface ProtectedRecord {
 
 export interface Block {
   checkpoint?: Checkpoint
+  readTailID?: MessageID
   openingIDs?: MessageID[]
   id: string
   sessionID: SessionID
@@ -204,6 +205,7 @@ export function commit(input: CommitInput): Block[] {
       throw new Error("Foreign-session compression source")
     const active = list(input.sessionID)
     const anchors = new Map(active.map((block) => [block.anchorID, block]))
+    const visible = sourcePreviews(input.messages, active.at(-1)?.readTailID, input.limits.protectedTools)
     const latestUser = input.messages[latestRequestIndex(input.messages)]?.info.id
     const occupied = new Set<string>()
     const newBlocks: Block[] = []
@@ -288,13 +290,17 @@ export function commit(input: CommitInput): Block[] {
         shellExit: input.limits.protectedTools.includes("bash") ? undefined :
           latestExit(input.messages, start, end),
       })
-      beforeTokens.push(Token.estimate(selected.map(content).join("\n")))
+      beforeTokens.push(Token.estimate(visible.slice(start, end + 1).map(content).join("\n")))
       newBlocks.push(block)
     }
     const consumed = new Set(newBlocks.flatMap((block) => block.consumedBlockIDs))
     const untouched = active.filter((block) => !consumed.has(block.id))
     let protectedCount = newBlocks.reduce((total, block) => total + block.protectedRecords.length, 0)
     const next = [...untouched, ...newBlocks]
+    if (input.mode === "auto" && !input.limits.protectedTools.includes("read")) {
+      const tail = readTail(project(input.messages, next))
+      if (tail) for (const block of newBlocks) block.readTailID = tail
+    }
     const checkpoint = input.checkpoint ?? latestCheckpoint(next, input.replayScope)?.checkpoint
     const budget = checkpoint ? {
       ...input.limits,
@@ -395,6 +401,7 @@ export function clone(sourceSessionID: SessionID, targetSessionID: SessionID, id
       const copied: Block = {
         ...block, id: blockIDs.get(block.id)!, sessionID: targetSessionID,
         checkpoint: undefined,
+        readTailID: block.readTailID && idMap.get(block.readTailID),
         openingIDs: block.openingIDs?.map(id => idMap.get(id)!),
         sourceMessageIDs: block.sourceMessageIDs.map((id) => idMap.get(id)!),
         anchorID: idMap.get(block.anchorID)!,

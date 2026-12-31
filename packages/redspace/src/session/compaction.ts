@@ -624,7 +624,7 @@ export const layer = Layer.effect(
         const active = ContextCompaction.list(input.sessionID)
         const route = yield* llm.prefixRoute(mainModel)
         const codexReplay = ContextCompaction.replay(active, route.codex)
-        const view = NativeRuntime.project(input.sessionID, input.messages, spec, active)
+        const { sources, view } = NativeRuntime.projection(input.messages, spec, active)
         mark("selection")
         const model = {
           ...mainModel,
@@ -864,7 +864,7 @@ export const layer = Layer.effect(
         const replayScope = route.codex ? (yield* llm.prefixRoute(mainModel)).codex : undefined
         const blocks = yield* Effect.try({
           try: () => ContextCompaction.commit({
-            sessionID: input.sessionID, messages: view, limits: spec, mode: "auto",
+            sessionID: input.sessionID, messages: sources, limits: spec, mode: "auto",
             requestID: `auto:${input.parentID}`,
             checkpoint: codexCheckpoint,
             replayScope,
@@ -887,6 +887,10 @@ export const layer = Layer.effect(
         keptOpening = Math.max(0, head.findIndex(message => message.info.id === blocks[0]!.anchorID))
         mark("metrics")
         const after = ContextCompaction.list(input.sessionID)
+        const measuredView = (blocks: ContextCompaction.Block[]) => NativeContext.sourcePreviews(
+          ContextCompaction.project(NativeContext.removeArtifacts(input.messages), blocks),
+          blocks.at(-1)?.readTailID, spec.protectedTools,
+        )
         if (marker) yield* session.updatePart({
           // 合并提交后旧块已停用，不能靠排除新块还原压缩前的可见历史。
           ...marker, native: true, duration_ms: Date.now() - startedAt,
@@ -894,11 +898,11 @@ export const layer = Layer.effect(
           reused_snapshot: reusedPrefix,
           queue_ms: Math.max(0, startedAt - userMessage.time.created),
           tokens_before: (codexReplay?.item.tokens ?? 0) + (yield* estimate({
-            messages: ContextCompaction.project(NativeContext.removeArtifacts(input.messages), active),
+            messages: measuredView(active),
             model: mainModel,
           })),
           tokens_after: (ContextCompaction.replay(after, replayScope)?.item.tokens ?? 0) + (yield* estimate({
-            messages: ContextCompaction.project(NativeContext.removeArtifacts(input.messages), after),
+            messages: measuredView(after),
             model: mainModel,
           })),
         })

@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **[压后源码预览](docs/notes/implemented/feature/2026-10-10-native-compaction.md#压后源码预览)**　原生压缩后完整保留最近 16 页源码，较早的大段读取只向模型发送首尾预览和原文入口。新读取不会挤掉之前保留的页，命令回显、失败证据和用户原话不裁剪。
 - **[首次自动摘要](docs/notes/implemented/feature/2026-10-10-native-compaction.md#首次自动摘要的用户图片)**　OpenCode Go 的 DeepSeek V4.1 Flash 可沿用选段内已经实际发送、仍在保留窗口内的同一张用户图片，避免文字占位提前打断缓存前缀。含图摘要只保存过滤后的正文，不保留推理过程。
 
 ### [1.4.5] - 2026-12-31

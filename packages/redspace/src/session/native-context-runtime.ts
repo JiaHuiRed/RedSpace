@@ -56,11 +56,13 @@ export function project(
   spec: NativeCompaction.Spec,
   blocks?: ContextCompaction.Block[],
 ) {
-  return NativeContext.annotate(
-    ContextCompaction.project(
-      NativeContext.cleanReferenceEchoes(NativeContext.removeArtifacts(messages)),
-      blocks ?? ContextCompaction.list(sessionID),
-    ),
-    spec.maxMessages,
-  )
+  return projection(messages, spec, blocks ?? ContextCompaction.list(sessionID)).view
+}
+
+// Selection and the wire use previews. A later commit still verifies the
+// complete read, including the middle the model did not receive.
+export function projection(messages: MessageV2.WithParts[], spec: NativeCompaction.Spec, blocks: ContextCompaction.Block[]) {
+  const cleaned = NativeContext.cleanReferenceEchoes(NativeContext.removeArtifacts(messages))
+  const sources = NativeContext.annotate(ContextCompaction.project(cleaned, blocks), spec.maxMessages)
+  return { sources, view: NativeContext.sourcePreviews(sources, blocks.at(-1)?.readTailID, spec.protectedTools) }
 }
