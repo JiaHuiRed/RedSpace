@@ -1,3 +1,4 @@
+import { messageForDisplay } from "@redcode-ai/core/util/message-display"
 import { Agent } from "@/agent/agent"
 import * as path from "node:path"
 import * as WebQaPreview from "@/session/webqa-preview"
@@ -76,6 +77,7 @@ function messageView(message: MessageV2.WithParts, query: typeof MessageQuery.Ty
   if (!query.view && !query.attachments) return message
   return {
     ...message,
+    info: query.view ? messageForDisplay(message.info) : message.info,
     parts: message.parts.map((part) => {
       const displayed = query.view ? partForDisplay(part) : part
       return query.attachments ? referenceToolAttachments(displayed) : displayed

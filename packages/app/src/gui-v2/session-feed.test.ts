@@ -413,11 +413,15 @@ describe("createSessionFeed", () => {
 
   test("an unchanged idle latest window needs only a watermark, a new revision refetches", async () => {
     let revision = "one"
+    const rows = historyOf(1)
+    const diff = { file: "a.ts", patch: "x".repeat(256 * 1024), additions: 1, deletions: 0 }
+    const stat = { file: "b.ts", additions: 0, deletions: 3 }
+    Object.assign(rows[0]!.info, { summary: { diffs: [diff, stat] } })
     const options = { cache: { server: "local", revision: 1 } }
     const harness = setup({
       changes: () => ({ latest: 3, oldest: 0, cursor: 3, changes: [], hasMore: false, reset: false,
         window: { revision, tails: [] } }),
-      messages: async () => page(historyOf(1)),
+      messages: async () => page(rows),
     }, options)
     await waitFor(() => harness.feed.status === "ready")
     harness.dispose()
@@ -431,7 +435,9 @@ describe("createSessionFeed", () => {
       try {
         await waitFor(() => feed.status === "ready")
         expect(harness.calls.messages.length).toBe(rev === "one" ? 1 : 2)
-        expect(feed.rows[0]?.info.id).toBe("msg_001")
+        const info = feed.rows[0]?.info
+        expect(info?.id).toBe("msg_001")
+        expect(info?.role === "user" && info.summary?.diffs).toEqual([{ ...diff, patch: "" }, { ...stat, patch: "" }])
       } finally { dispose() }
     }
   })
@@ -629,7 +635,7 @@ describe("createSessionFeed", () => {
       expect(feed.preview).toBe(false)
       const fresh = feed.rows[0]?.info
       if (fresh?.role !== "user") throw new Error("Expected refreshed user message")
-      expect(fresh.summary?.diffs[0]?.patch?.length).toBe(1024 * 1024)
+      expect(fresh.summary?.diffs[0]).toEqual({ ...diff, patch: "" })
       expect(feed.rows[0]?.parts[0]).toMatchObject({ filename: "frame.png", url: file.url })
       harness.stream()!.push("/gui-v2/session-feed", partDelta(info.id, part.id, "D"))
       await waitFor(() => (feed.rows[1]?.parts[0] as { text?: string })?.text === "ABCD")

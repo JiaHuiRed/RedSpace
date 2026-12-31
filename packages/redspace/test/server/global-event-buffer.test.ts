@@ -196,7 +196,7 @@ describe("global SSE buffer", () => {
       )
     const timeline = yield* connect("text/event-stream; attachments=reference")
     const original = yield* connect()
-    const gui = yield* connect("text/event-stream; attachments=reference; sync=omit")
+    const gui = yield* connect("text/event-stream; attachments=reference; sync=omit; view=display")
     const ordinary = yield* connect("text/event-stream; sync=omit")
     const url = "data:image/png;base64,dGVzdA=="
     const part = { type: "tool", tool: "read", state: { status: "completed", attachments: [{ url }] } }
@@ -221,5 +221,11 @@ describe("global SSE buffer", () => {
     expect(yield* read(gui)).toContain("after-replication")
     expect(yield* read(ordinary)).toContain("after-replication")
     expect(part.state.attachments[0].url).toBe(url)
+    const info = { role: "user", summary: { diffs: [{ file: "a.ts", patch: "large-patch" }] } }
+    GlobalBus.emit("event", { payload: { type: "message.updated", properties: { info } } })
+    const summary = yield* read(gui)
+    expect(summary).toContain("a.ts")
+    expect(summary).not.toContain("large-patch")
+    expect(yield* read(ordinary)).toContain("large-patch")
   })
 })

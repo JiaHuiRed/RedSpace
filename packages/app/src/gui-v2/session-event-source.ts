@@ -94,7 +94,7 @@ export function createEventSource(client: OpencodeClient, generation?: () => num
   }
   async function run(signal: AbortSignal) {
     const events = await client.global.event({
-      headers: { Accept: "text/event-stream; attachments=reference; sync=omit" },
+      headers: { Accept: "text/event-stream; attachments=reference; sync=omit; view=display" },
       signal,
       sseMaxRetryAttempts: SSE_MAX_RETRY_ATTEMPTS,
     })

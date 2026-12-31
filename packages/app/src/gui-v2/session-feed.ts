@@ -1,3 +1,4 @@
+import { messageForDisplay } from "@redcode-ai/core/util/message-display"
 import { displaySuffix, replayDelta, retainStreamPrefix, type DisplayWindow, type DisplayDelta } from "./stream-replay"
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
 import type { Event, EventSessionError, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
@@ -18,7 +19,7 @@ import {
   type SessionChangesPage,
 } from "@/context/session-changes"
 import { appendPartDelta, partIndex, SKIP_PARTS, sortParts, upsertPart } from "@/context/message-parts"
-import { message as cleanMessage } from "@/utils/diffs"
+import { message as normalizeMessage } from "@/utils/diffs"
 import { compareTime } from "@/utils/id"
 import { pathKey } from "@/utils/path-key"
 import { createReaderFrame } from "./reader-frame"
@@ -269,7 +270,7 @@ export function createSessionFeed(
       if (!info?.id || info.sessionID !== sessionID) continue
       if (seen.has(info.id) || removedMessages.has(info.id)) continue
       seen.add(info.id)
-      rows.push({ info: cleanMessage(info), parts: normalizeParts(item.parts, info.id) })
+      rows.push({ info: normalizeMessage(messageForDisplay(info)), parts: normalizeParts(item.parts, info.id) })
     }
     return rows.sort(byRowTime)
   }
@@ -434,7 +435,7 @@ export function createSessionFeed(
         }
         removedMessages.delete(info.id)
         touchMessage(info.id)
-        upsertMessage(cleanMessage(info))
+        upsertMessage(normalizeMessage(messageForDisplay(info)))
         return
       }
       case "message.removed": {
@@ -819,7 +820,7 @@ export function createSessionFeed(
         )
         if (!isCurrent()) return
         staged.set(messageID, {
-          message: cleanMessage(result.data.info),
+          message: normalizeMessage(messageForDisplay(result.data.info)),
           parts: normalizeParts(result.data.parts, messageID),
         })
       } catch (error) {

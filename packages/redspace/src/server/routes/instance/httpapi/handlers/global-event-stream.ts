@@ -1,3 +1,4 @@
+import { messageForDisplay } from "@redcode-ai/core/util/message-display"
 import { Cause, Effect, Queue, Schema, Stream } from "effect"
 import type * as Sse from "effect/encoding/Sse"
 import { GlobalBus, type GlobalEvent } from "@/bus/global"
@@ -11,6 +12,14 @@ import { referenceToolAttachments } from "./tool-attachment"
 const log = Log.create({ service: "server" })
 const partUpdated = MessageV2.Event.PartUpdated
 const projectedEvents = new WeakMap<GlobalEvent, GlobalEvent>()
+
+function displayMessage(event: GlobalEvent) {
+  const payload = event.payload
+  if (payload?.type !== MessageV2.Event.Updated.type || !payload.properties?.info) return event
+  const info = messageForDisplay(payload.properties.info)
+  if (info === payload.properties.info) return event
+  return { ...event, payload: { ...payload, properties: { ...payload.properties, info } } }
+}
 
 function withAttachmentReferences(event: GlobalEvent) {
   const payload = event.payload
@@ -47,7 +56,7 @@ export class GlobalEventStreamError extends Schema.TaggedError<GlobalEventStream
 // 决策：docs/notes/implemented/bug-fix/2026-10-09-global-sse-buffer.md
 export function globalEventStream(
   limits: ReturnType<typeof ConfigServer.resolveEventBuffer>,
-  { attachmentReferences, omitSync }: { attachmentReferences?: boolean; omitSync?: boolean } = {},
+  { attachmentReferences, omitSync, display }: { display?: boolean; attachmentReferences?: boolean; omitSync?: boolean } = {},
 ) {
   return Stream.suspend(() => {
     let pendingEvents = 0
@@ -66,7 +75,8 @@ export function globalEventStream(
           if (pendingEvents >= limits.maxEvents) return fail("events")
           let encoded: Sse.Event
           try {
-            encoded = eventData(attachmentReferences ? eventWithAttachmentReferences(event) : event)
+            const projected = attachmentReferences ? eventWithAttachmentReferences(event) : event
+            encoded = eventData(display ? displayMessage(projected) : projected)
           } catch {
             // 261009 Red 序列化失败只终止本订阅，不能沿同步 emit 污染生产者或其他 listener。
             return fail("encoding")
