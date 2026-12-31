@@ -26,7 +26,7 @@ export class ProjectTab {
   private viewport?: { width: number; height: number }
   private error?: string
   private requested = ""
-  private navigating = false
+  private origin?: string
   private revision = 0
   private closed = false
   private scale = 1
@@ -34,8 +34,8 @@ export class ProjectTab {
   private pending = new Set<number>()
   private settled = 0
   readonly errors: string[] = []
-  shared = false
   epoch = 0
+  canReload = true
 
   constructor(
     private win: BrowserWindow,
@@ -52,6 +52,7 @@ export class ProjectTab {
     partition.webRequest.onBeforeRequest((details, answer) => {
       const source = details.url.replace(/^ws(s?):/, "http$1:")
       const cancel = details.resourceType === "mainFrame" ? !allowed(source) : !resource(source)
+      if (!cancel && details.resourceType === "mainFrame") this.canReload = details.method === "GET"
       if (!cancel && !details.url.startsWith("ws") && /^https?:/.test(details.url)) this.pending.add(details.id)
       answer({ cancel })
     })
@@ -69,6 +70,8 @@ export class ProjectTab {
       },
     })
     this.view.setBackgroundColor(quiet)
+    // Electron ignores the first bounds for a hidden child. Size it before attaching, without flashing it.
+    this.view.setBounds({ x: 0, y: 0, width: 1280, height: 800 })
     this.view.setVisible(false)
     win.contentView.addChildView(this.view)
     // view.webContents becomes undefined after close. Late callbacks still need isDestroyed().
@@ -82,30 +85,29 @@ export class ProjectTab {
     wc.on("will-redirect", (e) => {
       if (e.isMainFrame && !allowed(e.url)) e.preventDefault()
     })
+    // A reload or route change keeps the grant. A guest cannot hand it to another local service.
+    const checkOrigin = (url: string) => {
+      if (this.origin && (!allowed(url) || new URL(url).origin !== this.origin)) this.release()
+    }
     wc.on("did-start-navigation", (event) => {
       if (!event.isMainFrame) return
-      if (!event.isSameDocument && !this.visible) this.release()
-      else this.epoch++
+      this.epoch++
+      checkOrigin(event.url)
       this.error = undefined
-      if (!event.isSameDocument) {
-        this.navigating = true
-        this.errors.length = 0
-      }
+      if (!event.isSameDocument) this.errors.length = 0
       this.notify()
     })
     // The new document is committed before its images and other resources finish loading.
-    wc.on("did-navigate", () => {
-      this.navigating = false
+    wc.on("did-navigate", (_, url) => {
+      checkOrigin(url)
+      this.notify()
     })
     wc.on("did-fail-load", (_, code, _description, _url, main) => {
       if (!main || code === -3) return
       this.error = "load"
       this.notify()
     })
-    wc.on("did-stop-loading", () => {
-      this.navigating = false // Cancelled navigations may never commit.
-      this.notify()
-    })
+    wc.on("did-stop-loading", () => this.notify())
     wc.on("did-navigate-in-page", () => this.notify())
     wc.on("page-title-updated", () => this.notify())
     wc.on("render-process-gone", () => {
@@ -136,9 +138,7 @@ export class ProjectTab {
       const scale = this.scale
       const inspect = async () => {
         if (this.closed || opened !== this.epoch || !this.visible || scale !== this.scale) return
-        this.release()
         const epoch = this.epoch
-        this.notify()
         const note = await describeElement(wc, point.x / scale, point.y / scale, this.errors)
         if (note && this.epoch === epoch && !this.closed) this.notify({ note })
       }
@@ -150,7 +150,18 @@ export class ProjectTab {
         { role: "selectAll" },
       ]).popup({ window: this.popup ?? this.win })
     })
-    win.on("resize", this.reflow)
+  }
+
+  get sharedOrigin() {
+    return this.origin
+  }
+
+  get shared() {
+    return !!this.origin
+  }
+
+  share(address = this.page.getURL() || this.requested) {
+    if (this.allowed(address)) this.origin = new URL(address).origin
   }
 
   get visible() {
@@ -179,49 +190,56 @@ export class ProjectTab {
     }
   }
 
-  // Hiding the same document ends this batch and invalidates its element references.
   private interrupt() {
     this.owner?.abort()
     this.epoch++
   }
 
   release() {
-    this.shared = false
+    this.origin = undefined
     this.interrupt()
   }
 
   failControl() {
     // A late rejection from a batch we interrupted must not undo the user's choice.
-    if (this.owner && !this.owner.signal.aborted) this.release()
+    if (this.owner && !this.owner.signal.aborted) this.interrupt()
   }
 
-  async control<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+  assertControl() {
     if (!this.shared || this.closed)
       throw Error("Project page unavailable or under manual control. Ask the user to share the page.")
     if (this.owner) throw Error("WebQA is already operating this page. Wait for it to finish, then observe again.")
+  }
+
+  async control<T>(signal: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+    this.assertControl()
     const owner = new AbortController()
     this.owner = owner
     this.notify()
     try {
+      this.page.setBackgroundThrottling(false)
       return await run(AbortSignal.any([signal, owner.signal]))
     } catch (error) {
       this.failControl()
       throw error
     } finally {
       this.owner = undefined
-      if (!this.closed) this.notify()
+      if (!this.closed && !this.page.isDestroyed()) {
+        this.page.setBackgroundThrottling(true)
+        this.notify()
+      }
     }
   }
 
-  async navigate(raw: string) {
+  async navigate(raw: string, fromTool = false) {
     if (this.closed || !this.allowed(raw)) throw Error("Use a local project URL")
+    if (fromTool && this.shared) this.share(raw)
     this.requested = raw
     this.error = undefined
     await this.page.loadURL(raw)
   }
 
   history(action: "back" | "forward" | "reload" | "stop") {
-    this.release()
     const wc = this.page
     if (action === "back" && wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack()
     if (action === "forward" && wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward()
@@ -241,6 +259,8 @@ export class ProjectTab {
   }
 
   layout(rect?: BrowserBounds) {
+    if (rect && !this.bounds) this.win.on("resize", this.reflow)
+    if (!rect && this.bounds) this.win.off("resize", this.reflow)
     this.bounds = rect
     this.reflow()
   }
@@ -250,20 +270,10 @@ export class ProjectTab {
     const rect = this.popup
       ? { ...this.popup.getContentBounds(), x: 0, y: 0 }
       : this.bounds && fitBrowser(this.bounds, this.win.webContents.getZoomFactor(), this.win.getContentBounds())
-    const visible = this.visible
-    if (!rect) {
-      if (!visible) return
-      // Navigation can span the entire hide/restore interval.
-      if (this.navigating) this.release()
-      else this.interrupt()
-      this.view.setVisible(false)
-      this.notify()
-      return
-    }
-    const { width, height } = rect
-    this.page.setAudioMuted(false)
-    this.view.setBounds(rect)
-    this.view.setVisible(true)
+    if (rect) this.view.setBounds(rect)
+    this.view.setVisible(!!rect)
+    this.page.setAudioMuted(!rect)
+    const { width, height } = rect ?? this.view.getBounds()
     this.scale = 1
     if (this.viewport) {
       const v = this.viewport
@@ -277,7 +287,6 @@ export class ProjectTab {
         scale: this.scale,
       })
     }
-    if (!visible) this.notify()
   }
 
   popout() {
@@ -319,8 +328,6 @@ export class ProjectTab {
   }
 
   async capture(): Promise<PageCapture | undefined> {
-    this.release()
-    this.notify()
     const epoch = this.epoch
     const location = pageLocation(this.page.getURL())
     if (!location || !this.visible) return
@@ -338,12 +345,8 @@ export class ProjectTab {
   }
 
   hide() {
-    // Unbinding can also interrupt a first goto still waiting for its initial layout.
-    if (!this.visible) this.interrupt()
-    this.bounds = undefined
+    this.layout()
     this.dock()
-    this.reflow()
-    this.page.setAudioMuted(true)
   }
 
   dispose() {

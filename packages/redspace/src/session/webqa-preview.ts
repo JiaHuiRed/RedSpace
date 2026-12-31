@@ -33,9 +33,8 @@ export function installProjectPage(driver: PageDriver, access?: PageLookup) {
 
 // Fixed text only. Never copy guest content or infer authorization from the reminder.
 const pageNotices: Record<PageAccess, string> = {
-  shared: "[WebQA] 本会话已共享当前网页。需检查此页时，先用 webqa_webqa_interact 的 observe 获取当前元素，保留现场，勿为定位而刷新、跳转或另开页面。",
+  shared: "[WebQA] 本会话已共享当前页，预览收起时也可操作。可沿用有效定位。停服时核实并恢复本任务的测试服务，原址用 reload，换址用 goto。",
   manual: "[WebQA] 当前网页由用户控制。需要读取或操作此页时，请用户点击「允许 WebQA」。不要另开页面绕过接管或重放之前的操作。",
-  hidden: "[WebQA] 当前网页已隐藏，操作已暂停。需要此页时，请用户恢复预览，按最新共享状态继续。勿另开页面或重放中断步骤。",
   multiple: "[WebQA] 多个窗口打开了本会话。需要操作当前网页时，请用户只保留目标窗口并确认共享，不要猜测目标。",
 }
 
@@ -122,8 +121,6 @@ export function accept(owner: Owner, message: string) {
       run: owner.run,
       revision: ++revision,
       active: true,
-      jpeg: existing?.run === owner.run && now - existing.time < TTL ? existing.jpeg : undefined,
-      location: existing?.run === owner.run && now - existing.time < TTL ? existing.location : undefined,
       time: now,
     })
     while (entries.size > MAX_SESSIONS) entries.delete(entries.keys().next().value!)

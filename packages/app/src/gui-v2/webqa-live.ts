@@ -10,7 +10,8 @@ export function createWebQaLive(
   target: () => Scope | undefined,
   hasProjectPage: () => boolean = () => false,
 ) {
-  const [snapshot, setSnapshot] = createSignal<NonNullable<SessionWebQaPreviewResponses[200]["snapshot"]>>()
+  type Snapshot = NonNullable<SessionWebQaPreviewResponses[200]["snapshot"]>
+  const [snapshot, setSnapshot] = createSignal<Snapshot & { freshCapture?: boolean }>()
   let refresh = () => Promise.resolve()
   createEffect(
     on([client, source, target], ([sdk, events, scope]) => {
@@ -51,7 +52,8 @@ export function createWebQaLive(
           }
           quiet = 0
           after = value.revision
-          setSnapshot(value)
+          // A cached frame fetched on bind must never replace the live project page.
+          setSnapshot({ ...value, freshCapture: !interactive && keepUntil > Date.now() })
         } catch (error) {
           const code = (error as { status?: number } | undefined)?.status
           if (code === 404 || code === 405 || code === 401) unavailable = true

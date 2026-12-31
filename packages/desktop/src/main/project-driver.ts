@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto"
+import { once } from "node:events"
+import { createConnection } from "node:net"
 import { setTimeout as sleep } from "node:timers/promises"
 import { localPage, pageLocation, type PageDriver, type PageResult } from "@redcode-ai/core/project-browser"
 import { projectAddress, projectTarget } from "./project-browser"
@@ -49,6 +52,34 @@ async function until(ready: () => boolean | Promise<boolean>, ms: number, signal
   }
 }
 
+// A cached DOM can outlive its dev server. On explicit diagnostics check just this loopback
+// endpoint, without sending an HTTP request, guessing a replacement port or reloading the page.
+async function serviceState(tab: ProjectTab, signal: AbortSignal) {
+  const raw = tab.page.getURL()
+  const url = localPage(raw)
+  if (!url || !projectAddress(raw)) return
+  const service = await new Promise<"listening" | "refused" | "unknown">((resolve) => {
+    const host = url.hostname === "[::1]" ? "::1" : url.hostname
+    const port = Number(url.port || (url.protocol === "https:" ? 443 : 80))
+    const socket = createConnection({ host, port, signal, timeout: 350 })
+    const finish = (state: "listening" | "refused" | "unknown") => {
+      socket.destroy()
+      resolve(state)
+    }
+    socket.once("connect", () => finish("listening"))
+    socket.once("timeout", () => finish("unknown"))
+    socket.once("error", (error: NodeJS.ErrnoException) =>
+      finish(error.code === "ECONNREFUSED" ? "refused" : "unknown"),
+    )
+  })
+  if (tab.page.isDestroyed() || tab.page.getURL() !== raw) return
+  if (service !== "refused") return { service }
+  return {
+    service,
+    hint: "Cached page. Check the test service you started instead of repeating observe. If appropriate, restart it on the same port and reload. Use goto only for a confirmed different URL.",
+  }
+}
+
 // Never wait on a script, navigation or debugger indefinitely. Cancelling cannot undo a request.
 function interruptible<T>(task: Promise<T>, signal: AbortSignal) {
   return new Promise<T>((resolve, reject) => {
@@ -60,15 +91,25 @@ function interruptible<T>(task: Promise<T>, signal: AbortSignal) {
   })
 }
 
-async function batch(tab: ProjectTab, steps: Step[], vision: boolean, signal: AbortSignal): Promise<PageResult> {
+const observed = new WeakMap<ProjectTab, { key: string; count: number }>()
+
+async function batch(
+  tab: ProjectTab,
+  steps: Step[],
+  vision: boolean,
+  signal: AbortSignal,
+  run: string,
+): Promise<PageResult | Error> {
   const page = tab.page
+  const singleRead = steps.length === 1 && steps[0].action === "observe"
+  if (!singleRead) observed.delete(tab)
   const results: Record<string, unknown>[] = []
   const images: PageResult["content"] = []
   let budget = 2 * 1024 * 1024
   let current = signal
   function check() {
     current.throwIfAborted()
-    if (!tab.visible || !tab.shared || page.isDestroyed()) throw Error("The project page is no longer shared")
+    if (!tab.shared || page.isDestroyed()) throw Error("The project page is no longer shared")
   }
   const input = projectInput(tab, check)
   const location = () => (page.isDestroyed() ? "" : pageLocation(page.getURL()))
@@ -76,6 +117,7 @@ async function batch(tab: ProjectTab, steps: Step[], vision: boolean, signal: Ab
     check()
     const { action } = s
     const ms = integer(s.ms, action === "waitFor" ? 10000 : 30000, 60000)
+    if (action === "newpage" && !results.length && !page.getURL()) return
     if (action !== "goto" && !projectAddress(page.getURL())) throw Error("Use goto to open a local project first")
     switch (action) {
       case "goto": {
@@ -84,13 +126,52 @@ async function batch(tab: ProjectTab, steps: Step[], vision: boolean, signal: Ab
         // Repeating the tool's usual initial goto must not discard a human's unsubmitted work.
         const next = new URL(url)
         const redacted = !results.length && !next.search && !next.hash && next.href === location()
-        if ((!redacted && next.href !== page.getURL()) || tab.state.error) await tab.navigate(url)
+        if ((!redacted && next.href !== page.getURL()) || tab.state.error) await tab.navigate(url, true)
+        if (s.waitUntil === "networkidle") await until(() => tab.networkIdle, ms, current)
+        return
+      }
+      case "reload": {
+        // loadURL on a hash route can leave the old document intact even after the server restarts.
+        await until(() => !page.isLoading(), ms, current)
+        check()
+        if (!tab.canReload) throw Error("Reload would resubmit a form. Check its result without resubmitting.")
+        const loaded = once(page, "did-stop-loading", { signal: current })
+        page.reloadIgnoringCache()
+        await loaded
+        check()
+        if (tab.state.error) throw Error("Reload failed. Check the development server.")
         if (s.waitUntil === "networkidle") await until(() => tab.networkIdle, ms, current)
         return
       }
       case "observe": {
+        const status = s.diagnostics ? await serviceState(tab, current) : undefined
+        check()
         const { snapshot } = await queryPage(tab, action, s.selector, integer(s.maxChars, 120000, 120000))
-        return { snapshot, title: tab.state.title, ...(s.diagnostics ? { diagnostics: tab.errors.slice() } : {}) }
+        const result = {
+          ...status,
+          title: tab.state.title,
+          ...(s.diagnostics && { diagnostics: tab.errors.slice() }),
+          snapshot,
+        }
+        // Compare completed reads, not their requested character budgets. Always inspect the real page first.
+        if (!singleRead || snapshot?.endsWith("[truncated — narrow selector]")) {
+          observed.delete(tab)
+          return result
+        }
+        const key = createHash("sha256")
+          .update(JSON.stringify([run, tab.epoch, s.selector, result]))
+          .digest("hex")
+        const prior = observed.get(tab)
+        const count = prior?.key === key ? prior.count + 1 : 1
+        observed.set(tab, { key, count })
+        if (count === 1) return result
+        const hint =
+          status?.hint ??
+          "Same complete observation. Use the current refs or waitFor the expected change. Increasing maxChars will not reveal more."
+        // A persistent loop must reach the session's existing failure budget, even with varying maxChars.
+        if (count > 3) return new Error("Repeated WebQA observation made no progress. " + hint)
+        if (count === 3) return { unchanged: true, service: status?.service, hint }
+        return { ...result, unchanged: true, hint }
       }
       case "click":
       case "hover": {
@@ -189,13 +270,13 @@ async function batch(tab: ProjectTab, steps: Step[], vision: boolean, signal: Ab
     }
   }
   try {
-    await until(() => tab.visible, 3000, signal)
     for (const s of steps) {
       try {
         const timeout = integer(s.ms, 30000, 60000) + (s.action === "eval" ? 0 : 1500)
         current = AbortSignal.any([signal, AbortSignal.timeout(timeout)])
         const result = await interruptible(step(s), current)
         check()
+        if (result instanceof Error) return result
         results.push({ action: s.action, ok: true, url: location(), ...result })
       } catch (error) {
         if (current.aborted) tab.failControl()
@@ -217,28 +298,31 @@ async function batch(tab: ProjectTab, steps: Step[], vision: boolean, signal: Ab
 
 export const driveProject: PageDriver = async (request, signal) => {
   signal?.throwIfAborted()
-  const first = request.steps[0] as Step | undefined
-  const address =
-    first?.action === "goto" && typeof first.url === "string" && /^https?:\/\//i.test(first.url)
-      ? localPage(first.url, true)?.href
-      : undefined
-  if (address && !projectAddress(address)) throw Error("Workbench service addresses are not project pages")
-  const independent =
-    first?.action === "newpage" ||
-    (first?.action === "goto" && typeof first.url === "string" && !address && /^(https?|file):/.test(first.url))
-  if (!address && !independent && first?.action === "goto") throw Error("Expected an absolute WebQA URL")
-  if (request.steps.length > 100 && address) throw Error("Split this project page request into smaller batches")
-  const tab = projectTarget(request, address, independent)
-  if (!tab) return
-  if (
-    !request.steps.length ||
-    request.steps.length > 100 ||
-    request.steps.some((s) => !s || typeof s !== "object" || typeof (s as Step).action !== "string")
-  )
+  const steps = request.steps as Step[]
+  if (!steps.length || steps.length > 100 || steps.some((s) => !s || typeof s.action !== "string"))
     throw Error("Expected 1 to 100 WebQA steps")
+  const fresh = steps[0].action === "newpage"
+  const index = fresh ? 1 : 0
+  const first = steps[index]
+  const raw = first?.action === "goto" ? first.url : undefined
+  const address = typeof raw === "string" && /^https?:\/\//i.test(raw) ? localPage(raw, true)?.href : undefined
+  if (address && !projectAddress(address)) throw Error("Workbench service addresses are not project pages")
+  const external = typeof raw === "string" && !address && /^(https?|file):/.test(raw)
+  if (first?.action === "goto" && !address && !external) throw Error("Expected an absolute WebQA URL")
+  const tab = projectTarget(request, {
+    address,
+    fresh: fresh && !external,
+    independent: external || (fresh && !address),
+  })
+  if (!tab) return
   const deadline = AbortSignal.timeout(85_000)
   const lifetime = signal ? AbortSignal.any([signal, deadline]) : deadline
-  const steps = request.steps as Step[]
-  const actions = address ? [{ ...steps[0], url: address }, ...steps.slice(1)] : steps
-  return tab.control(lifetime, (active) => batch(tab, actions, request.vision === true, active))
+  const actions = steps.slice()
+  if (address) actions[index] = { ...first, url: address }
+  const result = await tab.control(lifetime, (active) =>
+    batch(tab, actions, request.vision === true, active, request.run),
+  )
+  // Reporting a redundant read must not invalidate the refs needed for the next actual action.
+  if (result instanceof Error) throw result
+  return result
 }

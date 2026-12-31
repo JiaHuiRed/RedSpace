@@ -6,15 +6,15 @@ const owner = { directory: "/project", sessionID: "a", run: "r", call: "c" }
 const reply = (text: string) => ({ content: [{ type: "text", text }] })
 
 test("desktop hints are bounded, current, and cannot dispatch actions or reveal the owner", () => {
-  let state: "manual" | "shared" | "hidden" | "multiple" | undefined
+  let state: "manual" | "shared" | "multiple" | undefined
   const remove = installProjectPage(async () => { throw Error("unexpected page action") }, () => state)
   try {
     expect(projectNotice(owner)).toBeUndefined()
-    for (const [value, text] of [["shared", "observe"], ["manual", "允许 WebQA"], ["hidden", "已隐藏"], ["multiple", "多个窗口"]] as const) {
+    for (const [value, text] of [["shared", "已共享"], ["manual", "允许 WebQA"], ["multiple", "多个窗口"]] as const) {
       state = value
       const notice = projectNotice(owner)!
       expect(notice).toContain(text)
-      if (value === "hidden") expect(notice).not.toContain("允许 WebQA")
+      if (value === "shared") expect(notice).not.toContain("observe")
       expect(notice).not.toContain(owner.directory)
       expect(Buffer.byteLength(notice)).toBeLessThanOrEqual(256)
     }

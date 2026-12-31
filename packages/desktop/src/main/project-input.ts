@@ -29,12 +29,27 @@ const modifiers: Record<string, number> = { Alt: 1, Control: 2, Meta: 4, Shift: 
 export function projectInput(tab: ProjectTab, check: () => void) {
   const port = tab.page.debugger
   let attached = false
+  let emulatingFocus = false
+  let subscribed = false
   async function send(method: string, params: Record<string, unknown> = {}) {
     check()
     if (!attached) {
       if (port.isAttached()) throw Error("Another debugger is using this page")
       port.attach("1.3")
       attached = true
+    }
+    // A never-shown guest can acknowledge a pointer command without dispatching the click.
+    // Emulate focus only inside this debugger session. Never focus the workbench or replay input.
+    if (!tab.visible && !emulatingFocus && method.startsWith("Input.")) {
+      const epoch = tab.epoch
+      await port.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: true })
+      check()
+      await tab.page.executeJavaScriptInIsolatedWorld(1005, [
+        { code: "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())))" },
+      ])
+      check()
+      if (epoch !== tab.epoch) throw Error("Page changed. Observe again.")
+      emulatingFocus = true
     }
     return port.sendCommand(method, params)
   }
@@ -81,6 +96,10 @@ export function projectInput(tab: ProjectTab, check: () => void) {
       await port.sendCommand(event, { type: "mouseReleased", ...current, button, clickCount: 1 })
     }
   }
+  function stopFrames() {
+    if (subscribed && !tab.page.isDestroyed()) tab.page.endFrameSubscription()
+    subscribed = false
+  }
   async function screenshot(selector?: string, fullPage?: boolean) {
     const element = selector ? (await queryPage(tab, "screenshot", selector)).box : undefined
     const metrics = await send("Page.getLayoutMetrics")
@@ -89,11 +108,17 @@ export function projectInput(tab: ProjectTab, check: () => void) {
     const box = element ?? (fullPage ? metrics.cssContentSize : { x: view.pageX, y: view.pageY, ...viewport })
     if (box.width * box.height > 16_000_000 || box.width > 16384 || box.height > 16384)
       throw Error("Screenshot too large. Narrow the selector.")
+    // Hidden guests without a display surface need frame production only for this capture.
+    check()
+    if (!tab.visible) {
+      tab.page.beginFrameSubscription(true, () => {})
+      subscribed = true
+    }
     const shot = await send("Page.captureScreenshot", {
       format: "png",
       captureBeyondViewport: true,
       clip: { ...box, scale: 1 },
-    })
+    }).finally(stopFrames)
     check()
     const bytes = Buffer.from(shot.data, "base64")
     const directory = join(tmpdir(), "webqa")
@@ -112,6 +137,7 @@ export function projectInput(tab: ProjectTab, check: () => void) {
       if (value) await send("Input.insertText", { text: value })
     },
     dispose() {
+      stopFrames()
       if (attached && !tab.page.isDestroyed() && port.isAttached()) port.detach()
     },
   }

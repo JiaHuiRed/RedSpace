@@ -807,7 +807,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
                 vision: input.model.capabilities.input.image,
                 directory: input.session.directory,
                 sessionID: ctx.sessionID,
-                run: input.processor.message.id,
+                run: input.processor.message.parentID,
                 call: opts.toolCallId,
               }, () => execute(approvedArgs, opts))
             })

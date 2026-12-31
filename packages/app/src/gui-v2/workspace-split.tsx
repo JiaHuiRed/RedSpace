@@ -71,6 +71,7 @@ const labels = {
     file: "File preview",
     webqa: "Live browser",
     webqaActive: "WebQA working",
+    backToProject: "Back to project page",
     webqaDone: "Last view",
     webqaWaiting: "Waiting for WebQA’s page…",
     child: "Subagent",
@@ -84,6 +85,7 @@ const labels = {
     file: "文件预览",
     webqa: "实况浏览器",
     webqaActive: "WebQA 正在操作",
+    backToProject: "返回项目页",
     webqaDone: "最后画面",
     webqaWaiting: "等待 WebQA 打开页面…",
     child: "子代理",
@@ -169,6 +171,8 @@ export function WorkspaceSplit(props: {
   const activeBackground = () => pane()?.kind === "background"
   const show = (value: Pane | undefined, history: BackTarget[] = []) => {
     if (!props.client) return
+    // Remember deliberate pane changes only. A session switch unbinds the view separately.
+    if (activeProject() && value?.kind !== "project" && value?.kind !== "webqa") void project.send({ action: "hide" })
     const focused = document.activeElement
     if (focused instanceof HTMLElement && !aside?.contains(focused)) opener = focused
     props.preserve(() => {
@@ -210,13 +214,27 @@ export function WorkspaceSplit(props: {
   const backLabel = () => navT(back().at(-1)?.kind === "review" ? "backReview" : "back")
   createEffect(on(live.snapshot, (next) => {
     if (!next || (!next.active && !next.jpeg) || dismissed.get(dismissalKey()) === next.run) return
-    if (!pane() || (activePage() && !activePage()?.target)) show({ kind: "webqa" })
+    const tab = project.state()
+    if (tab && !pane()) return
+    // One-off screenshots have their own browser. Leave manual pages and unfinished annotations alone.
+    const follow = activeProject() && tab?.shared && !tab.busy && !tab.detached &&
+      next.freshCapture && next.jpeg && aside?.querySelector("[data-slot=project-page]")
+    if (follow || !pane() || (activePage() && !activePage()?.target)) show({ kind: "webqa" })
   }))
+  createEffect(on(() => project.state()?.busy, (busy) => {
+    if (busy && activeWebQa()) show({ kind: "project" })
+  }))
+  const dismissCapture = () => {
+    const capture = live.snapshot()
+    if (!capture) return
+    dismissed.set(dismissalKey(), capture.run)
+    if (dismissed.size > 24) dismissed.delete(dismissed.keys().next().value!)
+  }
   const close = () => {
     if (activeProject()) void project.send({ action: "destroy" })
-    if (activeWebQa() && live.snapshot()) {
-      dismissed.set(dismissalKey(), live.snapshot()!.run)
-      if (dismissed.size > 24) dismissed.delete(dismissed.keys().next().value!)
+    if (activeWebQa()) {
+      if (project.state()) void project.send({ action: "hide" })
+      dismissCapture()
     }
     setBack([])
     props.preserve(() => setPane(undefined))
@@ -506,6 +524,14 @@ export function WorkspaceSplit(props: {
             <Show when={activeWebQa()}>
               <header class="gui-v2-side-title gui-v2-webqa-header">
                 <h2>{labels.webqa}</h2>
+                <Show when={project.state()}>
+                  <button type="button" class="gui-v2-button" data-action="back-to-project" onClick={() => {
+                    dismissCapture()
+                    show({ kind: "project" })
+                  }}>
+                    {labels.backToProject}
+                  </button>
+                </Show>
                 <span data-live={live.snapshot()?.active || undefined}>
                   {live.snapshot()?.active ? labels.webqaActive : labels.webqaDone}
                 </span>

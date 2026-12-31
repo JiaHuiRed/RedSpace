@@ -24,6 +24,7 @@ function inspect(query: Query) {
   if (!element) throw Error("Element not found. Observe again.")
   if (action === "observe") {
     const nodes = new Map<string, Element>()
+    const previous = world.observed?.epoch === epoch ? world.observed.nodes.entries() : undefined
     const limit = Math.min(query.maxChars ?? 120000, 120000)
     const lines: string[] = []
     let length = 0
@@ -53,7 +54,9 @@ function inspect(query: Query) {
           continue
         const role = el.getAttribute("role") || (el.localName === "a" ? "link" : el.localName)
         const name = el.getAttribute("aria-label") || el.getAttribute("alt") || el.getAttribute("placeholder") || ""
-        const id = "e" + query.serial + String(nodes.size + 1).padStart(4, "0")
+        // Keep an unchanged observation stable. A replacement node must never inherit a ref.
+        const prior = previous?.next().value
+        const id = prior?.[1] === el ? prior[0] : "e" + query.serial + String(nodes.size + 1).padStart(4, "0")
         nodes.set(id, el)
         line = clean(role) + (name ? " " + JSON.stringify(clean(name)) : "") + " [ref=" + id + "]"
         if (el.matches(":disabled,[aria-disabled=true]")) line += " [disabled]"

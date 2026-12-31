@@ -13,6 +13,10 @@ import { ProjectTab } from "./project-tab"
 const windows = new Map<number, ProjectBrowserHost>()
 const accessListeners = new Set<() => void>()
 
+function refreshAccess() {
+  for (const refresh of accessListeners) refresh()
+}
+
 // Only transitions cross the process boundary. Never ask a guest for its URL, title or DOM.
 export function watchProjectAccess(signal: AbortSignal, send: (message: PageAccessUpdate) => void) {
   if (signal.aborted) return
@@ -75,50 +79,65 @@ export class ProjectBrowserHost {
   private binding = ""
   private key = ""
   private tabs = new Map<string, ProjectTab>()
-  private current?: ProjectTab
+  private recent = new Set<string>()
+  private collapsed = new WeakSet<ProjectTab>()
   private dismissed = new Map<string, string | undefined>()
   private lastRun = new WeakMap<ProjectTab, string>()
   private bounds?: Extract<BrowserCommand, { action: "bounds" }>["bounds"]
   constructor(readonly win: BrowserWindow) {}
 
+  private get current() {
+    return this.tabs.get(this.key)
+  }
+
+  private matches(key: string) {
+    return this.key === key || this.tabs.has(key)
+  }
+
   static access() {
     const pages = new Map<string, PageAccess>()
-    const active = new Set<string>()
-    for (const host of windows.values()) {
-      const { key, current } = host
-      if (!key) continue
-      // The driver rejects duplicate bindings even if only one window has a page.
-      if (active.has(key) && (current || pages.has(key))) pages.set(key, "multiple")
-      else if (current) pages.set(key, !current.visible ? "hidden" : current.shared ? "shared" : "manual")
-      active.add(key)
+    const hosts = [...windows.values()]
+    for (const host of hosts) {
+      for (const [key, tab] of host.tabs) {
+        const duplicate = hosts.some((other) => other !== host && other.matches(key))
+        pages.set(key, duplicate ? "multiple" : tab.shared ? "shared" : "manual")
+      }
     }
     return pages
   }
 
   private publish(extra: Partial<BrowserUpdate> = {}) {
-    for (const refresh of accessListeners) refresh()
+    refreshAccess()
     if (!this.binding || this.win.isDestroyed() || this.win.webContents.isDestroyed()) return
     this.win.webContents.send("project-browser:state", { binding: this.binding, state: this.current?.state, ...extra })
   }
 
-  private open() {
-    if (!this.current) {
-      const tab: ProjectTab = new ProjectTab(this.win, projectAddress, projectResource, (event) => {
-        if (tab === this.current) this.publish(event)
-      })
-      this.current = tab
-      this.tabs.set(this.key, tab)
-      if (this.tabs.size > 3) this.forget(this.tabs.keys().next().value!)
-      tab.layout(this.bounds)
-    }
-    return this.current
+  private open(key: string, address?: string) {
+    const previous = this.tabs.get(key)
+    if (previous) return previous
+    const tab: ProjectTab = new ProjectTab(this.win, projectAddress, projectResource, (event) => {
+      if (tab === this.current) this.publish(event)
+      else if (this.tabs.get(key) === tab) refreshAccess()
+    })
+    if (address) tab.share(address)
+    this.tabs.set(key, tab)
+    this.dismissed.delete(key)
+    tab.layout(this.key === key ? this.bounds : undefined)
+    this.trim()
+    return tab
+  }
+
+  private trim() {
+    // Shared pages belong to WebQA, irrespective of which previews the user recently visited.
+    const slots = this.current && !this.current.shared ? 2 : 3
+    const idle = [...this.tabs].filter(([key, tab]) => key !== this.key && !tab.shared)
+    for (const [key] of idle.slice(0, -slots)) this.forget(key)
   }
 
   private forget(key: string) {
     const tab = this.tabs.get(key)
     if (!tab) return
     this.tabs.delete(key)
-    if (this.current === tab) this.current = undefined
     tab.dispose()
     this.dismissed.set(key, this.lastRun.get(tab))
     if (this.dismissed.size > 48) this.dismissed.delete(this.dismissed.keys().next().value!)
@@ -126,11 +145,10 @@ export class ProjectBrowserHost {
 
   private suspend() {
     const tab = this.current
-    this.current = undefined
     this.key = this.binding = ""
     this.bounds = undefined
     tab?.hide()
-    for (const refresh of accessListeners) refresh()
+    refreshAccess()
   }
 
   async command(binding: string, command: BrowserCommand) {
@@ -149,12 +167,15 @@ export class ProjectBrowserHost {
       this.suspend()
       this.binding = binding
       this.key = pageKey(scope)
-      this.current = this.tabs.get(this.key)
-      if (this.current) {
+      this.recent.delete(this.key)
+      this.recent.add(this.key)
+      if (this.recent.size > 48) this.recent.delete(this.recent.values().next().value!)
+      const tab = this.current
+      if (tab) {
         this.tabs.delete(this.key)
-        this.tabs.set(this.key, this.current)
+        this.tabs.set(this.key, tab)
       }
-      this.publish()
+      this.publish({ reveal: !!tab && !this.collapsed.has(tab) })
       return
     }
     if (!this.key || binding !== this.binding) return
@@ -164,14 +185,13 @@ export class ProjectBrowserHost {
         return this.suspend()
       case "bounds":
         this.bounds = command.bounds
+        if (tab && this.bounds) this.collapsed.delete(tab)
         tab?.layout(this.bounds)
         return
       case "navigate": {
         const url = localPage(command.url, true)
         if (!url || !projectAddress(url.href)) throw Error("Not a local project address")
-        const target = this.open()
-        target.release()
-        this.dismissed.delete(this.key)
+        const target = this.open(this.key)
         this.publish()
         await target.navigate(url.href)
         return
@@ -182,6 +202,7 @@ export class ProjectBrowserHost {
         return
       case "hide":
         this.bounds = undefined
+        if (tab) this.collapsed.add(tab)
         tab?.hide()
         this.publish()
         return
@@ -190,11 +211,11 @@ export class ProjectBrowserHost {
     switch (command.action) {
       case "share":
         if (command.enabled !== true) tab.release()
-        else if (tab.visible) tab.shared = true
+        else tab.share()
+        this.trim()
         this.publish()
         return
       case "viewport":
-        tab.release()
         return tab.size(command.width, command.height)
       case "popout":
         return tab.popout()
@@ -208,54 +229,55 @@ export class ProjectBrowserHost {
     }
   }
 
-  active(key: string) {
-    return !!this.binding && this.key === key
-  }
-  owns(key: string) {
-    return this.tabs.has(key) || this.dismissed.has(key)
-  }
-
-  hasPage(key: string) {
-    return this.tabs.has(key)
-  }
-  clearDismissal(key: string) {
-    this.dismissed.delete(key)
-  }
-
-  target(request: PageRequest, address?: string) {
-    if (!this.active(pageKey(request))) return
-    const previous = this.current
-    // Only a newly opened page may wait for the renderer to mount it.
-    if (previous && !previous.visible) return
-    if (!previous) {
-      if (!address || !projectAddress(address) || this.dismissed.get(this.key) === request.run) return
-      this.open().shared = true
+  static resolve(request: PageRequest, options: { address?: string; independent?: boolean; fresh?: boolean }) {
+    const key = pageKey(request)
+    const hosts = [...windows.values()]
+    const open = hosts.some((host) => host.tabs.has(key))
+    if (!open) {
+      const continuing = !options.address && !options.independent
+      if (hosts.some((host) => host.dismissed.has(key) && (continuing || host.dismissed.get(key) === request.run)))
+        throw Error("The project page was closed. Do not replay previous actions.")
+      if (options.independent) {
+        for (const host of hosts) host.dismissed.delete(key)
+        return
+      }
     }
-    if (this.current) this.lastRun.set(this.current, request.run)
-    if (!previous) this.publish({ reveal: true })
-    return this.current
+    let candidates = hosts.filter((host) => host.matches(key))
+    // A first goto can arrive after switching away. Never guess between windows.
+    if (!candidates.length && options.address) candidates = hosts.filter((host) => host.recent.has(key))
+    if (candidates.length > 1)
+      throw Error("This session is open in multiple workbenches. Close the duplicate before sharing.")
+    return candidates[0]?.target(request, options.address, options.fresh)
+  }
+
+  target(request: PageRequest, address?: string, fresh = false) {
+    const key = pageKey(request)
+    const previous = this.tabs.get(key)
+    if (!previous && (!address || !projectAddress(address) || !this.recent.has(key))) return
+    // newpage gets a clean storage partition. Never replace a page under manual or concurrent control.
+    if (previous && fresh) {
+      previous.assertControl()
+      address ??= previous.sharedOrigin
+      this.tabs.delete(key)
+      previous.dispose()
+    }
+    const tab = this.open(key, address)
+    this.lastRun.set(tab, request.run)
+    if (tab !== previous) {
+      if (previous && this.collapsed.has(previous)) this.collapsed.add(tab)
+      if (this.key === key) this.publish({ reveal: !this.collapsed.has(tab) })
+      else refreshAccess()
+    }
+    return tab
   }
 
   dispose() {
     this.suspend()
     for (const tab of this.tabs.values()) tab.dispose()
     this.tabs.clear()
+    this.recent.clear()
+    refreshAccess()
   }
 }
 
-export function projectTarget(request: PageRequest, address?: string, independent = false) {
-  const key = pageKey(request)
-  const hosts = [...windows.values()]
-  const candidates = hosts.filter((host) => host.active(key))
-  if (independent && !hosts.some((host) => host.hasPage(key))) {
-    for (const host of hosts) host.clearDismissal(key)
-    return
-  }
-  // There is no window identity on a sidecar tool invocation. Never guess between two owners.
-  if (candidates.length > 1)
-    throw Error("This session is open in multiple workbenches. Close the duplicate before sharing.")
-  const target = candidates[0]?.target(request, address)
-  if (!target && hosts.some((host) => host.owns(key)))
-    throw Error("The project page is hidden or closed. Restore the preview and check its sharing state. Do not replay.")
-  return target
-}
+export const projectTarget = ProjectBrowserHost.resolve

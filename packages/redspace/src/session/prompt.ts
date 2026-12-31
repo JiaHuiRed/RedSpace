@@ -2969,7 +2969,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             ? projectNotice({ directory: stepSettings.session.directory, sessionID })
             : undefined
           if (page) log.info("webqa.access", {
-            sessionID, step, version: 1, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
+            sessionID, step, version: 2, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
           })
           const requestTail: ModelMessage[] = [
             ...(settingsNotice ? [{ role: "user" as const, content: settingsNotice }] : []),
