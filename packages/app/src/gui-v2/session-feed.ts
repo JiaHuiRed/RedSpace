@@ -926,10 +926,12 @@ export function createSessionFeed(
       if (!active() || isAbortError(error)) return
       // 一条消息读取失败时取消同批仍在途的读取，不能把迟到结果写入下一轮。
       controller.abort()
-      if (!hasSnapshot) setState("status", "error")
-      else if (!catchUpQueued && attempt < CATCH_UP_RETRY_MS.length && retryableRead(error)) {
+      // Retry the watermark and snapshot together. A fresh connection already queued a read.
+      if (catchUpQueued) return
+      const budget = hasSnapshot ? CATCH_UP_RETRY_MS.length : 1
+      if (attempt < budget && retryableRead(error)) {
         catchUpTimer = setTimeout(() => requestCatchUp(attempt + 1), CATCH_UP_RETRY_MS[attempt])
-      }
+      } else if (!hasSnapshot) setState("status", "error")
     } finally {
       catchUpRun = undefined
       if (catchUpQueued) {

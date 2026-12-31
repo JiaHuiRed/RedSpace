@@ -2137,6 +2137,11 @@ export function SessionReader(props: SessionReaderProps) {
       }
     }
   }
+  // Keep a connection free for the transcript. An explicit slash command can still load immediately.
+  createEffect(() => {
+    if (commandRead || (feed.status === "loading" && !action.prefix.startsWith("/"))) return
+    void loadCommands()
+  })
   const direct = createMemo(() => action.literal ? undefined : composerIntent(action.prefix, commandList()))
   createEffect(() => {
     if (!running()) setAction("queued", false)
@@ -2529,7 +2534,6 @@ export function SessionReader(props: SessionReaderProps) {
     }
     document.fonts?.addEventListener?.("loadingdone", remeasure)
     onCleanup(() => document.fonts?.removeEventListener?.("loadingdone", remeasure))
-    void loadCommands()
     rowWindow.observe(() => {
       if (stick) scheduleFollow()
       else scheduleWindow()

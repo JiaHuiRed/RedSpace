@@ -1877,6 +1877,30 @@ describe("createSessionFeed", () => {
     harness.dispose()
   })
 
+  test("a transient first watermark failure recovers automatically without reading an unverified page", async () => {
+    let reads = 0
+    vi.useFakeTimers()
+    const harness = setup({
+      changes: () => {
+        if (!reads++) throw new Error("unavailable", { cause: { status: 503 } })
+        return { latest: 1, oldest: 0, cursor: 1, changes: [], hasMore: false, reset: false }
+      },
+      messages: async () => page(historyOf(1)),
+    })
+    try {
+      await settleMicrotasks()
+      expect(harness.feed.status).toBe("loading")
+      expect(harness.calls.messages).toHaveLength(0)
+      vi.advanceTimersByTime(500)
+      await settleMicrotasks()
+      expect(harness.feed.status).toBe("ready")
+      expect(harness.calls.messages).toHaveLength(1)
+    } finally {
+      harness.dispose()
+      vi.useRealTimers()
+    }
+  })
+
   test("retries the watermark/snapshot after the first catch-up fails", async () => {
     const journal = createJournal(2)
     let fail = true

@@ -635,6 +635,38 @@ test("cache hit and expanded counters follow the session ledger, even without a 
   }
 })
 
+test("an open capsule and first connection wait for the transcript before loading optional details", async () => {
+  const [status, setStatus] = createSignal<"loading" | "ready">("loading")
+  const reads: string[] = []
+  let connected!: () => void
+  const feed = {
+    rows: [], get status() { return status() },
+    subscribe: () => () => {},
+    subscribeConnected: (fn: () => void) => { connected = fn; return () => {} },
+  }
+  const fake = client({
+    session: {
+      children: async () => { reads.push("children"); return { data: [] } },
+      todo: async () => { reads.push("todo"); return { data: [] } },
+      goal: async () => { reads.push("goal"); return { data: undefined } },
+    },
+  })
+  const view = mount(() => (
+    <ReaderCapsules client={fake} directory={directory} sessionID={sessionID} feed={feed} session={session()} />
+  ))
+  try {
+    openCapsules(view.root)
+    connected()
+    expect(reads).toEqual([])
+    setStatus("ready")
+    await waitFor(() => reads.length >= 3, "optional detail reads")
+    expect(reads.sort()).toEqual(["children", "goal", "todo"])
+  } finally {
+    view.dispose()
+    view.root.remove()
+  }
+})
+
 test("capsules report unknown subagents instead of presenting a session-only total", async () => {
   const fake = client({
     session: {
