@@ -24,7 +24,7 @@ audio.write("data", 36)
 audio.writeUInt32LE(audio.length - 44, 40)
 const wav = `data:audio/wav;base64,${audio.toString("base64")}`
 
-async function open(page: Page, mode: "chat" | "code", original?: "new" | "existing" | "dock") {
+async function open(page: Page, mode: "chat" | "code", original?: "new" | "existing" | "dock", busy = false) {
   const session = {
     ...fixture.sessions[0]!,
     mode,
@@ -165,6 +165,8 @@ async function open(page: Page, mode: "chat" | "code", original?: "new" | "exist
       })
     },
   )
+  if (busy) await page.route((url) => url.pathname === "/session/status", (route) =>
+    route.fulfill({ json: { [sessionID]: { type: "busy" } } }))
   const owner = mode === "code" ? fixture.project.id : profile.id
   const hash = original === "dock" ? `code/${fixture.project.id}/${fixture.targetID}`
     : `${mode}/${owner}/${original === "new" ? "new" : sessionID}`
@@ -351,6 +353,31 @@ test("an existing shortcut wins over the new mic default and remapping takes eff
   await expect(page.locator(voice)).toHaveAttribute("data-phase", "recording")
   await page.locator('[data-action="voice-finish"]').click()
   await expect(page.locator(voice + " textarea")).toHaveValue(heard)
+  expect(host.prompts).toHaveLength(0)
+})
+
+test("busy dictation restores only corrected text to the original reader, without sending", async ({ page }) => {
+  const host = await open(page, "code", undefined, true)
+  const draft = page.locator('main [data-slot="draft"]')
+  await draft.fill("typed")
+  await expect(page.locator('[data-action="send-timing"]')).toBeVisible()
+  await page.locator(mic).click()
+  await page.locator('[data-action="voice-finish"]').click()
+  const edit = page.locator(voice + " textarea")
+  await edit.fill("corrected")
+  const go = (id: string) => page.evaluate((hash) => { location.hash = hash }, `#code/${fixture.project.id}/${id}`)
+  await go(fixture.targetID)
+  await expect(edit).toHaveCount(0)
+  await go(fixture.sourceID)
+  await expect(edit).toHaveValue("corrected")
+  await expect(page.locator('[data-action="voice-send-audio"]')).toHaveCount(0)
+  await page.locator('[data-action="voice-send"]').click()
+  await expect(draft).toHaveValue("typed\ncorrected")
+  await go(fixture.targetID)
+  await expect(draft).toHaveValue("")
+  await go(fixture.sourceID)
+  await expect(draft).toHaveValue("typed\ncorrected")
+  await expect(edit).toHaveCount(0)
   expect(host.prompts).toHaveLength(0)
 })
 

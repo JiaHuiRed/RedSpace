@@ -14,6 +14,7 @@ export function windowDrafts<T>(limit = 32) {
     if (!drafts) clients.set(client, drafts = new Map())
     return {
       read: () => drafts.get(key),
+      clearClient: () => drafts.clear(),
       write(value?: T) {
         drafts.delete(key)
         if (value === undefined) return

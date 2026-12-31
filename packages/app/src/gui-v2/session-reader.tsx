@@ -2814,14 +2814,17 @@ export function SessionReader(props: SessionReaderProps) {
     sessionID: voiceDraft ? "daily-draft" : liveSessionID!,
     title: () => latestSession()?.title || props.companionName || t("reader.startChat"),
     audioModel,
-    insertDraft: voiceDraft ? (text) => {
+    scope: { client: props.client, key: draftKey },
+    busy: running,
+    draftOnly: !!voiceDraft,
+    insertDraft: (text) => {
       if (!draftElement || !clipboardAvailable() || imeComposing(draftElement)) return false
       const before = draftElement.value
       replaceDraft([before, text].filter(Boolean).join("\n"), before)
       flushDraft()
       return true
-    } : undefined,
-    blocked: () => sending() || running() || stopping() || !!unconfirmed() || !!revertPoint() || !!pendingRoute() ||
+    },
+    blocked: () => sending() || stopping() || !!unconfirmed() || !!revertPoint() || !!pendingRoute() ||
       (!!liveSessionID && feed.status !== "ready") || !!feed.preview,
     async send(text, audio) {
       if (audio && (audio.consent.aborted || audioModel()?.route !== audio.route)) return
