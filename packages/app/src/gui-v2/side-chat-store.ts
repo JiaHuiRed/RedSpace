@@ -2,7 +2,8 @@ import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { batch, onCleanup } from "solid-js"
 import { createStore, unwrap } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
-import { SSE_MAX_RETRY_ATTEMPTS } from "./session-event-source"
+import { onIdentityChanged } from "./account-change"
+import { SSE_MAX_RETRY_ATTEMPTS, type WorkspaceEventSource } from "./session-event-source"
 import { readDraftValue, writeDraftValue } from "./draft-storage"
 import type { ModelSelection } from "./session-model"
 
@@ -138,11 +139,58 @@ function history(messages: SideTurn[]) {
   return pairs
 }
 
+// Only in-flight discussions outlive a reader. The shell owns cancellation, not the route.
+export type BackgroundReply = { started: number; model?: string; stop(): void }
+const live = new WeakMap<OpencodeClient, {
+  active: Map<string, ReturnType<typeof discussion>>
+  refresh(): void
+}>()
+
+export function stopSideChats(client: OpencodeClient, sessionID?: string) {
+  const pool = live.get(client)
+  if (!pool) return
+  for (const chat of pool.active.values()) if (!sessionID || chat.sessionID === sessionID) chat.stopAll()
+}
+
+export function watchSideChats(
+  client: OpencodeClient, source: WorkspaceEventSource, publish: (running: BackgroundReply[]) => void,
+) {
+  const active = new Map<string, ReturnType<typeof discussion>>()
+  live.set(client, { active, refresh: () => publish([...active.values()].flatMap((chat) => chat.background())) })
+  const leave = () => stopSideChats(client)
+  const identity = onIdentityChanged(leave)
+  const unsubscribe = source.listenGlobal((event) => {
+    if (event.type === "session.deleted") stopSideChats(client, event.properties.sessionID)
+    if (event.type === "session.updated" && event.properties.info.time?.archived != null) stopSideChats(client, event.properties.info.id)
+  }, () => {})
+  window.addEventListener("pagehide", leave)
+  onCleanup(() => {
+    unsubscribe()
+    identity()
+    window.removeEventListener("pagehide", leave)
+    leave()
+    live.delete(client)
+  })
+}
+
+export function modelLocked(thread: SideThread) {
+  return thread.messages.some((turn) => turn.status !== "error" || !!turn.answer)
+}
+
 export type SideChat = ReturnType<typeof createSideChat>
 
 export function createSideChat(config: Config) {
-  const { client, directory, mode, serverKey, sessionID, companionID, soul } = config
+  const { client, directory, mode, serverKey, sessionID } = config
   const key = `RedSpace.gui-v2.side-chat.v1:${JSON.stringify([serverKey, pathKey(directory), mode, sessionID])}`
+  const session = live.get(client)?.active.get(key) ?? discussion(key, config)
+  session.attach(config)
+  onCleanup(() => session.detach(config))
+  return session.store
+}
+
+function discussion(key: string, initial: Config) {
+  const { client, directory, mode, sessionID, companionID, soul } = initial
+  let owner: Config | undefined
   const [state, set] = createStore({ ...read(key), visible: false, history: false, saved: true })
   const requests = new Map<string, AbortController>()
   const active = () => state.threads.find((thread) => thread.id === state.current)
@@ -152,7 +200,6 @@ export function createSideChat(config: Config) {
     return thread.context
   }
   let timer: ReturnType<typeof setTimeout> | undefined
-  let disposed = false
 
   function save() {
     clearTimeout(timer)
@@ -179,7 +226,7 @@ export function createSideChat(config: Config) {
 
   function edit(value: Partial<SideThread>, beforeSend = false) {
     const thread = active()
-    if (!thread || (beforeSend && thread.messages.length)) return
+    if (!thread || (beforeSend && ("model" in value ? modelLocked(thread) : thread.messages.length))) return
     if (!thread.messages.length) {
       const draft = value.draft ?? thread.draft
       const selection = "selection" in value ? value.selection : thread.selection
@@ -191,18 +238,18 @@ export function createSideChat(config: Config) {
   }
 
   function create(selection?: string) {
-    if (!canCreate()) return false
+    if (!owner || !canCreate()) return false
     const thread: SideThread = {
       id: crypto.randomUUID(),
       title: text(selection?.trim(), 80),
       updated: Date.now(),
       archived: false,
       unread: false,
-      model: model(config.model()),
-      variant: config.variant?.(),
+      model: model(owner.model()),
+      variant: owner.variant?.(),
       soul: mode === "code" ? soul : undefined,
       companionID: mode === "chat" ? companionID : undefined,
-      context: text(config.context(), CONTEXT_LIMIT),
+      context: text(owner.context(), CONTEXT_LIMIT),
       includeContext: true,
       draft: "",
       selection: text(selection, SIDE_TEXT_LIMIT) || undefined,
@@ -247,6 +294,8 @@ export function createSideChat(config: Config) {
 
   function finish(thread: SideThread, status: SideTurn["status"], error?: string) {
     requests.delete(thread.id)
+    if (!requests.size) live.get(client)?.active.delete(key)
+    if (!owner) live.get(client)?.refresh()
     batch(() => {
       set("threads", (t) => t.id === thread.id, "messages", thread.messages.length - 1, { status, error })
       patch(thread.id, {
@@ -283,7 +332,7 @@ export function createSideChat(config: Config) {
 
   async function send(retry = false) {
     const thread = active()
-    if (disposed || !thread?.model || requests.has(thread.id)) return
+    if (!owner || !thread?.model || requests.has(thread.id)) return
     const { id, model, messages } = thread
     const last = messages.at(-1)
     if (retry && last?.status !== "error" && last?.status !== "stopped") return
@@ -295,6 +344,7 @@ export function createSideChat(config: Config) {
     const controller = new AbortController()
     const { signal } = controller
     requests.set(id, controller)
+    live.get(client)?.active.set(key, session)
     const previous = (retry ? messages.slice(0, -1) : messages).slice(1 - TURN_LIMIT)
     const payload = {
       sessionID,
@@ -357,15 +407,11 @@ export function createSideChat(config: Config) {
     }
   }
 
-  if (typeof window !== "undefined") window.addEventListener("pagehide", flush)
-  onCleanup(() => {
-    disposed = true
-    if (typeof window !== "undefined") window.removeEventListener("pagehide", flush)
+  function stopAll() {
     for (const id of requests.keys()) stop(id)
-    flush()
-  })
+  }
 
-  return {
+  const store = {
     directory,
     open,
     hide,
@@ -395,4 +441,31 @@ export function createSideChat(config: Config) {
     retry: () => send(true),
     stop,
   }
+  const session = {
+    sessionID, store, stopAll,
+    background(): BackgroundReply[] {
+      if (owner) return []
+      return [...requests].map(([id, controller]) => {
+        const thread = state.threads.find((thread) => thread.id === id)!
+        return {
+          started: thread.updated, model: thread.model?.modelID,
+          stop: () => { if (requests.get(id) === controller) stop(id) },
+        }
+      })
+    },
+    attach(config: Config) {
+      owner = config
+      if (requests.size) live.get(client)?.refresh()
+      window.addEventListener("pagehide", flush)
+    },
+    detach(config: Config) {
+      if (owner !== config) return
+      owner = undefined
+      window.removeEventListener("pagehide", flush)
+      hide()
+      if (!live.has(client)) stopAll()
+      else if (requests.size) live.get(client)?.refresh()
+    },
+  }
+  return session
 }

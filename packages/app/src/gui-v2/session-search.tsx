@@ -152,7 +152,7 @@ export function SessionSearch(props: SessionSearchProps) {
   const [input, setInput] = createSignal(cached?.input ?? "")
   const [state, setState] = createSignal<SearchState | undefined>(cached?.state)
   const [history, setHistory] = createSignal<Array<string | undefined>>(cached?.history ?? [])
-  const [running, setRunning] = createSignal(false)
+  const [running, setRunning] = createSignal<string>()
   const [locating, setLocating] = createSignal<string>()
   const [locateError, setLocateError] = createSignal<string>()
   const panelID = `session-search-${createUniqueId()}`
@@ -198,7 +198,7 @@ export function SessionSearch(props: SessionSearchProps) {
     setState(undefined)
     setHistory([])
     pageStart = undefined
-    setRunning(false)
+    setRunning(undefined)
     setLocateError(undefined)
     scrollTo(0)
   }
@@ -219,7 +219,7 @@ export function SessionSearch(props: SessionSearchProps) {
         setState(entry?.state)
         setHistory(entry?.history ?? [])
         pageStart = entry?.start
-        setRunning(false)
+        setRunning(undefined)
         setLocateError(undefined)
         scrollTo(entry?.scrollTop ?? 0)
       },
@@ -237,7 +237,8 @@ export function SessionSearch(props: SessionSearchProps) {
   async function runSearch(page?: { start?: string; history: CachedSearch["history"] }) {
     if (collapsible() && !open()) return
     const q = page ? state()?.q : input().trim()
-    if (!q || running()) return
+    if (!q || (page && running()) || running() === q) return
+    queryAbort?.abort()
     if (!page && state()?.q === q && !state()?.error && state()?.hits.length) {
       resultsEl?.querySelector<HTMLElement>("[data-slot=session-search-hit]")?.focus()
       return
@@ -253,7 +254,7 @@ export function SessionSearch(props: SessionSearchProps) {
     }
     const controller = new AbortController()
     queryAbort = controller
-    setRunning(true)
+    setRunning(q)
     try {
       const { data } = await props.client.session.query(
         { sessionID: props.sessionID, directory: props.directory, q, cursor: page?.start, limit: "20" },
@@ -279,7 +280,7 @@ export function SessionSearch(props: SessionSearchProps) {
     } finally {
       if (queryAbort === controller) {
         queryAbort = undefined
-        setRunning(false)
+        setRunning(undefined)
       }
     }
   }
@@ -335,7 +336,7 @@ export function SessionSearch(props: SessionSearchProps) {
     setOpen(true)
     if (request.query?.trim()) {
       queryAbort?.abort()
-      setRunning(false)
+      setRunning(undefined)
       setInput(request.query.slice(0, 256))
       if (!request.fill) void runSearch()
     }
@@ -454,7 +455,7 @@ export function SessionSearch(props: SessionSearchProps) {
               class="gui-v2-button session-search-submit"
               data-slot="search-run"
               data-action="search-session"
-              disabled={running() || !input().trim()}
+              disabled={!input().trim() || running() === input().trim()}
             >
               {running() ? searchText("searching") : searchText("action")}
             </button>
@@ -532,7 +533,7 @@ export function SessionSearch(props: SessionSearchProps) {
                             data-message-id={hit.messageID}
                             data-part-id={hit.partID}
                             data-locating={active() ? "true" : undefined}
-                            disabled={running()}
+                            disabled={!!running()}
                             aria-busy={active() ? "true" : undefined}
                             onClick={() => void locate(hit)}
                           >
@@ -563,7 +564,7 @@ export function SessionSearch(props: SessionSearchProps) {
                       class="gui-v2-button session-search-page"
                       data-action="search-page-prev"
                       aria-label={searchText("prev")}
-                      disabled={history().length === 0 || running()}
+                      disabled={history().length === 0 || !!running()}
                       onClick={() => void previousPage()}
                     >
                       ‹
@@ -574,7 +575,7 @@ export function SessionSearch(props: SessionSearchProps) {
                         class="gui-v2-button session-search-page"
                         data-slot="search-more"
                         data-action="search-more"
-                        disabled={running()}
+                        disabled={!!running()}
                         onClick={() => void searchMore()}
                       >
                         {searchText("more")}

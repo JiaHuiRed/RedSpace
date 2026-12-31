@@ -12,7 +12,7 @@ import {
   isMediaReferenceMime,
   mediaReferenceKind,
 } from "@redcode-ai/core/util/media-reference"
-import { readDraftValue, writeDraftValue } from "./draft-storage"
+import { readDraftValue, windowDrafts, writeDraftValue } from "./draft-storage"
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_PROMPT_ATTACHMENTS,
@@ -49,6 +49,7 @@ export type ComposerFilesOptions = {
   directory: string
   workspace?: string
   storageKey: string
+  draftKey?: string
   writeAttachment?: WriteAttachment
   client?: OpencodeClient
   localDocumentReferences?: () => boolean
@@ -337,7 +338,32 @@ function pickFailure(current: FailureReason | undefined, next: FailureReason) {
   return FAILURE_PRIORITY.indexOf(current) <= FAILURE_PRIORITY.indexOf(next) ? current : next
 }
 
+// Keep only in-flight selections. A hidden reader may finish its read but cannot write
+// to draft storage. A different client, worktree or replaced draft never adopts it.
+const pendingSelections = windowDrafts<{
+  state: ReturnType<typeof fileState>
+  text: string
+  files: string
+}>(8)
+
 export function createComposerFiles(options: ComposerFilesOptions) {
+  const { client, draftKey, directory, workspace, storageKey } = options
+  const pending = client && draftKey ? pendingSelections(client, JSON.stringify([directory, workspace, storageKey])) : undefined
+  const previous = pending?.read()
+  pending?.write()
+  const restore = previous && previous.files === readDraftValue(storageKey) && previous.text === readDraftValue(draftKey!)
+  if (previous && !restore) previous.state.dispose()
+  const state = restore ? previous.state : fileState(options)
+  if (restore) state.resume(options)
+  if (getOwner()) onCleanup(() => {
+    if (!pending || !state.busy()) return state.dispose()
+    state.suspend()
+    pending.write({ state, text: readDraftValue(draftKey!), files: readDraftValue(storageKey) })
+  })
+  return state
+}
+
+function fileState(options: ComposerFilesOptions) {
   const [files, setFiles] = createSignal<readonly ComposerFile[]>(restore(options))
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
@@ -349,6 +375,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   let active = 0
   let pending: PendingBudget = { inlineBytes: 0, archiveBytes: 0, count: 0 }
   let disposed = false
+  let suspended = false
 
   // 预算检查与预占必须在同一段同步代码里：粘贴和拖放会并发调用 add，
   // 中间隔一个 await 就会让两个入口各自读到同一份未占用额度。
@@ -376,7 +403,7 @@ export function createComposerFiles(options: ComposerFilesOptions) {
   // 列表与存储一起落地：persist 返回无法恢复的件数，界面据此报刷新会丢的部分。
   function commit(next: readonly ComposerFile[]) {
     setFiles(next)
-    setUnsaved(persist(options.storageKey, next))
+    if (!suspended) setUnsaved(persist(options.storageKey, next))
   }
 
   const localDocuments = () => !!options.writeAttachment && !!options.localDocumentReferences?.()
@@ -584,8 +611,20 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     resetPending()
   }
 
-  // 组件卸载即失效旧 generation；无 owner 的场景（测试/缓存实例）由调用方显式 dispose()。
-  if (getOwner()) onCleanup(dispose)
+
+  function suspend() {
+    suspended = true
+    // 不把旧阅读器的模型、工作区等响应式闭包留在缓存中。
+    const documents = localDocuments()
+    const code = localMedia()
+    options = { ...options, localDocumentReferences: () => documents, code: () => code, codexVideoModel: undefined }
+  }
+
+  function resume(current: ComposerFilesOptions) {
+    options = current
+    suspended = false
+    setUnsaved(persist(options.storageKey, files()))
+  }
 
   return {
     files,
@@ -605,6 +644,8 @@ export function createComposerFiles(options: ComposerFilesOptions) {
     replace,
     readImage,
     dispose,
+    suspend,
+    resume,
   }
 }
 

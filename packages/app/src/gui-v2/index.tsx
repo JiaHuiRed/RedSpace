@@ -1,7 +1,8 @@
 import { openReminders } from "./reminder-receipt"
 import { dailyHandoff } from "./daily-handoff"
 import { WorkspaceCommands } from "./workspace-commands"
-import { createSideDock, SideInbox, SideDock, SideDockPanel } from "./side-dock"
+import { watchSideChats, type BackgroundReply } from "./side-chat-store"
+import { BackgroundSideChats, createSideDock, SideInbox, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { responseStatus } from "./session-error"
@@ -960,11 +961,13 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   }
   const pet = props.desktopPet && createWorkspacePet(props.desktopPet, eventSource, currentReader)
   const readerActivity = pet ?? createReaderActivity(currentReader)
+  const [backgroundChats, setBackgroundChats] = createSignal<BackgroundReply[]>([])
   const [islandApprovals, setIslandApprovals] = createSignal<IslandApproval[]>([])
   const [islandReply, setIslandReply] = createSignal<Pick<Session, "title"> & { href: string; sessionID: string }>()
   createEffect(
     on([client, eventSource], ([sdk, source]) => {
       if (!sdk || !source) return
+      watchSideChats(sdk, source, setBackgroundChats)
       onCleanup(
         subscribeTaskNotifications(
           sdk,
@@ -1328,6 +1331,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
             onUnauthorized={() => setList({ status: "unauthorized" })}
           />}</Show>
           <div class="gui-v2-header-end">
+            <BackgroundSideChats replies={backgroundChats()} />
             <Show when={hasDock()}>
               <div class="daily-toggle" data-open={dock.state.open}>
                 <Show when={dailyOwner()} keyed>

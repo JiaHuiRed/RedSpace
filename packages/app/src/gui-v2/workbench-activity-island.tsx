@@ -15,7 +15,7 @@ import { IslandCompanions, IslandPortrait, type IslandActivity } from "./island-
 import { Envelope, MailDialog } from "@/pet/post-office"
 import { ReaderActivityContext, useCompanionGuests } from "./workspace-pet"
 import { createV2Tooltip } from "./v2-tooltip"
-import { bindShortcut, prevSessionKey, nextSessionKey, prevUnreadKey, nextUnreadKey, isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
+import { bindShortcut, completionBlocksNavigation, prevSessionKey, nextSessionKey, prevUnreadKey, nextUnreadKey, isTypingKey, matchesWorkspaceShortcut, searchShortcut, shortcutAria, shortcutLabel, workspaceBinding } from "./workspace-shortcuts"
 import "./workbench-activity-island.css"
 
 const collections = ["working", "idle", "archived"] as const
@@ -73,7 +73,7 @@ export function ActivityIsland(props: {
   }>()
   function cycle(step: number, unread = false) {
     const model = props.sessions
-    if (!model || open() || document.querySelector('[data-slot="composer-completion"]')) return false
+    if (!model || open() || completionBlocksNavigation()) return false
     model.onBrowse()
     setVisit({ model, href: location.hash, step, unread })
   }

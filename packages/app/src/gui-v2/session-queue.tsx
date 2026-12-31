@@ -1,11 +1,12 @@
 import { isImeKey } from "@redcode-ai/ui/hooks"
 import { readCommentPart } from "@/utils/comment-note"
 import type { FilePart, Message, OpencodeClient, TextPart } from "@redcode-ai/sdk/v2/client"
-import { createEffect, createMemo, For, onCleanup, Show } from "solid-js"
+import { createMemo, For, onCleanup, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { projectT } from "./project-panel.strings"
 import type { SessionFeedRow } from "./session-feed"
 import { t } from "./strings"
+import { windowDrafts } from "./draft-storage"
 
 // The feed owns the transcript. Only unclaimed user messages in the loaded window are actionable.
 function waitingDelivery(info: Message) {
@@ -36,10 +37,12 @@ type QueueState = {
   // 服务端已确认不再等待的消息：事件回流前先摘掉，避免同一条被重复操作。
   gone: ReadonlySet<string>
   pending: { id: string; action: Action } | undefined
-  editing: { id: string; text: string } | undefined
+  editing: Record<string, string | undefined>
   error?: { id: string; message: string }
   notice?: string
 }
+
+const queueDrafts = windowDrafts<ReturnType<typeof createStore<QueueState>>>()
 
 export function SessionQueue(props: {
   client: OpencodeClient
@@ -50,15 +53,18 @@ export function SessionQueue(props: {
   onWithdrawn?: (messageID: string) => void
   focusDraft: () => void
 }) {
-  const [state, setState] = createStore<QueueState>({
+  const saved = queueDrafts(props.client, JSON.stringify([props.directory, props.sessionID]))
+  const store = saved.read() ?? createStore<QueueState>({
     gone: new Set(),
     pending: undefined,
-    editing: undefined,
+    editing: {},
   })
+  const [state, setState] = store
   let list: HTMLUListElement | undefined
   let disposed = false
   onCleanup(() => {
     disposed = true
+    saved.write(state.pending || Object.keys(state.editing).length ? store : undefined)
   })
 
   const waiting = createMemo(() => props.rows.filter((row) => waitingDelivery(row.info)))
@@ -97,12 +103,11 @@ export function SessionQueue(props: {
       const result = action === "withdraw"
         ? await props.client.session.cancelQueuedMessage(params, { throwOnError: false })
         : await props.client.session.editQueuedMessage({ ...params, text: text ?? "" }, { throwOnError: false })
-      if (disposed) return
       const status = result.response.status
       if (status === 404) {
         retire(id)
         // The session itself can be missing. Do not discard a recoverable local send on a 404.
-        setState("notice", t("reader.queue.gone"))
+        if (action === "withdraw") setState("notice", t("reader.queue.gone"))
         return
       }
       if (status === 409) {
@@ -114,32 +119,27 @@ export function SessionQueue(props: {
       if (result.error) throw result.error
       if (action === "edit") {
         // 新正文等 message.part.updated 回流；条目留在原处，不就地改写预览。
-        setState("editing", undefined)
+        setState("editing", id, undefined)
         return
       }
       retire(id)
-      if (action === "withdraw") props.onWithdrawn?.(id)
+      if (!disposed) props.onWithdrawn?.(id)
     } catch {
       // 网络或服务端失败时状态未知：条目原样保留，等事件回流或用户重试，不猜结果。
-      if (!disposed) setState("error", { id, message: t("reader.queue.failed") })
+      setState("error", { id, message: t("reader.queue.failed") })
     } finally {
-      if (!disposed) setState("pending", undefined)
+      setState("pending", undefined)
     }
   }
 
-  // 正在编辑的那条被服务端领走或从别处撤掉：未保存的文字只能作废，要说出来，不能悄悄消失。
-  createEffect(() => {
-    const editing = state.editing
-    if (!editing) return
-    if (items().some((item) => item.info.id === editing.id)) return
-    if (state.pending?.id === editing.id && state.pending.action === "edit") return
-    setState("editing", undefined)
-    setState("notice", t("reader.queue.gone"))
+  // 写入仍按会话串行。已被领走的消息只能取回修改稿，不能再提交。
+  const detached = createMemo(() => {
+    return Object.keys(state.editing).filter((id) => state.pending?.id !== id && !items().some((row) => row.info.id === id))
   })
 
   return (
     <>
-      <Show when={items().length > 0}>
+      <Show when={items().length || detached().length}>
         <ul class="session-reader-queue" data-slot="queue" aria-label={t("reader.queue.waiting")} ref={list}>
           <For each={items()}>
             {(row) => (
@@ -150,11 +150,23 @@ export function SessionQueue(props: {
                 onWithdraw={() => void run(row.info.id, "withdraw")}
                 onSave={(text) => void run(row.info.id, "edit", text)}
                 onStartEdit={(text) =>
-                  setState({ editing: { id: row.info.id, text }, notice: undefined, error: undefined })
+                  setState("editing", row.info.id, text)
                 }
-                onEditInput={(text) => setState("editing", "text", text)}
-                onCancelEdit={() => setState("editing", undefined)}
+                onEditInput={(text) => setState("editing", row.info.id, text)}
+                onCancelEdit={() => setState("editing", row.info.id, undefined)}
               />
+            )}
+          </For>
+          <For each={detached()}>
+            {(id) => (
+              <li class="session-reader-queue-item">
+                <span class="session-reader-queue-notice" data-slot="queue-notice" role="status">{t("reader.queue.gone")}</span>
+                <textarea class="session-reader-queue-editor" data-slot="queue-copy" rows={2} readOnly
+                  aria-label={t("reader.queue.gone")} value={state.editing[id]} onFocus={(e) => e.currentTarget.select()} />
+                <button type="button" class="gui-v2-button" onClick={() => setState("editing", id, undefined)}>
+                  {t("reader.queue.cancel")}
+                </button>
+              </li>
             )}
           </For>
         </ul>
@@ -182,10 +194,9 @@ function QueueItem(props: {
 }) {
   const id = props.row.info.id
   const editable = createMemo(() => queuedTextPart(props.row))
-  const editing = () => props.state.editing?.id === id
-  const text = () => props.state.editing?.text ?? ""
+  const editing = () => props.state.editing[id] !== undefined
+  const text = () => props.state.editing[id] ?? ""
   const stateLabel = () => t(waitingDelivery(props.row.info) === "queued" ? "reader.queue" : "reader.queue.next")
-  // 任一队列命令在途时整组禁用：服务端按会话串行处理队列，连点没有意义。
   const locked = () => !!props.state.pending
   const updating = () => props.state.pending?.id === id
   const error = () => props.state.error?.id === id && props.state.error.message
@@ -219,9 +230,9 @@ function QueueItem(props: {
                 class="gui-v2-button"
                 data-action="queue-edit"
                 disabled={!editable()}
-                aria-disabled={locked() || undefined}
+                aria-disabled={updating() || undefined}
                 data-v2-tooltip={editable() ? undefined : t("reader.queue.textOnly")}
-                onClick={() => !locked() && editable() && props.onStartEdit(editable()!.text)}
+                onClick={() => !updating() && editable() && props.onStartEdit(editable()!.text)}
               >
                 {t("reader.queue.edit")}
               </button>
@@ -244,7 +255,7 @@ function QueueItem(props: {
           rows={2}
           aria-label={t("reader.queue.edit")}
           value={text()}
-          readOnly={locked()}
+          readOnly={updating()}
           ref={(el) => {
             queueMicrotask(() => el.isConnected && el.focus({ preventScroll: true }))
             onCleanup(() => props.handoff(item))
@@ -254,13 +265,13 @@ function QueueItem(props: {
             // 队列编辑不触发工作区快捷键；Escape 放弃修改，Ctrl/Cmd+Enter 保存。
             event.stopPropagation()
             // 组词中的按键只属于输入法：Enter 确认候选词，Escape 取消候选。
-            if (locked() || isImeKey(event)) return
+            if (updating() || isImeKey(event)) return
             if (event.key === "Escape") {
               event.preventDefault()
               props.onCancelEdit()
             } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
               event.preventDefault()
-              if (text().trim()) props.onSave(text())
+              if (!locked() && text().trim()) props.onSave(text())
             }
           }}
         />
@@ -286,8 +297,8 @@ function QueueItem(props: {
             type="button"
             class="gui-v2-button"
             data-action="queue-cancel"
-            aria-disabled={locked() || undefined}
-            onClick={() => !locked() && props.onCancelEdit()}
+            aria-disabled={updating() || undefined}
+            onClick={() => !updating() && props.onCancelEdit()}
           >
             {t("reader.queue.cancel")}
           </button>

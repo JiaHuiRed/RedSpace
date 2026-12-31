@@ -18,7 +18,7 @@ import { createStore } from "solid-js/store"
 import { chatAvatarKey } from "@/utils/soul-avatar"
 import { SessionSoul, type SessionSoulSummary } from "./session-soul"
 import { SessionModelPicker } from "./session-model"
-import { SIDE_TEXT_LIMIT, type SideChat, type SideThread, type SideTurn } from "./side-chat-store"
+import { modelLocked, SIDE_TEXT_LIMIT, type SideChat, type SideThread, type SideTurn } from "./side-chat-store"
 import { sideChatError, sideChatT as t } from "./side-chat.strings"
 import { matchesSendShortcut, shortcutAria, workspaceSendBinding } from "./workspace-shortcuts"
 import "./side-chat.css"
@@ -259,7 +259,7 @@ function Settings(props: PanelProps & { thread: SideThread }) {
   }
   return (
     <>
-      <div class="side-chat-choices" data-v2-tooltip={locked() ? t("locked") : undefined}>
+      <div class="side-chat-choices" data-v2-tooltip={modelLocked(thread) ? t("locked") : undefined}>
         <div>
           <span>{t(props.mode === "chat" ? "companion" : "soul")}</span>
           <SessionSoul
@@ -286,7 +286,7 @@ function Settings(props: PanelProps & { thread: SideThread }) {
             initialVariant={thread.variant}
             sideChat={{
               get locked() {
-                return locked()
+                return modelLocked(thread)
               },
               placeholder: t("choose"),
               search: t("search"),

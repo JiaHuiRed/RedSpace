@@ -8,12 +8,15 @@ test("Office games run locally and a new story only sends its own pages to the t
 }, info) => {
   await mockRedCodeServer(page, { ...fixture, pageMessages })
   const prompts: string[] = []
+  let finish!: () => void
+  const third = new Promise<void>((resolve) => { finish = resolve })
   await page.route(
     (url) => url.pathname === "/experimental/generate",
     async (r) => {
       const body = r.request().postDataJSON()
       expect(Object.keys(body)).toEqual(["prompt"])
       prompts.push(body.prompt)
+      if (prompts.length === 3) await third
       await r.fulfill({ json: { text: "江面起雾了。\n> 等船\n> 回去\n@ 纸船留在岸上" } })
     },
   )
@@ -92,7 +95,17 @@ test("Office games run locally and a new story only sends its own pages to the t
   expect(prompts[1]).not.toContain("江遥")
   await draft.fill("我把外套借给了摆渡人")
   await lounge.getByText("续写", { exact: true }).click()
+  await expect.poll(() => prompts.length).toBe(3)
+  await lounge.getByText("上一页", { exact: true }).click()
+  await expect(lounge.getByText("停止", { exact: true })).toBeEnabled()
+  await expect(choices).toHaveCount(0)
+  await expect(lounge.getByText("清空故事")).toHaveCount(0)
+  finish()
+  await expect(lounge.getByText("新一页已写好")).toBeVisible()
+  await expect(lounge.getByText("第 1 页")).toBeVisible()
+  await lounge.getByText("回到最新").click()
   await expect(lounge.getByText("第 3 页")).toBeVisible()
+  expect(prompts).toHaveLength(3)
   expect(prompts[2]).toContain("我把外套借给了摆渡人")
   await lounge.getByText("本地短篇", { exact: true }).click()
   await expect(local).toHaveValue("不送去模型的片尾词")

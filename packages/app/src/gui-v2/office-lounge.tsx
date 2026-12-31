@@ -185,9 +185,17 @@ export function OfficeLounge(props: { play: Play; name: string; onClose: () => v
 
 function Reader(props: { book: Book; generate?: Generate }) {
   const [book, setBook] = createStore(props.book)
-  const [ui, setUI] = createStore({ pending: false, error: "", discard: false, previous: 0 })
+  const [ui, setUI] = createStore({ pending: false, error: "", discard: false, page: undefined as number | undefined, updated: false })
+  // A saved index stays on the same chapter when a response appends another page.
+  const page = () => ui.page ?? book.chapters.length - 1
+  const reading = () => ui.page !== undefined
+  function turnTo(index: number) {
+    const earlier = index < book.chapters.length - 1
+    setUI({ page: earlier ? index : undefined, updated: earlier && ui.updated })
+    top()
+  }
   const current = createMemo(() =>
-    book.custom ? (book.chapters.at(-1 - ui.previous) ?? openingPage) : shortStory(book.path),
+    book.custom ? (book.chapters[page()] ?? openingPage) : shortStory(book.path),
   )
   const draftKey = () => (book.custom ? "draft" : "shortDraft")
   const draft = () => book[draftKey()]
@@ -209,7 +217,7 @@ function Reader(props: { book: Book; generate?: Generate }) {
   }
 
   async function advance(value: Choice) {
-    if (ui.pending || ui.previous || ui.discard || !current().choices.length) return
+    if (ui.pending || reading() || ui.discard || !current().choices.length) return
     const choice = typeof value === "string" ? value.trim() : value
     if (choice === "") return
     if (!book.custom) {
@@ -229,7 +237,8 @@ function Reader(props: { book: Book; generate?: Generate }) {
       const chapter = text && !signal.aborted && readChapter(action, text)
       if (!chapter) throw new Error()
       setBook({ chapters: [...book.chapters, chapter], draft: "" })
-      top()
+      if (reading()) setUI("updated", true)
+      else top()
     } catch {
       if (!turn.signal.aborted) setUI("error", "没能写出这一页。请检查默认模型或连接，上一页还在。")
     } finally {
@@ -251,12 +260,12 @@ function Reader(props: { book: Book; generate?: Generate }) {
     <div class="studio-reader">
       <div class="studio-tools">
         <strong>{book.custom ? "即兴故事" : "开门以前"}</strong>
-        <span>第 {book.custom ? book.chapters.length - ui.previous || 1 : book.path.length + 1} 页</span>
+        <span>第 {book.custom ? page() + 1 || 1 : book.path.length + 1} 页</span>
         <Show when={props.generate}>
           <button
             disabled={ui.pending}
             onClick={() => {
-              setUI({ error: "", discard: false, previous: 0 })
+              setUI({ error: "", discard: false, page: undefined, updated: false })
               setBook("custom", !book.custom)
               top()
             }}
@@ -270,38 +279,24 @@ function Reader(props: { book: Book; generate?: Generate }) {
       </article>
       <Show when={book.custom && book.chapters.length > 1}>
         <div class="studio-tools">
-          <button
-            disabled={ui.discard || ui.pending || ui.previous === book.chapters.length - 1}
-            onClick={() => {
-              setUI("previous", ui.previous + 1)
-              top()
-            }}
-          >
+          <button disabled={ui.discard || page() === 0} onClick={() => turnTo(page() - 1)}>
             上一页
           </button>
-          <Show when={ui.previous}>
-            <button
-              onClick={() => {
-                setUI("previous", ui.previous - 1)
-                top()
-              }}
-            >
-              下一页
-            </button>
-            <Show when={ui.previous > 1}>
-              <button
-                onClick={() => {
-                  setUI("previous", 0)
-                  top()
-                }}
-              >
-                回到最新
-              </button>
+          <Show when={reading()}>
+            <button onClick={() => turnTo(page() + 1)}>下一页</button>
+            <Show when={page() < book.chapters.length - 2}>
+              <button onClick={() => turnTo(book.chapters.length - 1)}>回到最新</button>
             </Show>
+            <Show when={ui.pending}>
+              <span role="status">正在续写…</span>
+              <button type="button" onClick={stop}>停止</button>
+            </Show>
+            <Show when={ui.updated}><span role="status">新一页已写好</span></Show>
           </Show>
         </div>
       </Show>
-      <Show when={!ui.previous}>
+      <Show when={ui.error}><span role="alert">{ui.error}</span></Show>
+      <Show when={!reading()}>
         <Show when={current().choices.length}>
           <div class="studio-choices">
             <For each={current().choices}>
@@ -341,9 +336,6 @@ function Reader(props: { book: Book; generate?: Generate }) {
               </button>
             </Show>
           </form>
-          <Show when={ui.error}>
-            <span role="alert">{ui.error}</span>
-          </Show>
         </Show>
         <div class="studio-tools">
           <Show

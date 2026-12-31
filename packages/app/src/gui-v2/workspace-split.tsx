@@ -60,6 +60,7 @@ type FilePane = {
   line?: number
   column?: number
   expectedLine?: string
+  position?: { top: number; page: number }
   absolute?: string
 }
 type BackTarget = FilePane | { kind: "review"; restore: () => void; previous?: Pane }
@@ -173,7 +174,7 @@ export function WorkspaceSplit(props: {
     props.preserve(() => {
       setBack(history)
       setReading(false)
-      setPane(value)
+      setPane(value?.kind === "file" && !value.position ? { ...value, position: { top: 0, page: 0 } } : value)
     })
   }
   const project = createProjectBrowser(
@@ -272,19 +273,32 @@ export function WorkspaceSplit(props: {
       },
     ),
   )
-  createEffect(
-    on(
-      [() => props.scope, () => props.client],
-      () => {
-        opener = undefined
-        setBack([])
-        // 子会话与 HTML 预览属于旧上下文，切 scope 就关；飞行记录仪按当前目录
-        // 自己重取，首页目标从空加载成具体值时不该把刚打开的面板关掉。
-        setPane((value) => (value?.kind === "flight" || value?.kind === "background" ? value : undefined))
-      },
-      { defer: true },
-    ),
-  )
+  // Keep locations, never file bodies, old DOM nodes or callbacks into an unmounted review.
+  const files = new Map<string, { file: FilePane; history: FilePane[] }>()
+  createEffect(on(
+    [() => props.scope, () => props.client, () => props.webQaTarget?.directory],
+    ([scope, client, directory], previous) => {
+      if (!previous) return
+      const [key, oldClient, oldDirectory] = previous
+      const file = activeFile()
+      if (client !== oldClient) files.clear()
+      else if (file && oldDirectory && pathKey(file.directory) === pathKey(oldDirectory)) {
+        const history = back().filter((entry): entry is FilePane =>
+          entry.kind === "file" && pathKey(entry.directory) === pathKey(oldDirectory))
+        files.set(key, { file, history })
+        if (files.size > 24) files.delete(files.keys().next().value!)
+      }
+      opener = undefined
+      setBack([])
+      if (activeFlight() || activeBackground()) return
+      const saved = directory && client ? files.get(scope) : undefined
+      files.delete(scope)
+      if (saved && directory && pathKey(saved.file.directory) === pathKey(directory)) {
+        setBack(saved.history)
+        setPane(saved.file)
+      } else setPane(undefined)
+    },
+  ))
 
   return (
     <WorkspaceInspector.Provider
@@ -452,7 +466,7 @@ export function WorkspaceSplit(props: {
                       <Icon name="close-small" />
                     </button>
                   </header>
-                  <WorkspaceFilePreview workspace={props.workspace} client={props.client!} directory={target.directory} path={target.path} line={target.line} expectedLine={target.expectedLine} />
+                  <WorkspaceFilePreview position={target.position} workspace={props.workspace} client={props.client!} directory={target.directory} path={target.path} line={target.line} expectedLine={target.expectedLine} />
                 </>
               )}
             </Show>

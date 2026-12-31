@@ -100,6 +100,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+export type ParkedDraft = Pick<StoredSend, "text" | "files" | "comments"> & { literal?: boolean }
+
+// Separate from receipt tracking. A parked message is never submitted or reconciled.
+export function readParkedDrafts(raw: string, directory: string): ParkedDraft[] {
+  try {
+    const data: unknown = JSON.parse(raw || "[]")
+    if (!Array.isArray(data)) return []
+    return data.flatMap((item) => {
+      if (!isRecord(item) || typeof item.text !== "string") return []
+      return [{
+        text: item.text,
+        files: readComposerFiles(item.files, directory),
+        comments: readReviewComments(item.comments),
+        literal: item.literal === true,
+      }]
+    })
+  } catch {
+    return []
+  }
+}
+
 export function readStoredSend(key: string, directory: string): StoredSend | undefined {
   try {
     const local = windowSend(key)
@@ -272,7 +293,7 @@ function localDraftKey(key: string): LocalDraftKey | undefined {
   ] as const) {
     if (!key.startsWith(prefix)) continue
     let raw = key.slice(prefix.length)
-    const suffix = kind === "text" && [":files", ":comments"].find((value) => raw.endsWith(value))
+    const suffix = kind === "text" && [":files", ":comments", ":parked"].find((value) => raw.endsWith(value))
     if (suffix) raw = raw.slice(0, -suffix.length)
     let value: unknown
     try {

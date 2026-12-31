@@ -97,13 +97,13 @@ export function SideSelection(props: {
     document.addEventListener("selectionchange", update)
     document.addEventListener("keydown", escape)
     window.addEventListener("scroll", reposition, true)
-    window.addEventListener("resize", clear)
+    window.addEventListener("resize", reposition)
     onCleanup(() => {
       document.removeEventListener("selectionchange", update)
       document.removeEventListener("keydown", escape)
       window.removeEventListener("scroll", reposition, true)
       cancelAnimationFrame(frame)
-      window.removeEventListener("resize", clear)
+      window.removeEventListener("resize", reposition)
     })
   })
   return (

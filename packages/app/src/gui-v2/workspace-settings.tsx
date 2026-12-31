@@ -18,13 +18,13 @@ import {
   workspaceSettingsActions,
 } from "./workspace-settings-state"
 import { setWorkspaceAssistantResolver, setWorkspaceProfile, workspaceProfile } from "./workspace-settings-profile"
-import { ModelsSection, ProvidersSection } from "./workspace-settings-providers"
+import { ModelsSection, ProvidersSection, type NewProviderDraft } from "./workspace-settings-providers"
 import { t } from "./strings"
 import { createV2Tooltip } from "./v2-tooltip"
 import { SettingsCode } from "./workspace-settings-code"
 import { SettingsComposer } from "./workspace-settings-composer"
 import { settingsCodeT } from "./workspace-settings-code.strings"
-import { SettingsStorage } from "./workspace-settings-storage"
+import { createStoragePreview, SettingsStorage } from "./workspace-settings-storage"
 import { storageT } from "./workspace-settings-storage.strings"
 import { SettingsService } from "./workspace-settings-service"
 import { settingsServiceT } from "./workspace-settings-service.strings"
@@ -423,6 +423,11 @@ function SettingsDialog(
 ) {
   const language = useLanguage()
   const pet = useContext(WorkspacePetContext)
+  // Section changes keep this dialog mounted. Closing it or changing clients drops both drafts.
+  const session = createMemo(() => {
+    const client = props.client
+    return { client, provider: {} as NewProviderDraft, storage: client && createStoragePreview(client) }
+  })
   const closeTip = createV2Tooltip({ label: () => language.t("common.close"), placement: "top" })
   const [query, setQuery] = createSignal("")
   let content!: HTMLElement
@@ -697,11 +702,14 @@ function SettingsDialog(
                 <AppearanceSection />
               </Match>
               <Match when={props.section === "providers"}>
-                <ProvidersSection
-                  client={props.client}
-                  connectIntent={props.connectIntent}
-                  onConnectHandled={props.onConnectHandled}
-                />
+                <Show when={session()} keyed>
+                  {(local) => <ProvidersSection
+                    client={local.client}
+                    draft={local.provider}
+                    connectIntent={props.connectIntent}
+                    onConnectHandled={props.onConnectHandled}
+                  />}
+                </Show>
               </Match>
               <Match when={props.section === "souls"}>
                 <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
@@ -727,8 +735,8 @@ function SettingsDialog(
                 </Show>
               </Match>
               <Match when={props.section === "storage"}>
-                <Show when={props.client} keyed fallback={<p role="status">{t("loading")}</p>}>
-                  {(client) => <SettingsStorage client={client} />}
+                <Show when={session().storage} keyed fallback={<p role="status">{t("loading")}</p>}>
+                  {(preview) => <SettingsStorage preview={preview} />}
                 </Show>
               </Match>
               <Match when={props.section === "service"}>

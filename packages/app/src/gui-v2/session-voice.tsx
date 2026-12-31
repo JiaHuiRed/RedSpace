@@ -2,6 +2,7 @@ import { createEffect, onCleanup, Show } from "solid-js"
 import type { Part } from "@redcode-ai/sdk/v2/client"
 import { createStore } from "solid-js/store"
 import type { VoiceBridge, VoicePhase, VoiceResult } from "./desktop-bridge"
+import { windowDrafts } from "./draft-storage"
 import { onIdentityChanged } from "./account-change"
 import { guiV2Locale } from "./strings"
 import { bindAccessoryShortcut, shortcutAria, shortcutTooltip, voiceShortcut, workspaceBinding } from "./workspace-shortcuts"
@@ -109,7 +110,12 @@ export function spokenReply(text: string) {
 type Recipient = { name: string; route: string }
 export type VoiceRecording = { wav: string; route: string; consent: AbortSignal }
 
+const transcripts = windowDrafts<string>()
+
 export function createSessionVoice(input: {
+  scope?: { client: object; key: string }
+  busy?: () => boolean
+  draftOnly?: boolean
   bridge: VoiceBridge
   enabled: () => boolean
   blocked: () => boolean
@@ -120,7 +126,14 @@ export function createSessionVoice(input: {
   send: (text: string, audio?: VoiceRecording) => Promise<string | undefined>
   reply: (messageID: string) => string | undefined
 }) {
-  const [ui, set] = createStore({ phase: "idle" as State, draft: "", wav: "", read: true, message: "" })
+  const saved = input.scope && transcripts(input.scope.client, input.scope.key)
+  const draft = saved?.read() ?? ""
+  saved?.write()
+  const [ui, set] = createStore({
+    phase: (draft ? "review" : "idle") as State, draft, edited: !!draft,
+    prepare: !!draft, wav: "", read: true, message: "",
+  })
+  const toDraft = () => input.draftOnly || ui.prepare
   let token = ""
   let recipient: Recipient | undefined
   let consent: AbortController | undefined
@@ -145,6 +158,7 @@ export function createSessionVoice(input: {
       window.speechSynthesis.cancel()
     }
     set("message", "")
+    set("edited", false)
     set("draft", "")
     set("phase", "idle")
   }
@@ -165,12 +179,18 @@ export function createSessionVoice(input: {
   }
   const detachPower = input.bridge.onSuspend?.(pause)
   window.addEventListener("offline", pause)
-  const detachIdentity = onIdentityChanged(close)
+  const detachIdentity = onIdentityChanged(() => {
+    saved?.clearClient()
+    close()
+  })
 
   // Losing OS focus (e.g. to Blender) is fine. A different RedSpace route invalidates even a late A → B → A result.
-  window.addEventListener("hashchange", close)
+  const leave = () => ui.phase === "review" && ui.edited ? dropAudio() : close()
+  window.addEventListener("hashchange", leave)
   onCleanup(() => {
-    window.removeEventListener("hashchange", close)
+    window.removeEventListener("hashchange", leave)
+    // Never keep audio, consent, unreviewed recognition or an in-flight send.
+    if (ui.phase === "review" && ui.edited && ui.draft.trim()) saved?.write(ui.draft)
     window.removeEventListener("offline", pause)
     detachIdentity()
     detachPower?.()
@@ -182,13 +202,21 @@ export function createSessionVoice(input: {
   createEffect(() => {
     if (input.audioModel?.() !== recipient) dropAudio()
   })
+  createEffect(() => {
+    // Starting a turn while the user is dictating must not change “add to draft” into “send”.
+    if (input.busy?.() && ["starting", "recording", "processing", "review"].includes(ui.phase)) {
+      set("prepare", true)
+      dropAudio()
+    }
+  })
 
   async function record() {
     if (!input.enabled() || input.blocked()) return
     close()
     const id = crypto.randomUUID()
     token = id
-    recipient = input.audioModel?.()
+    set("prepare", !!input.busy?.())
+    recipient = ui.prepare ? undefined : input.audioModel?.()
     set("phase", "starting")
     const progress = (phase: VoicePhase) => {
       if (id === token) set("phase", phase)
@@ -224,10 +252,11 @@ export function createSessionVoice(input: {
       consent = new AbortController()
       audio = { wav: ui.wav, route: recipient.route, consent: consent.signal }
     } else if (ui.phase !== "review" || !text) return
-    if (!original && input.insertDraft) {
-      if (input.insertDraft(text)) close()
+    if (!original && toDraft()) {
+      if (input.insertDraft?.(text)) close()
       return
     }
+    if (input.busy?.()) return
     // Sending the recording must not wait for Whisper or let its late result reopen the draft.
     const recording = token
     const id = crypto.randomUUID()
@@ -238,7 +267,7 @@ export function createSessionVoice(input: {
       set("wav", "")
       set("draft", "")
     } else dropAudio()
-    const read = !input.insertDraft && ui.read
+    const read = !toDraft() && ui.read
     // Chromium may populate its installed voices asynchronously on the first request.
     if (read) {
       try {
@@ -295,6 +324,7 @@ export function createSessionVoice(input: {
   const label = () => (ui.phase === "recording" ? (zh ? "结束录音" : "Finish recording") : copy.idle)
   const active = () => !!ui.wav || ["starting", "processing", "review", "sending", "waiting"].includes(ui.phase)
   const status = () => {
+    if (toDraft() && ui.phase === "review" && !ui.wav) return zh ? "转写文字可追加到输入框" : "Add the transcript to your draft"
     if (ui.wav && ui.phase === "review") return zh ? "修改文字不会改变原声" : "Text edits don't change the recording"
     if (ui.wav && (ui.phase === "empty" || ui.phase === "model")) return zh ? "未能转写，仍可发原声" : "No transcript. You can still send audio."
     return copy[ui.phase]
@@ -358,13 +388,13 @@ export function createSessionVoice(input: {
               maxLength={8192}
               value={ui.draft}
               readOnly={ui.phase !== "review"}
-              onInput={(e) => set("draft", e.currentTarget.value)}
+              onInput={(e) => set({ draft: e.currentTarget.value, edited: true })}
               onKeyDown={(e) => e.stopPropagation()}
             />
           </Show>
           <Show when={ui.phase === "review" || !!ui.wav}>
             <div class="session-voice-row">
-              <Show when={!input.insertDraft}><label>
+              <Show when={!toDraft()}><label>
                 <input type="checkbox" checked={ui.read} onChange={(e) => set("read", e.currentTarget.checked)} />
                 {zh ? "本机朗读短回复" : "Read a short reply locally"}
               </label></Show>
@@ -377,7 +407,7 @@ export function createSessionVoice(input: {
                     disabled={!ui.draft.trim() || input.blocked()}
                     onClick={() => void confirm()}
                   >
-                    {input.insertDraft ? (zh ? "放入草稿" : "Add to draft") : zh ? (ui.wav ? "只发文字" : "只发送这句话") : "Send text only"}
+                    {toDraft() ? (zh ? "放入草稿" : "Add to draft") : zh ? (ui.wav ? "只发文字" : "只发送这句话") : "Send text only"}
                   </button>
                 </Show>
                 <Show when={ui.wav}>

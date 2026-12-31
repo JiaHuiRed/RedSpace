@@ -231,12 +231,16 @@ const navigationKeys = new Set<Shortcut>([
   prevSessionKey, nextSessionKey, prevUnreadKey, nextUnreadKey, prevProjectKey, nextProjectKey, newDraftKey, switchTabKey,
 ])
 
+export function completionBlocksNavigation() {
+  return !!document.querySelector('[data-slot="composer-completion"]:not([data-passive])')
+}
+
 function localNavigation(target: EventTarget | null) {
   if (!(target instanceof Element)) return false
   if (target.closest('#daily-dock, .side-chat, [data-composing], [data-component="session-search"], [data-slot="terminal"]')) return true
   if (target.closest('input, select, textarea, [contenteditable="true"], [role="combobox"]') &&
       !target.matches('textarea[data-slot="draft"]')) return true
-  return !!document.querySelector('[data-slot="composer-completion"]')
+  return completionBlocksNavigation()
 }
 
 export function matchesWorkspaceShortcut(shortcut: Shortcut, event: KeyboardEvent, keys?: ReturnType<typeof parseKeybind>) {

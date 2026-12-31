@@ -312,6 +312,39 @@ test("unmount cancels the old generation and never clears the new draft's storag
   expect(reopened.files()).toEqual(winner)
 })
 
+test("pending selections follow only their own unchanged draft and do not repeat the write", async () => {
+  const client = {} as OpencodeClient
+  const draftKey = storageKey + ":text"
+  const gate = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  let writes = 0
+  const options = { client, draftKey, directory, storageKey, writeAttachment: async (dir: string, name: string) => {
+    writes++
+    started.resolve()
+    await gate.promise
+    return dir + "/.attachments/" + name
+  } }
+  const mount = () => createRoot((close) => ({ close, tray: createComposerFiles(options) }))
+  const first = mount()
+  const adding = first.tray.add([file("kept.png", "image/png")])
+  await started.promise
+  first.close()
+  gate.resolve()
+  await adding
+  expect(localStorage.getItem(storageKey)).toBeNull()
+  const second = mount()
+  expect(second.tray.files().map((item) => item.filename)).toEqual(["kept.png"])
+  expect(writes).toBe(1)
+  const next = second.tray.add([file("late.png", "image/png")])
+  second.close()
+  localStorage.setItem(draftKey, "different draft")
+  await next
+  const last = mount()
+  expect(last.tray.files().map((item) => item.filename)).toEqual(["kept.png"])
+  last.close()
+  localStorage.removeItem(draftKey)
+})
+
 test("dispose cancels later work but keeps the persisted draft", async () => {
   const fake = fakeWriter()
   const store = createComposerFiles({ directory, storageKey, writeAttachment: fake.writeAttachment })

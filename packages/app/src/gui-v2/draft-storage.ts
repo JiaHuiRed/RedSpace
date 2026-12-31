@@ -6,6 +6,25 @@ type WindowSend = { send: StoredSend; length: number; previous?: string; replace
 type WindowValue = { value: string; previous?: string }
 const volatileDrafts = new Map<string, WindowValue | WindowSend>()
 
+// 窗口内恢复编辑状态，跟随服务端客户端释放。只保留最近使用的非空草稿，不写入磁盘。
+export function windowDrafts<T>(limit = 32) {
+  const clients = new WeakMap<object, Map<string, T>>()
+  return (client: object, key: string) => {
+    let drafts = clients.get(client)
+    if (!drafts) clients.set(client, drafts = new Map())
+    return {
+      read: () => drafts.get(key),
+      clearClient: () => drafts.clear(),
+      write(value?: T) {
+        drafts.delete(key)
+        if (value === undefined) return
+        drafts.set(key, value)
+        if (drafts.size > limit) drafts.delete(drafts.keys().next().value!)
+      },
+    }
+  }
+}
+
 function diskValue(key: string) {
   try {
     return localStorage.getItem(key) ?? ""

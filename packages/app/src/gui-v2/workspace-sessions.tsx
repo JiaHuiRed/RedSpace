@@ -149,6 +149,7 @@ export function WorkspaceSessions(props: {
   onSessionTitle?: (id: string, title: string) => void
 }) {
   const sessionTabDock = useContext(SessionTabDock)
+  const companionName = () => props.mode === "chat" ? props.owner.title : undefined
   const avatar = createCompanionAvatar(() => props.mode === "chat" && props.sessionID
     ? { client: props.client, companionID: props.owner.id, soulID: props.owner.detail }
     : undefined)
@@ -680,7 +681,7 @@ export function WorkspaceSessions(props: {
                   directory={directory}
                   homeContext={props.homeContext}
                   companionAvatar={avatar()}
-                  companionName={props.mode === "chat" ? props.owner.title : undefined}
+                  companionName={companionName()}
                   registerHandoff={props.registerHandoff}
                   writeAttachment={props.writeAttachment}
                   draft={{
@@ -727,7 +728,7 @@ export function WorkspaceSessions(props: {
                   location.hash = workspaceHref(props.mode, owner, session.id)
                 }}
                 companionAvatar={avatar()}
-                companionName={props.mode === "chat" ? props.owner.title : undefined}
+                companionName={companionName()}
                 desktop={props.desktop}
                 registerHandoff={props.registerHandoff}
                 agent={row.agent}

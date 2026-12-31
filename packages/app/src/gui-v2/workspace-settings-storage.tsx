@@ -72,15 +72,47 @@ function status(p: GlobalAttachmentProgress) {
   }
 }
 
-export function SettingsStorage(props: { client: OpencodeClient }) {
-  const api = props.client.global
+// The server holds one preview token per database for five minutes. No polling or disk reads.
+export function createStoragePreview(client: OpencodeClient) {
+  const api = client.global
+  const [current, setCurrent] = createSignal<GlobalAttachmentProgress>()
+  let deadline = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function expire() {
+    const value = current()
+    if (value?.phase === "ready") setCurrent({ ...value, phase: "expired", token: "" })
+  }
+  function hold(value?: GlobalAttachmentProgress) {
+    clearTimeout(timer)
+    setCurrent(value)
+    if (value) {
+      deadline = Date.now() + 5 * 60_000
+      timer = setTimeout(expire, 5 * 60_000)
+    }
+  }
+  onCleanup(() => {
+    clearTimeout(timer)
+    const token = current()?.token
+    if (token) void api.storageAttachments({ globalAttachmentInput: { action: "cancel", token } }).catch(() => {})
+  })
+  function check() {
+    if (Date.now() >= deadline) expire()
+  }
+  return { client, current, hold, check }
+}
+
+export function SettingsStorage(props: { preview: ReturnType<typeof createStoragePreview> }) {
+  const preview = props.preview
+  const api = preview.client.global
+  preview.check()
   const [stats, { refetch }] = createResource(async () => {
     const { data } = await api.storage({ throwOnError: true })
     if (typeof data?.fileBytes !== "number" || typeof data?.storedBytes !== "number")
       throw new Error("Storage unavailable")
     return data
   })
-  const [result, setResult] = createSignal<GlobalAttachmentProgress>()
+  const [progress, setResult] = createSignal<GlobalAttachmentProgress>()
+  const result = () => preview.current() ?? progress()
   const [busy, setBusy] = createSignal(false)
   const [stopping, setStopping] = createSignal(false)
   const [failed, setFailed] = createSignal(false)
@@ -97,17 +129,17 @@ export function SettingsStorage(props: { client: OpencodeClient }) {
   // schedule another batch or apply the preview in the background.
   onCleanup(() => {
     disposed = true
-    const token = result()?.token
-    if (token && !busy()) void request("cancel", token).catch(() => {})
   })
 
   async function run(action: "scan" | "apply") {
+    preview.check()
     if (busy() || (action === "apply" && !ready())) return
     const token = action === "apply" ? result()?.token : undefined
     setBusy(true)
     setFailed(false)
     setStopping(false)
     setResult(undefined)
+    preview.hold()
     try {
       let response = await request(action, token)
       while (true) {
@@ -116,7 +148,8 @@ export function SettingsStorage(props: { client: OpencodeClient }) {
           if (!disposed) setResult(response)
           break
         }
-        setResult(response)
+        if (response.phase === "ready") preview.hold(response)
+        else setResult(response)
         if (response.phase !== "scanning" && response.phase !== "applying") break
         response = await request("continue", response.token)
       }

@@ -316,6 +316,31 @@ test("a failed new search drops stale hits; a failed page keeps hits and can ret
   }
 })
 
+test("an explicit new search supersedes the pending query without resubmitting duplicates", async () => {
+  calls.length = 0
+  const view = mount(() => (
+    <SessionSearch client={client()} directory={directory} sessionID="ses_a" onLocate={async () => true} />
+  ))
+  try {
+    type(view.root, "first")
+    submit(view.root)
+    submit(view.root)
+    expect(calls).toHaveLength(1)
+    type(view.root, "second")
+    expect(calls).toHaveLength(1)
+    submit(view.root)
+    expect(calls[0]!.options?.signal?.aborted).toBe(true)
+    calls[1]!.resolve({ data: { results: [hit("b", "second result")], scannedParts: 1 } })
+    await flush()
+    calls[0]!.resolve({ data: { results: [hit("a", "first result")], scannedParts: 1 } })
+    await flush()
+    expect(view.root.textContent).toContain("second result")
+    expect(view.root.textContent).not.toContain("first result")
+  } finally {
+    view.dispose()
+  }
+})
+
 test("a late response from the previous session never lands, and switching back restores its own scope", async () => {
   calls.length = 0
   const fake = client()
