@@ -719,10 +719,11 @@ describe("session HttpApi", () => {
       `${messages}?limit=20&view=display&attachments=reference`,
       { headers },
     )
+    const [all] = yield* requestJson<MessageV2.WithParts[]>(`${messages}?view=display&attachments=reference`, { headers })
     const single = yield* requestJson<MessageV2.WithParts>(`${item}?view=display&attachments=reference`, { headers })
     const full = yield* requestJson<MessageV2.WithParts>(item, { headers })
     const getTool = (message: MessageV2.WithParts) => message.parts.find((part) => part.id === tool.id)
-    for (const record of [history!, single]) {
+    for (const record of [history!, all!, single]) {
       expect(record.info).toMatchObject({ summary: { diffs: [{ ...diff, patch: "" }] } })
       expect(getTool(record)).toMatchObject({
         state: { attachments: [{ url: "redcode-attachment:0" }, { url: "redcode-attachment:1" }] },

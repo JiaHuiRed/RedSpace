@@ -631,7 +631,7 @@ export interface Interface {
    * 接线前把整条历史物化为显式指针（幂等，只写变更行）。
    */
   readonly appendMessage: <T extends MessageV2.Info>(msg: T) => Effect.Effect<T>
-  readonly messages: (input: { sessionID: SessionID; limit?: number }) => Effect.Effect<MessageV2.WithParts[], NotFound>
+  readonly messages: (input: { sessionID: SessionID; limit?: number; attachments?: "reference" }) => Effect.Effect<MessageV2.WithParts[], NotFound>
   readonly children: (parentID: SessionID) => Effect.Effect<Info[]>
   readonly remove: (sessionID: SessionID) => Effect.Effect<void, NotFound>
   readonly updateMessage: <T extends MessageV2.Info>(msg: T) => Effect.Effect<T>
@@ -1475,14 +1475,14 @@ export const layer: Layer.Layer<
         //   detach 链，revert.cleanup 与 branch.select 共同维持）使平面读天然等于可见
         //   路径——岛的时序后缀被 page 的 detached WHERE 排除，limit 返回的尾段就是
         //   当前分支的尾段。messages-pagination 套件有判别性用例钉住。
-        return (yield* MessageV2.page({ sessionID: input.sessionID, limit: input.limit })).items
+        return (yield* MessageV2.page({ sessionID: input.sessionID, limit: input.limit, attachments: input.attachments })).items
       }
 
       const size = 50
       const result = [] as MessageV2.WithParts[]
       let before: string | undefined
       while (true) {
-        const page = yield* MessageV2.page({ sessionID: input.sessionID, limit: size, before })
+        const page = yield* MessageV2.page({ sessionID: input.sessionID, limit: size, before, attachments: input.attachments })
         if (page.items.length === 0) break
         for (let i = page.items.length - 1; i >= 0; i--) {
           const item = page.items[i]
