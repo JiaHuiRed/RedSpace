@@ -64,6 +64,28 @@ export function CompanionCreate(props: {
 
 type PortraitOwner = { client?: OpencodeClient; companionID: string; soulID?: string }
 
+// The rail, title and chat mount independently. Share only the imported image,
+// never the companion's private profile or the editor's fresh detail read.
+type AvatarRead = { soul?: string; expires: number; src: Promise<string | undefined> }
+const avatars = new WeakMap<OpencodeClient, Map<string, AvatarRead>>()
+
+function importedAvatar(client: OpencodeClient, id: string, soul?: string) {
+  const cache = avatars.get(client) ?? new Map<string, AvatarRead>()
+  avatars.set(client, cache)
+  const previous = cache.get(id)
+  if (previous && previous.soul === soul && previous.expires > Date.now()) return previous.src
+  cache.delete(id)
+  if (cache.size >= 16) cache.delete(cache.keys().next().value!)
+  const src = client.companion.get({ id }, { throwOnError: true })
+    .then(({ data }) => data?.avatar)
+    .catch(() => {
+      if (cache.get(id)?.src === src) cache.delete(id)
+      return undefined
+    })
+  cache.set(id, { soul, expires: Date.now() + 30_000, src })
+  return src
+}
+
 export function createCompanionAvatar(owner: () => PortraitOwner | undefined) {
   const local = () => {
     const profile = owner()
@@ -79,16 +101,21 @@ export function createCompanionAvatar(owner: () => PortraitOwner | undefined) {
   const [imported] = createResource(
     () => {
       const profile = owner()
-      return !local() && profile?.client && { client: profile.client, id: profile.companionID }
+      if (!profile?.client) return
+      if (local()) {
+        avatars.get(profile.client)?.delete(profile.companionID)
+        return
+      }
+      return { client: profile.client, id: profile.companionID, soul: profile.soulID }
     },
-    async ({ client, id }) => {
-      const result = await client.companion.get({ id }, { throwOnError: true }).catch(() => undefined)
-      return { id, src: result?.data?.avatar }
-    },
+    async ({ client, id, soul }) => ({ client, id, src: await importedAvatar(client, id, soul) }),
   )
   // An avatar can be inside a live reader or an opening menu. Show its initial
   // while loading instead of suspending and detaching the whole composer.
-  return () => local() || (imported.state === "ready" && imported().id === owner()?.companionID ? imported().src : undefined)
+  return () => {
+    const image = imported.state === "ready" && imported()
+    return local() || (image && image.client === owner()?.client && image.id === owner()?.companionID ? image.src : undefined)
+  }
 }
 
 export function CompanionPortrait(props: { name: string; src?: string }) {

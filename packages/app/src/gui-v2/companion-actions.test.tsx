@@ -87,10 +87,10 @@ function mount(client: OpencodeClient) {
   return root
 }
 
-function mountAvatar() {
+function mountAvatar(client?: OpencodeClient) {
   const root = document.createElement("div")
   document.body.append(root)
-  cleanups.push(render(() => <CompanionAvatar companionID={companionID} soulID={soulID} name="Chat" />, root))
+  cleanups.push(render(() => <CompanionAvatar client={client} companionID={companionID} soulID={soulID} name="Chat" />, root))
   return root
 }
 
@@ -106,6 +106,31 @@ async function waitFor(assertion: () => boolean, label: string, timeout = 2000) 
   }
   throw new Error(`timed out: ${label}`)
 }
+
+test("avatar mounts share the image across navigation, with local and connection changes taking precedence", async () => {
+  const [local, setLocal] = createSignal("")
+  setWorkspaceAssistantResolver(() => ({ src: local(), name: "Chat" }))
+  let reads = 0
+  const client = (avatar: string) => ({
+    companion: { get: async () => { reads++; return { data: { avatar } } } },
+  }) as unknown as OpencodeClient
+  const first = client("first.png")
+  const src = (root: HTMLElement) => root.querySelector("img")?.getAttribute("src")
+  const a = mountAvatar(first)
+  const b = mountAvatar(first)
+  await waitFor(() => src(a) === "first.png" && src(b) === src(a), "shared avatar")
+  const c = mountAvatar(first)
+  await waitFor(() => src(c) === src(a), "remounted avatar")
+  expect(reads).toBe(1)
+  const d = mountAvatar(client("other.png"))
+  await waitFor(() => src(d) === "other.png", "separate connection")
+  expect(reads).toBe(2)
+  setLocal("local.png")
+  expect(src(a)).toBe("local.png")
+  setLocal("")
+  await waitFor(() => src(a) === "first.png" && src(d) === "other.png", "fresh imported images")
+  expect(reads).toBe(4)
+})
 
 test("removing the avatar writes an explicit empty soul avatar", async () => {
   const calls: SoulAvatarCall[] = []
