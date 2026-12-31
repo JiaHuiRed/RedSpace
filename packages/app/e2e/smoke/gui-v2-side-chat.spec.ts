@@ -202,6 +202,7 @@ for (const mode of ["code", "chat"] as const) {
     await passage.dispatchEvent("pointerup")
     const ask = page.locator('[data-action="side-chat-selection"]')
     await expect(ask).toBeVisible()
+    await page.setViewportSize({ width: 1600, height: 980 })
     await draft.evaluate((el) => el.dispatchEvent(new Event("scroll")))
     await ask.click()
     await expect(panel.locator('[data-slot="side-chat-selection"]')).toHaveValue("stable identifier")
@@ -265,7 +266,7 @@ for (const mode of ["code", "chat"] as const) {
     }
     await action("quote").click()
     const quoted = mode === "chat" ? "> Reuse it on retries." : "> Keep one key.\n> Reuse it on retries."
-    await expect(draft).toHaveValue(`Existing draft\n\n${quoted}`)
+    await expect(draft).toHaveValue(`Existing draft\n\n${quoted}\n\n`)
     await expect(page.locator('[data-action="choose-model"]')).toContainText("Claude Opus 4.6")
     await expect(page.locator('[data-slot="attachment"]')).toContainText("private.png")
     await expect(page.locator('[data-slot="queue-item"]')).toContainText("Follow up with a diagram.")
@@ -310,11 +311,54 @@ for (const mode of ["code", "chat"] as const) {
     await expect(output).toHaveText(answer)
     await action("collapse").click()
     await expect(panel).toBeHidden()
-    await expect(draft).toHaveValue(`Existing draft\n\n${quoted}`)
+    await expect(draft).toHaveValue(`Existing draft\n\n${quoted}\n\n`)
     expect(requests).toHaveLength(1)
     expect(mutations).toEqual([])
   })
 }
+
+test("an in-flight side reply follows its session and first-turn failure allows a manual model change", async ({ page }) => {
+  const { requests, panel, action, send } = await open(page, "code")
+  const toggle = page.locator('[data-action="side-chat"]')
+  await toggle.click()
+  await send(question)
+  await expect.poll(() => requests.length).toBe(1)
+  const hash = new URL(page.url()).hash
+  await page.evaluate(() => { location.hash = "#home" })
+  await expect(toggle).toHaveCount(0)
+  const background = page.locator('[data-action="background-chats"]')
+  await expect(background).toHaveText("1")
+  await page.evaluate((target) => { location.hash = target }, hash)
+  await toggle.click()
+  await expect(action("stop")).toBeVisible()
+  await requests[0]!.fulfill({
+    contentType: "text/event-stream", headers: { "access-control-allow-origin": "*" },
+    body: 'data: {"type":"error","code":"model"}\n\n',
+  })
+  await expect(action("retry")).toBeVisible()
+  const picker = panel.locator('[data-slot="side-chat-model"]')
+  await picker.click()
+  await panel.locator('[data-model-id="swift"]').click()
+  expect(requests).toHaveLength(1)
+  await action("retry").click()
+  await expect.poll(() => requests.length).toBe(2)
+  expect(requests[1]!.request().postDataJSON()).toMatchObject({ question, model })
+  await reply(requests[1]!)
+  await expect(panel.locator('[data-slot="side-chat-answer"]')).toHaveText(answer)
+  await expect(picker).toHaveAttribute("aria-disabled", "true")
+  await expect(background).toHaveCount(0)
+  await send("Private follow-up")
+  await expect.poll(() => requests.length).toBe(3)
+  await page.evaluate(() => { location.hash = "#home" })
+  await background.click()
+  await expect(page.locator("body")).not.toContainText("Private follow-up")
+  await page.locator('[data-action="stop-background-chat"]').click()
+  await expect(background).toHaveCount(0)
+  await page.evaluate((target) => { location.hash = target }, hash)
+  await toggle.click()
+  await expect(action("retry")).toBeVisible()
+  expect(requests).toHaveLength(3)
+})
 
 test("side chat retries only on request and can stop separately from the main session", async ({ page }) => {
   const { requests, mutations, draft, panel, action, send } = await open(page, "code")

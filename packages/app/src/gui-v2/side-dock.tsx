@@ -5,7 +5,7 @@ import { createContext, createEffect, createMemo, createSignal, For, onCleanup, 
 import { createStore } from "solid-js/store"
 import { CompanionAvatar } from "./companion-actions"
 import type { WorkspaceEntry } from "./workspace-sessions"
-import { SIDE_TEXT_LIMIT, type SideChat } from "./side-chat-store"
+import { SIDE_TEXT_LIMIT, type BackgroundReply, type SideChat } from "./side-chat-store"
 import { sideChatT as t } from "./side-chat.strings"
 import { guiV2Locale } from "./strings"
 import "./side-dock.css"
@@ -47,6 +47,18 @@ export function createSideDock(
   }
 
   let last: { store: SideChat; id: string; recipient?: string } | undefined
+  // A narrow layout can hide a pane without changing the user's split preference.
+  let preferred: { store: SideChat; id: string } | undefined
+  function restoreSplit() {
+    const chat = store()
+    if (!state.open || !state.wide || state.split || !chat || preferred?.store !== chat) return
+    if (!chat.threads().some((thread) => thread.id === preferred?.id && !thread.archived)) {
+      preferred = undefined
+      return
+    }
+    if (chat.visible() || chat.open()) set("split", true)
+  }
+
   function resume() {
     const chat = store()
     const thread = chat?.active()
@@ -81,7 +93,10 @@ export function createSideDock(
         return false
       }
     } else if (!state.split && chat?.visible()) chat.hide()
-    preserve(() => set({ open: true, active: pane }))
+    preserve(() => {
+      set({ open: true, active: pane })
+      restoreSplit()
+    })
     return true
   }
 
@@ -92,8 +107,15 @@ export function createSideDock(
 
   function toggleSplit() {
     preserve(() => {
-      if (state.split) merge()
-      else if (state.wide && (store()?.visible() || store()?.open())) set("split", true)
+      const chat = store()
+      if (state.split) {
+        preferred = undefined
+        merge()
+      } else if (state.wide && chat && (chat.visible() || chat.open())) {
+        const thread = chat.active()
+        if (thread) preferred = { store: chat, id: thread.id }
+        set("split", true)
+      }
     })
   }
 
@@ -152,6 +174,7 @@ export function createSideDock(
     resize(width: number) {
       set({ wide: width >= 1180, narrow: width < 740 })
       if (!state.wide && state.split) merge()
+      else restoreSplit()
     },
     activate(pane: Pane) {
       if (state.split) set("active", pane)
@@ -175,6 +198,27 @@ export function createSideDock(
 }
 
 export const SideDock = createContext<ReturnType<typeof createSideDock>>()
+
+export function BackgroundSideChats(props: { replies: BackgroundReply[] }) {
+  const label = zh ? "后台侧聊" : "Background side chats"
+  let dialog!: HTMLDialogElement
+  return <Show when={props.replies.length}>
+    <button class="gui-v2-button" type="button" data-action="background-chats" aria-haspopup="dialog"
+      aria-label={label + " " + props.replies.length} onClick={() => dialog.showModal()}>
+      <Icon name="speech-bubble" size="small" /> {props.replies.length}
+    </button>
+    <dialog class="gui-v2-side-inbox" ref={dialog} aria-label={label}>
+      <header>{label} · {t("running")}
+        <button type="button" class="gui-v2-button" onClick={() => dialog.close()}>{zh ? "关闭" : "Close"}</button>
+      </header>
+      <For each={props.replies}>{(reply) => (
+        <button type="button" class="gui-v2-button" data-action="stop-background-chat" onClick={reply.stop}>
+          {new Date(reply.started).toLocaleTimeString()} · {reply.model} · {t("stop")}
+        </button>
+      )}</For>
+    </dialog>
+  </Show>
+}
 
 export function SideInbox(props: { dock: ReturnType<typeof createSideDock> }) {
   const store = props.dock.store

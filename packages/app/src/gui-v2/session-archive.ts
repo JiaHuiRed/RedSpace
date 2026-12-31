@@ -1,5 +1,7 @@
 import type { OpencodeClient, Session } from "@redcode-ai/sdk/v2/client"
 
+import { stopSideChats } from "./side-chat-store"
+
 export async function setSessionArchived(
   client: OpencodeClient,
   session: Session,
@@ -15,5 +17,6 @@ export async function setSessionArchived(
     },
     { signal, throwOnError: true },
   )
+  if (archived) stopSideChats(client, session.id)
   return data?.id === session.id ? data : { ...session, time: { ...session.time, archived: timestamp } }
 }
