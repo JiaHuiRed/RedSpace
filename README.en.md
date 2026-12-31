@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.4.5/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.4.6/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![License](https://badgen.net/badge/License/MIT/grey)](LICENSE)
 
@@ -56,7 +56,7 @@ Once you’ve decided what to change, switch to **RedMind** to make and verify t
 
 **Track usage and data sharing.** Inspect [context usage, cache hits, and costs](MANUAL.md#63-看懂上下文和花费) and set an automatic compaction threshold for each model. With a local server, sessions and settings stay on your computer. When you use a cloud model, the messages, code, and tool output in each request [go to the provider you choose](MANUAL.md#101-哪些内容会离开本机).
 
-There’s also room for a [companion](MANUAL.md#51-认识一位伙伴) alongside your workspace. You choose their name and personality. Each companion has a journal and long-term memories of their own. While the tests run, open [Side chat](MANUAL.md#24-在主会话旁侧聊) to pick up this morning’s conversation, even if you’ve switched projects.
+There’s also room for a [companion](MANUAL.md#51-认识一位伙伴) alongside your workspace. You choose their name and personality. Each companion has a journal and long-term memories of their own. While the tests run, open [Side chat](MANUAL.md#24-在主会话旁侧聊) to pick up this morning’s conversation, even if you’ve switched projects. In [RedMind](MANUAL.md#72-权限门控), your companion can look up release notes in another project you’ve worked on in Code without switching workspaces.
 
 ## Development and integrations
 

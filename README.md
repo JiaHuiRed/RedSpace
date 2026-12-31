@@ -2,7 +2,7 @@
 
 简体中文 · [English](README.en.md)
 
-[![版本](https://badgen.net/badge/版本/1.4.5/blue)](CHANGELOG.md)
+[![版本](https://badgen.net/badge/版本/1.4.6/blue)](CHANGELOG.md)
 [![平台](https://badgen.net/badge/平台/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![许可证](https://badgen.net/badge/许可证/MIT/grey)](LICENSE)
 
@@ -56,7 +56,7 @@ bun run dev:desktop
 
 **掌握模型用量和数据去向。** 你可以查看[上下文构成、缓存命中和花费](MANUAL.md#63-看懂上下文和花费)，也可以为不同模型分别设置自动压缩阈值。使用本机服务时，会话和配置保存在本机。使用云端模型时，请求中包含的对话、代码和工具输出会[发给所选提供商](MANUAL.md#101-哪些内容会离开本机)。
 
-工作台旁还给[日常伙伴](MANUAL.md#51-认识一位伙伴)留了个位置。名字和性格由你定，每位伙伴都有自己的日记和长期记忆。等测试的时候，打开[侧聊](MANUAL.md#24-在主会话旁侧聊)，换了项目也能接着聊早上没聊完的话题。
+工作台旁还给[日常伙伴](MANUAL.md#51-认识一位伙伴)留了个位置。名字和性格由你定，每位伙伴都有自己的日记和长期记忆。等测试的时候，打开[侧聊](MANUAL.md#24-在主会话旁侧聊)，换了项目也能接着聊早上没聊完的话题。用 [RedMind](MANUAL.md#72-权限门控) 时，伙伴还能帮你查阅之前用过的 Code 项目里的发布说明，不用切换工作区。
 
 ## 开发与扩展
 
