@@ -12,10 +12,84 @@ import { Truncate } from "../../src/tool/truncate"
 import { Tool } from "../../src/tool/tool"
 import { ContextReadTool, ContextSearchTool, ContextRestoreTool } from "../../src/tool/context"
 import * as Ledger from "../../src/session/context-compaction"
+import { testModel } from "../fixture/model"
+import { assistant, textPart, user } from "../fixture/session"
 
 const it = testEffect(Layer.mergeAll(
   Session.defaultLayer, CrossSpawnSpawner.defaultLayer, Agent.defaultLayer, Truncate.defaultLayer, Config.defaultLayer,
 ))
+
+it.instance("context_read requires a unique protected image source in the current session", () => Effect.gen(function* () {
+  const session = yield* Session.Service
+  const { id: sessionID } = yield* session.create({})
+  const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSgAB84BmnnKnxUAAAAASUVORK5CYII="
+  const source = yield* user(sessionID, "纠正：手动压缩并不表示接管。")
+  const add = (messageID: MessageID, url: string) => session.updatePart({
+    id: PartID.ascending(), sessionID, messageID, type: "file", mime: "image/png", url,
+  })
+  yield* add(source.id, picture)
+  yield* add(source.id, picture)
+  const other = yield* user(sessionID, "纠正：另一个页面。")
+  yield* add(other.id, "https://example.invalid/unrelated.png")
+  const broken = yield* user(sessionID, "损坏的附件")
+  yield* add(broken.id, "data:image/png;base64,AAAA")
+  const reply = yield* assistant(sessionID, broken.id, "/")
+  yield* session.updatePart(textPart(sessionID, reply.id, "Review evidence. ".repeat(300)))
+  yield* user(sessionID, "继续检查")
+  const messages = yield* session.messages({ sessionID })
+  const [block] = Ledger.commit({
+    sessionID, messages, limits: NativeCompaction.resolve({ enabled: true }), mode: "auto", requestID: "pictures",
+    ranges: [{ startId: source.id, endId: reply.id, summary: "Review the correction." }],
+  })
+  if (!block) throw new Error("Missing block")
+  const ctx: Tool.Context = {
+    sessionID, agent: "build", messageID: reply.id, messages: Ledger.project(messages, [block]),
+    abort: new AbortController().signal, extra: { model: testModel() }, metadata: () => Effect.void,
+    ask: req => Effect.sync(() => { expect(req.permission).toBe("context_read"); expect(req.patterns).toEqual([sessionID]) }),
+  }
+  const read = yield* Tool.init(yield* ContextReadTool)
+  const config = yield* Config.Service
+  const ref = `block:${block.id}`
+  const query = { ref, imageQuote: "手动压缩" }
+  yield* Effect.gen(function* () {
+    const textOnly = yield* read.execute({ ref: source.id }, ctx)
+    expect(textOnly.attachments?.length ?? 0).toBe(0)
+    const denied = yield* read.execute(query, { ...ctx, ask: () => Effect.die("denied") }).pipe(Effect.exit)
+    expect(denied._tag).toBe("Failure")
+    const result = yield* read.execute(query, ctx)
+    expect(result.attachments?.map(a => a.url)).toEqual([picture, picture])
+    expect(result.output).toContain(source.id)
+    expect(result.output).not.toContain("base64")
+    const foreign = (yield* session.create({})).id
+    const overWindow = yield* read.execute(query, ctx).pipe(Effect.provideService(Config.Service, {
+      ...config, get: () => Effect.succeed({
+        compaction: { native: { enabled: true } }, experimental: { mediaEviction: { keepRecent: 1 } },
+      }),
+    }))
+    expect(overWindow.output).toContain("image window")
+    const missing = [
+      yield* read.execute({ ref, imageQuote: "纠正" }, ctx),
+      overWindow,
+      yield* read.execute({ ref: other.id, imageQuote: "手动压缩" }, ctx),
+      yield* read.execute({ ref, imageQuote: "另一个页面" }, ctx),
+      yield* read.execute({ ref, imageQuote: "损坏" }, ctx),
+      yield* read.execute(query, { ...ctx, extra: { model: testModel({ capabilities: {
+        input: { ...testModel().capabilities.input, image: false },
+      } }) } }),
+      yield* read.execute(query, { ...ctx, sessionID: foreign, ask: () => Effect.void }),
+    ]
+    expect(missing[0]?.output).toContain("ambiguous")
+    for (const item of missing) {
+      expect(item.attachments?.length ?? 0).toBe(0)
+      expect(item.output).toContain("missing")
+      expect(item.output).not.toContain("example.invalid")
+    }
+    Ledger.deactivate(sessionID, block.id)
+    expect((yield* read.execute(query, ctx)).output).toContain("missing")
+  }).pipe(Effect.provideService(Config.Service, {
+    ...config, get: () => Effect.succeed({ compaction: { native: { enabled: true } } }),
+  }))
+}))
 
 it.instance("native tools retrieve, search and restore engine compaction with scoped permissions", () => Effect.gen(function* () {
   const session = yield* Session.Service

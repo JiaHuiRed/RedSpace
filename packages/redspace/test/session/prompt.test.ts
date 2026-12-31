@@ -96,6 +96,7 @@ import CHAT_PROMPT from "@/session/prompt/chat.md" with { type: "text" }
 import COMPANION_MEMORY_DESCRIPTION from "@/tool/companion-memory.md" with { type: "text" }
 import { NativeCompaction } from "@/config/native-compaction"
 import * as ContextCompaction from "@/session/context-compaction"
+import { testModel } from "../fixture/model"
 import { runSteerableTask, steerTask, steerTaskFromUser, TaskTool, type TaskPromptOps } from "@/tool/task"
 import { TuiEvent } from "@/cli/cmd/tui/event"
 import { TaskStatusTool } from "@/tool/task_status"
@@ -1909,6 +1910,44 @@ it.instance("image eviction keeps every read pair and replays the same images af
     }
   }
   yield* Effect.promise(() => PromptPin.flush())
+})
+
+it.instance("context_read delivers the correction's two images in order, not the later attachment", function* () {
+  const native = { enabled: true }
+  const { llm } = yield* useServerConfig(url => ({ ...visionConfig(url), compaction: { native, auto: false } }))
+  const { chat, prompt, sessions } = yield* boot()
+  const pair = [tinyPng, "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAFElEQVR4AQEJAPb/AAwZKP8MGSj/CM0CmVuv9O8AAAAASUVORK5CYII="]
+  const source = yield* user(chat.id, "纠正：手动压缩不是主动接管。")
+  const add = (messageID: MessageID, image: string) => sessions.updatePart({
+    id: PartID.ascending(), sessionID: chat.id, messageID, type: "file", mime: "image/png", url: `data:image/png;base64,${image}`,
+  })
+  for (const png of pair) yield* add(source.id, png)
+  const later = yield* seed(chat.id, { finish: "stop" })
+  yield* add(later.user.id, pair[1]!)
+  yield* sessions.updatePart(textPart(chat.id, later.assistant.id, "Reviewed previous work. ".repeat(200)))
+  yield* user(chat.id, "等我提问。")
+  ContextCompaction.commit({
+    sessionID: chat.id, messages: yield* sessions.messages({ sessionID: chat.id }),
+    limits: NativeCompaction.resolve(native), mode: "auto", requestID: "source-images",
+    ranges: [{ startId: source.id, endId: later.assistant.id, summary: "Reviewed earlier screenshots." }],
+  })
+  yield* llm.tool("context_read", { ref: source.id, imageQuote: "手动压缩" })
+  yield* llm.text("Checked both images.")
+  yield* prompt.prompt(buildPrompt(chat.id, "请回看纠正时的两张图。", { model: ref }))
+  const hits = yield* llm.hits
+  const before = wireBody(hits.at(-2)!)
+  expect(JSON.stringify(before.tools).includes("imageQuote")).toBe(true)
+  expect(JSON.stringify(before.messages)).not.toContain("data:image")
+  const after = JSON.stringify(wireBody(hits.at(-1)!).messages)
+  expect([...after.matchAll(/data:image\/png;base64,[A-Za-z0-9+/=]+/g)].map(x => x[0])).toEqual(pair.map(p => `data:image/png;base64,${p}`))
+  expect(after).toContain("Historical image")
+  const evidence = (yield* sessions.messages({ sessionID: chat.id })).filter(m =>
+    m.parts.some(p => p.type === "tool" && p.tool === "context_read"))
+  expect(evidence).toHaveLength(1)
+  // The pair is one comparison. Never pass off the surviving second image as the first.
+  const partial = yield* MessageV2.toModelMessagesEffect(evidence, testModel(), { keepRecentMedia: 1 })
+  expect(JSON.stringify(partial)).toContain("historical image attachment removed")
+  expect(JSON.stringify(partial)).not.toContain("file-data")
 })
 
 for (const auto of [false, true]) it.instance(`native image history batches only at a committed boundary with auto=${auto}`, function* () {

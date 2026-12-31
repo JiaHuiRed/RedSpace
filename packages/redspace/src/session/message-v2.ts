@@ -1355,11 +1355,16 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             const webqa = isWebQaTool(part.tool)
             const clip = part.tool === "read" && part.state.metadata?.mediaClip === true
             const rawAttachments = webqa && !model.capabilities.input.image ? [] : (part.state.attachments ?? [])
-            const keptAttachments = rawAttachments.filter((a, idx) => {
+            const remaining = rawAttachments.filter((a, idx) => {
               if (evictedMedia.has(`${part.id}#${idx}`)) return false
               if (clip) return clips && a.metadata?.trust !== "untrusted"
               return a.mime !== "audio/wav"
             })
+            // A recovered comparison is ordered. Dropping its first image
+            // must not turn the second one into a new "image 1".
+            const keptAttachments = part.tool === "context_read" &&
+              (remaining.length !== rawAttachments.length || !model.capabilities.input.image || options?.stripMedia)
+              ? [] : remaining
             const removed = keptAttachments.length === rawAttachments.length
               ? ""
               : clip
@@ -1404,10 +1409,13 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
             const extractedMedia = mediaAttachments.filter((a) => clip || webqa || !supportsMediaInToolResult(a))
             if (extractedMedia.length > 0) {
               const prompt = computerNames.has(part.tool) ? computerAttachmentPrompt(part.tool, outputText) : undefined
-              media.push(...extractedMedia.map((attachment) => ({
+              media.push(...extractedMedia.map((attachment, index) => ({
                 ...attachment,
                 prompt,
-                label: clip ? `read ${part.callID.slice(0, 128)}: ${(attachment.filename ?? attachment.mime).slice(0, 64)}` : undefined,
+                label: clip ? `read ${part.callID.slice(0, 128)}: ${(attachment.filename ?? attachment.mime).slice(0, 64)}`
+                  : part.tool === "context_read" && typeof attachment.metadata?.historySource === "string"
+                    ? `Historical image ${index + 1} from ${attachment.metadata.historySource.slice(0, 128)}`
+                    : undefined,
               })))
             }
             const finalAttachments = attachments.filter((a) => !extractedMedia.includes(a))

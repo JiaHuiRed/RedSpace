@@ -431,6 +431,32 @@ export function read(sessionID: SessionID, ref: string, offset: number, limits: 
   return boundedRead(text, ref, offset, limits)
 }
 
+// Only retained original user words can identify an attachment. A summary,
+// search hit or later screenshot is not evidence of which picture was meant.
+export function imageSource(sessionID: SessionID, ref: string, quote: string) {
+  if (!quote.trim() || quote.length > 256 || ref.length > 256) return "invalid reference or quote"
+  const matches = new Map<MessageID, string>()
+  for (const block of list(sessionID)) {
+    const whole = ref === `block:${block.id}`
+    for (const item of block.protectedRecords) {
+      if (item.kind !== "user" || item.role !== "user" || (!whole && item.messageID !== ref) ||
+          !item.text.includes(quote) || !block.sourceMessageIDs.includes(item.messageID)) continue
+      matches.set(item.messageID, block.sourceHashes[item.messageID])
+      if (matches.size > 1) return "ambiguous quote; use the exact user source ID"
+    }
+  }
+  const [match] = matches
+  if (!match) return "no matching protected user message"
+  const [messageID, hash] = match
+  const raw = MessageV2.readStored({ sessionID, messageID })
+  if (!hash || !raw || raw.info.role !== "user" || MessageV2.isPendingDelivery(raw.info.delivery) ||
+      !raw.parts.some(p => p.type === "text" && !p.synthetic && !p.ignored && p.text.includes(quote)) ||
+      fingerprint(raw) !== hash) return "source missing or changed"
+  const files = raw.parts.filter((p): p is MessageV2.FilePart =>
+    p.type === "file" && isSourcePart(p) && p.mime.startsWith("image/"))
+  return files.length ? { messageID, files } : "no image on that user message"
+}
+
 export function search(sessionID: SessionID, query: string, limits: Limits) {
   if (!query.trim() || query.length > 256) throw new Error("History search requires 1-256 characters")
   const results: { ref: string; text: string }[] = []
