@@ -117,7 +117,7 @@ import { Shell } from "@/shell/shell"
 import { ShellPrompt } from "@/tool/shell/prompt"
 import { modelTiers, tierLabel } from "@/tool/task-models"
 import { SessionReminders } from "./reminders"
-import { projectNotice } from "./webqa-preview"
+import { createProjectNotice } from "./webqa-preview"
 import { ToolDiscovery } from "./tool-discovery"
 import * as Recovery from "./recovery"
 import { SessionTools } from "./tools"
@@ -1721,6 +1721,7 @@ export const layer = Layer.effect(
       const turnParents = owner?.sessionID === sessionID ? owner.turnParents : undefined
       let turnStart: MessageV2.User | undefined
       let shellReceipts = new ShellReceipts(sessionID)
+      const projectNotice = createProjectNotice()
       let claimedUserID: MessageID | undefined
       const remindedUserIDs = new Set<MessageID>()
       // 上一轮收尾也可能被取消。领取时就登记退出清理，真正切换回合时才重置步数。
@@ -2965,11 +2966,14 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           if (exits) log.info("shell.receipts", {
             sessionID, step, version: 1, source: "hostExit", bytes: Buffer.byteLength(exits.text), position: "requestTail",
           })
-          const page = mainCode && MCP.isProjectPageTool(availableTools.webqa_webqa_interact)
-            ? projectNotice({ directory: stepSettings.session.directory, sessionID })
-            : undefined
+          const page = projectNotice(
+            mainCode && MCP.isProjectPageTool(availableTools.webqa_webqa_interact)
+              ? { directory: stepSettings.session.directory, sessionID }
+              : undefined,
+            lastUser.id,
+          )
           if (page) log.info("webqa.access", {
-            sessionID, step, version: 2, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
+            sessionID, step, version: 3, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
           })
           const requestTail: ModelMessage[] = [
             ...(settingsNotice ? [{ role: "user" as const, content: settingsNotice }] : []),

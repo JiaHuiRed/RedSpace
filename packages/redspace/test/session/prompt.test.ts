@@ -8,6 +8,7 @@ import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME } from "@redcode-ai/co
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/http"
 import { expect, setSystemTime, spyOn } from "bun:test"
+import { dynamicTool, jsonSchema, type Tool } from "ai"
 import { Database as SqliteDatabase } from "bun:sqlite"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option } from "effect"
 import * as Stream from "effect/Stream"
@@ -52,6 +53,7 @@ import { SessionVerification } from "../../src/session/verification"
 import { Instruction } from "../../src/session/instruction"
 import { SessionProcessor } from "../../src/session/processor"
 import { SessionPrompt } from "../../src/session/prompt"
+import { installProjectPage } from "../../src/session/webqa-preview"
 import * as Recovery from "../../src/session/recovery"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
@@ -341,7 +343,8 @@ function makePrompt(input?: {
     Layer.provideMerge(trunc),
     Layer.provide(Instruction.defaultLayer),
     Layer.provide(Snippet.defaultLayer),
-    Layer.provide(SystemPrompt.defaultLayer),
+    // Use the fixture's client flags, not REDCODE_CLIENT inherited from the desktop host.
+    Layer.provide(SystemPrompt.layer.pipe(Layer.provide(Skill.defaultLayer))),
     Layer.provide(RuntimeFlags.layer({})),
     Layer.provideMerge(deps),
     Layer.provide(SessionVerification.defaultLayer),
@@ -1422,6 +1425,7 @@ it.instance("sends the pinned workspace opening through each active model route"
       expect(prefix.content).toContain("You operate through RedSpace")
       expect(prefix.content).toContain("Client: RedSpace Terminal TUI")
       expect(prefix.content.split("Commit attribution:")).toHaveLength(2)
+      expect(prefix.content.split("Leave the opening intact when pruning handoffs")).toHaveLength(2)
       expectSystemOrder(prefix.content, opening, CONVERSATION, "First turn date:")
       expect(prefix.content).not.toContain("release-only-sentinel")
       expect(prefix.content).toContain("prefer your Latin alias, preserve case")
@@ -2022,6 +2026,33 @@ it.instance("a turn continuing past midnight receives the current date after its
 })
 const toolDescription = (body: WireBody, name: string) =>
   (body.tools ?? []).find((tool) => tool.function?.name === name)?.function?.description
+
+it.instance("shared WebQA status is not a new user instruction after every tool result", function* () {
+  const { llm } = yield* useServerConfig(providerCfg)
+  const { prompt, chat } = yield* boot()
+  const tools = spyOn(yield* MCP.Service, "tools").mockImplementation(() => {
+    const live: Record<string, Tool> = {}
+    MCP.registerTool(live, "webqa", "webqa_interact", dynamicTool({
+      description: "Control the current page.",
+      inputSchema: jsonSchema({ type: "object", properties: {} }),
+      execute: async () => ({ content: [] }),
+    }), true)
+    return Effect.succeed(live)
+  })
+  yield* Effect.addFinalizer(() => Effect.sync(() => tools.mockRestore()))
+  const remove = installProjectPage(async () => { throw Error("unexpected page operation") },
+    (scope) => scope.sessionID === chat.id ? "shared" : undefined)
+  yield* Effect.addFinalizer(() => Effect.sync(remove))
+  yield* llm.tool("todoread", {})
+  yield* llm.text("Done.")
+  yield* prompt.prompt(buildPrompt(chat.id, "Check the WebQA task list.", { model: ref }))
+  yield* llm.text("Ready.")
+  yield* prompt.prompt(buildPrompt(chat.id, "Check the same page.", { model: ref }))
+  const notices = (yield* llm.hits).map((hit) =>
+    wireBody(hit).messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("[WebQA]")).length,
+  )
+  expect(notices).toEqual([1, 0, 1])
+})
 
 it.instance("desktop grants change live CUA guidance and tools on the next model request without pinning them", function* () {
   const id = "deepseek-v4.1-flash"
@@ -7234,7 +7265,7 @@ it.instance("a failed notebook binding stays explicit after the file recovers, u
   yield* writeText(book, "repaired-opening")
   const missing = yield* ask(session)
   expect(missing).toContain("No workspace notebook bound (notebook exceeds 48 KiB)")
-  expect(missing).not.toMatch(/oversize-secret|repaired-opening|maintain the whole|docs\/diary\/YYYY/)
+  expect(missing).not.toMatch(/oversize-secret|repaired-opening|reread and merge|docs\/diary\/YYYY/)
   const fresh = yield* sessions.create({ title: "Fresh notebook" })
   const next = yield* ask(fresh)
   expect(next).toContain("repaired-opening")
@@ -7306,9 +7337,10 @@ it.instance("workspace partner starts blank, keeps legacy data in place and carr
   expect(prefix).toContain("project-rule-sentinel")
   expect(prefix).not.toContain("# RedSpace\n\n## 我是谁")
   expect(prefix).toContain("Commit attribution: Red.")
-  expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
-  expect(prefix).toContain("reread and merge only what changes how you work together next time")
-  expect(prefix).toContain("updating existing docs in place")
+  expect(prefix).toContain("Maintain .redcode/RedSpace.md with the user")
+  expect(prefix).toContain("reread and merge only what changes next time")
+  expect(prefix).toContain("Under ## 技术交接 use one ### per problem")
+  expect(prefix).toContain("Update and link existing docs; omit Git history")
   expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
   const requests = yield* llm.inputs
   expect(requests).toHaveLength(3)

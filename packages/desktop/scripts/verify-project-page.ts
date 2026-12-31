@@ -20,6 +20,18 @@ async function main() {
       return res.end()
     }
     res.setHeader("Content-Type", "text/html;charset=utf-8")
+    if (req.url === "/login") return res.end(`
+      <form action="/reports" onsubmit="return account.value==='fixture' && pass.value==='test-only'">
+        <label for="account">账号</label><input id="account" autocomplete="username" required>
+        <input id="pass" placeholder="密码" type="password" autocomplete="current-password" required>
+        <button><span>登录</span></button>
+      </form>`)
+    if (req.url?.startsWith("/reports")) return res.end(`
+      <style>#items {max-height:0;overflow:hidden} .open #items {max-height:100px}</style>
+      <div id="group"><div onclick="group.classList.toggle('open')"><span>报表分析</span></div>
+        <div id="items"><div onclick="result.textContent='已打开'"><span>年度对比</span></div></div>
+      </div><output id="result"></output>
+      <div style="height:0;overflow:hidden"><button style="position:fixed;bottom:0" id="help">帮助</button></div>`)
     res.end(
       `<title>Form</title><style>input{width:160px}body{height:2000px}</style><input id="amount"><button id="add" onclick="window.n++;document.querySelector('output').innerText=n">Add</button><output>0</output><dialog open>Edit</dialog><script>window.n=0;window.mark=Math.random()</script>`,
     )
@@ -143,7 +155,9 @@ async function main() {
     Menu.buildFromTemplate = (items) => {
       const menu = build(items)
       menu.popup = () => {
-        select = () => items[0].click?.(menu.items[0], win, {} as Electron.KeyboardEvent)
+        const first = menu.items[0]
+        assert(first)
+        select = () => items[0]?.click?.(first, win, {} as Electron.KeyboardEvent)
       }
       return menu
     }
@@ -293,6 +307,83 @@ async function main() {
   await share(false)
   await command({ action: "unbind" })
   await assert.rejects(driveProject(late), /manual control/)
+
+  await command({ action: "bind", scope })
+  await command({ action: "navigate", url: new URL("/login", url).href })
+  await mount()
+  await share()
+  const loginPage = host.target(request)!.page
+  const observe = { action: "observe" }
+  const login = (await perform([observe])).list[0]
+  const locator = (snapshot: string, label: string) => {
+    const match = snapshot.split("\n").find((line) => line.includes(label))?.match(/\[ref=(e\d+)\]/)
+    assert(match, `No actionable ${label} in ${snapshot}`)
+    return "aria-ref=" + match[1]
+  }
+  assert.match(login.snapshot, /textbox "账号"/)
+  assert.match(login.snapshot, /textbox "密码".*type=password/)
+  assert.match(login.snapshot, /button "登录"/)
+  assert.match(login.hint, /sign.in/i)
+  const username = locator(login.snapshot, 'textbox "账号"')
+  const password = locator(login.snapshot, 'textbox "密码"')
+  const submit = locator(login.snapshot, 'button "登录"')
+  const probe = (key: string) => ({ action: "eval", expr: `({${key}:!!document.querySelector('#pass')?.value})` })
+  await perform([probe("filled")])
+  const again = await perform([{ action: "tab", tabMode: "list" }, probe("editing")])
+  assert.match(again.list[1].hint, /sign.in/i)
+  await perform([observe])
+  await perform([{ action: "eval", expr: "['account','pass'].some(k=>!!document.getElementById(k)?.value)" }])
+  await assert.rejects(perform([
+    { action: "wait", ms: 1 },
+    { action: "eval", expr: "JSON.stringify({typing:!!document.querySelector('#pass').value})" },
+  ]), /no progress/)
+  await assert.rejects(perform([probe("typing")]), /no progress/)
+  // A site may autofill without firing any input event.
+  await loginPage.executeJavaScript("pass.value='autofill'")
+  assert.equal((await perform([probe("ready")])).list[0].value.ready, true)
+  const status = {
+    action: "eval",
+    expr: "({ready:!!document.querySelector('#pass').value,empty:!document.querySelector('#pass').value})",
+  }
+  for (let i = 0; i < 3; i++) await perform([status])
+  await loginPage.executeJavaScript("pass.value=''")
+  assert.deepEqual((await perform([status])).list[0].value, { ready: false, empty: true })
+  // A user edit or a new turn breaks the loop. Neither consumes the original refs.
+  await loginPage.executeJavaScript("account.focus()")
+  await loginPage.insertText("edit")
+  assert.equal((await perform([probe("afterEdit")])).list[0].hint, undefined)
+  for (const key of ["first", "second"]) await perform([probe(key)])
+  const reset = await driveProject({ ...request, run: "next", steps: [probe("state")] })
+  assert(reset && !reset.isError)
+  for (const key of ["one", "two", "three"]) await perform([probe(key)])
+  await perform([{ action: "eval", expr: "document.querySelector('#account').value = ''" }])
+  await perform([
+    { action: "fill", selector: username, value: "fixture" },
+    { action: "fill", selector: password, value: "test-only" },
+  ])
+  const filled = (await perform([observe])).list[0]
+  assert.doesNotMatch(JSON.stringify(filled), /fixture|test-only/)
+  await command({ action: "hide" })
+  await perform([{ action: "click", selector: submit }, { action: "waitFor", selector: "#group" }])
+  await mount()
+  for (const key of ["one", "two", "three", "four"]) await perform([probe(key)])
+  const menu = (await perform([observe])).list[0].snapshot
+  assert.doesNotMatch(menu, /年度对比/)
+  await perform([{ action: "click", selector: locator(menu, "帮助") }])
+  const item = "#items > div"
+  const hiddenClick = await perform([{ action: "click", selector: item }], true)
+  assert.match(hiddenClick.list[0].error, /hidden/i)
+  const wait = await perform([{ action: "waitFor", selector: item, ms: 100 }], true)
+  assert.match(wait.list[0].error, /hidden/i)
+  const expanded = await perform([
+    { action: "click", selector: locator(menu, "报表分析") },
+    { action: "waitFor", selector: item },
+    observe,
+  ])
+  await perform([{ action: "click", selector: locator(expanded.list[2].snapshot, "年度对比") }])
+  assert.match((await perform([observe])).list[0].snapshot, /已打开/)
+  assert.match((await perform([byRef], true)).list[0].error, /expired/i)
+  assert.match((await perform([{ action: "click", selector: "[" }], true)).list[0].error, /CSS selector/)
   host.dispose()
   assert.deepEqual(latest(), [])
   lifetime.abort()

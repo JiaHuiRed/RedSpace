@@ -33,14 +33,21 @@ export function installProjectPage(driver: PageDriver, access?: PageLookup) {
 
 // Fixed text only. Never copy guest content or infer authorization from the reminder.
 const pageNotices: Record<PageAccess, string> = {
-  shared: "[WebQA] 本会话已共享当前页，预览收起时也可操作。可沿用有效定位。停服时核实并恢复本任务的测试服务，原址用 reload，换址用 goto。",
+  shared: "[WebQA] 当前页已共享，收起时也可操作。按任务需要沿用有效定位，不必反复检查。停服时核实并恢复本任务的测试服务，原址用 reload，换址用 goto。",
   manual: "[WebQA] 当前网页由用户控制。需要读取或操作此页时，请用户点击「允许 WebQA」。不要另开页面绕过接管或重放之前的操作。",
   multiple: "[WebQA] 多个窗口打开了本会话。需要操作当前网页时，请用户只保留目标窗口并确认共享，不要猜测目标。",
 }
 
-export function projectNotice(scope: BrowserScope) {
-  const access = desktop?.access?.(scope)
-  if (access) return pageNotices[access]
+// A request-tail status is not retained in history. Repeat restrictions, but don't
+// make a standing grant look like a new request to check the page after every tool.
+export function createProjectNotice() {
+  let sharedTurn: string | undefined
+  return (scope: BrowserScope | undefined, turn: string) => {
+    const access = scope && desktop?.access?.(scope)
+    if (access === "shared" && turn === sharedTurn) return
+    sharedTurn = access === "shared" ? turn : undefined
+    if (access) return pageNotices[access]
+  }
 }
 
 export async function projectPage(owner: Owner, args: unknown, signal?: AbortSignal) {

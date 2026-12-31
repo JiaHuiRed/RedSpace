@@ -149,7 +149,7 @@ test("connecting a provider walks the OAuth flow once and disconnecting follows 
 
   await code.fill("SMOKE-CODE")
   await overlay.locator('[data-action="oauth-submit-code"]').click()
-  // 成功后浮层收起、新行出现，运行中的实例只重建一次。
+  // 成功后刷新供应商目录，保留正在运行的工作区。
   await expect(overlay).toHaveCount(0)
   // 提示由父页在回调里写入；浮层卸载打断回调时它不会出现，列表也不会重读。
   await expect(section.locator('[data-tone="ok"][role="status"]')).toContainText("Anthropic")
@@ -160,12 +160,12 @@ test("connecting a provider walks the OAuth flow once and disconnecting follows 
     { method: 0, code: "WRONG" },
     { method: 0, code: "SMOKE-CODE" },
   ])
-  expect(withPath("/global/dispose")).toHaveLength(1)
+  expect(withPath("/global/dispose")).toHaveLength(0)
 
-  // 纯凭据的行：移除认证并重建实例，不碰配置。
+  // 纯凭据的行：只移除认证，不碰配置。
   await row.locator('[data-action="disconnect-provider"]').click()
   await expect(row).toHaveCount(0)
-  await expect.poll(() => withPath("/global/dispose").length).toBe(2)
+  expect(withPath("/global/dispose")).toHaveLength(0)
   expect(withPath("/auth/anthropic").map((call) => call.method)).toEqual(["DELETE"])
   expect(withPath("/global/config")).toHaveLength(0)
 
@@ -175,6 +175,6 @@ test("connecting a provider walks the OAuth flow once and disconnecting follows 
   await expect(declared).toHaveCount(0)
   expect(withPath("/global/config")).toHaveLength(1)
   expect(withPath("/global/config")[0]!.body).toEqual({ disabled_providers: ["zhipu"] })
-  expect(withPath("/global/dispose")).toHaveLength(2)
+  expect(withPath("/global/dispose")).toHaveLength(0)
   expect(withPath("/auth/zhipu")).toHaveLength(0)
 })
