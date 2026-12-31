@@ -2,23 +2,15 @@ import { afterEach, describe, expect } from "bun:test"
 import path from "path"
 import { Server } from "../../src/server/server"
 import * as Log from "@redcode-ai/core/util/log"
-import { Effect, Fiber } from "effect"
+import { Effect } from "effect"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir } from "../fixture/fixture"
 import { it } from "../lib/effect"
-import { waitGlobalBusEvent } from "./global-bus"
 
 void Log.init({ print: false })
 
 function app() {
   return Server.Default().app
-}
-
-function waitDisposed(directory: string) {
-  return waitGlobalBusEvent({
-    message: "timed out waiting for instance disposal",
-    predicate: (event) => event.payload.type === "server.instance.disposed" && event.directory === directory,
-  })
 }
 
 const tmpdirEffect = (options: Parameters<typeof tmpdir>[0]) =>
@@ -35,7 +27,10 @@ afterEach(async () => {
 describe("config HttpApi", () => {
   it.live("serves config update through the default server app", function* () {
     const tmp = yield* tmpdirEffect({ config: { formatter: false, lsp: false } })
-    const disposed = yield* waitDisposed(tmp.path).pipe(Effect.forkScoped)
+    const read = () => Effect.promise(async () =>
+      (await app().request("/config", { headers: { "x-redcode-directory": tmp.path } })).json(),
+    )
+    expect(yield* read()).not.toMatchObject({ username: "patched-user" })
 
     const response = yield* Effect.promise(() =>
       Promise.resolve(
@@ -51,8 +46,8 @@ describe("config HttpApi", () => {
     expect(yield* Effect.promise(() => response.json())).toMatchObject({
       username: "patched-user", formatter: false, lsp: false,
     })
-    yield* Fiber.join(disposed)
-    expect(yield* Effect.promise(() => Bun.file(path.join(tmp.path, "config.json")).json())).toMatchObject({
+    expect(yield* read()).toMatchObject({ username: "patched-user" })
+    expect(yield* Effect.promise(() => Bun.file(path.join(tmp.path, "redcode.json")).json())).toMatchObject({
       username: "patched-user", formatter: false, lsp: false,
     })
   })

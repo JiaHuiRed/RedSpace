@@ -17,7 +17,7 @@ import { ProvidersSection } from "./workspace-settings-providers"
 
 // V2 provider connect/disconnect: prompt traversal and error extraction are
 // unit tested directly; the OAuth phases run against a fake SDK client so the
-// authorize -> callback -> dispose order and the callback error path stay put.
+// authorize -> callback -> catalog refresh order and the callback error path stay put.
 
 const cleanups: Array<() => void> = []
 
@@ -155,22 +155,22 @@ function overlay(client: OpencodeClient, onConnected: (name: string) => void = (
   ))
 }
 
-test("auto OAuth authorizes, calls back immediately, and disposes exactly once", async () => {
+test("auto OAuth authorizes, calls back immediately, and refreshes the catalog without disposing workspaces", async () => {
   const { client, calls } = oauthClient()
   let connected: string | undefined
   overlay(client, (name) => {
     connected = name
   })
-  await waitFor(() => calls.dispose === 1, "dispose after auto callback")
+  await waitFor(() => connected !== undefined, "auto callback")
   expect(calls.auth).toBe(1)
   expect(calls.authorize).toEqual([{ providerID: "test-oauth", method: 0 }])
   expect(calls.callback).toEqual([{ providerID: "test-oauth", method: 0 }])
   expect(connected).toBe("Test OAuth")
   await Bun.sleep(20)
-  expect(calls.dispose).toBe(1)
+  expect(calls.dispose).toBe(0)
 })
 
-test("code OAuth waits for the pasted code before disposing", async () => {
+test("code OAuth waits for the pasted code before calling back", async () => {
   const { client, calls } = oauthClient({
     authorization: { url: "https://example.test/auth", method: "code", instructions: "Paste the code" },
   })
@@ -183,7 +183,8 @@ test("code OAuth waits for the pasted code before disposing", async () => {
   typeInto(input, "  abcd-1234  ")
   form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
 
-  await waitFor(() => calls.dispose === 1, "dispose after code")
+  await waitFor(() => calls.callback.length === 1, "code callback")
+  expect(calls.dispose).toBe(0)
   expect(calls.callback).toEqual([{ providerID: "test-oauth", method: 0, code: "abcd-1234" }])
 })
 
@@ -240,7 +241,8 @@ test("providers without auth methods fall back to the API key form", async () =>
   typeInto(form.querySelector<HTMLInputElement>('input[type="password"]')!, "sk-test")
   form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
 
-  await waitFor(() => calls.dispose === 1, "dispose after api key")
+  await waitFor(() => calls.authSet.length === 1, "API key set")
+  expect(calls.dispose).toBe(0)
   expect(calls.authSet).toEqual([{ providerID: "test-oauth", auth: { type: "api", key: "sk-test" } }])
 })
 
@@ -348,7 +350,7 @@ test("disconnect removes credentials for auth-only providers and disables config
   cleanups.push(() => window.removeEventListener("gui-v2:catalog-changed", listener))
 
   document.querySelector<HTMLButtonElement>('[data-provider-id="cred"] [data-action="disconnect-provider"]')!.click()
-  await waitFor(() => calls.remove.length === 1 && calls.dispose === 1, "credential disconnect")
+  await waitFor(() => calls.remove.length === 1 && events > 0, "credential disconnect")
   expect(calls.remove).toEqual(["cred"])
   expect(calls.update).toEqual([])
   expect(events).toBeGreaterThan(0)
@@ -360,7 +362,7 @@ test("disconnect removes credentials for auth-only providers and disables config
     .click()
   await waitFor(() => calls.update.length === 1, "config disable")
   expect(calls.update[0]).toEqual({ disabled_providers: ["old", "declared"] })
-  expect(calls.dispose).toBe(1)
+  expect(calls.dispose).toBe(0)
 
   expect(document.querySelector('[data-provider-id="env"] [data-action="disconnect-provider"]')).toBeNull()
   expect(document.querySelector('[data-provider-id="env"]')?.textContent).toContain("environment variables")

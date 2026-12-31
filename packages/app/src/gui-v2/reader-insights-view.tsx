@@ -22,6 +22,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import {
   createReaderTurns,
   contextUsageTier,
+  formatContextLimit,
   loadReaderProviders,
   readerCumulativeUsage,
   readerContextView,
@@ -128,8 +129,8 @@ async function safeRead<T>(call: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-function contextTone(window: number | undefined) {
-  const tier = contextUsageTier(window)
+function contextTone(context: ReaderContextView) {
+  const tier = contextUsageTier(context.window, context.autoCompaction)
   return tier === 0 ? "normal" : tier === 1 ? "warning" : tier === 2 ? "high" : "critical"
 }
 
@@ -350,7 +351,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
   const value = () => formatTokens(context().window)
   const limit = () => {
     const n = context().limit
-    return n === undefined ? undefined : compactTokens(n)
+    return n === undefined ? undefined : formatContextLimit(n)
   }
 
   return (
@@ -375,7 +376,7 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
       >
         <span
           class="reader-context-ring"
-          data-tone={contextTone(context().window)}
+          data-tone={contextTone(context())}
           style={{ "--reader-context-used": `${Math.max(0, Math.min(100, context().usage ?? 0))}%` }}
           aria-hidden="true"
         />
@@ -428,6 +429,11 @@ export function ReaderContextUsage(props: ReaderContextUsageProps) {
                   </Show>
                   <Show when={context().usage !== undefined}> · {context().usage}%</Show>
                 </small>
+                <Show when={context().autoCompaction}>
+                  {(policy) => <small>{policy().enabled
+                    ? readerText("context.automatic", { limit: policy().limit ? formatContextLimit(policy().limit) : readerText("none") })
+                    : readerText("context.automaticOff")}</small>}
+                </Show>
                 <Show when={context().usage !== undefined}>
                   <div class="reader-weather-meter" aria-hidden="true">
                     <i style={{ width: Math.min(100, context().usage!) + "%" }} />

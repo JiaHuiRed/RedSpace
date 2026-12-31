@@ -5,13 +5,14 @@ import * as TestClock from "effect/testing/TestClock"
 import { disposeInstance } from "@/effect/instance-registry"
 import { spawn } from "@/lsp/launch"
 import { LSP } from "@/lsp/lsp"
+import { Config } from "@/config/config"
 import * as LSPServer from "@/lsp/server"
 import { Process } from "@/util/process"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { provideTmpdirInstance, TestInstance, inDirectory } from "../fixture/fixture"
 import { awaitWithTimeout, pollWithTimeout, testEffect } from "../lib/effect"
 
-const it = testEffect(Layer.mergeAll(LSP.defaultLayer, CrossSpawnSpawner.defaultLayer))
+const it = testEffect(Layer.mergeAll(LSP.defaultLayer, Config.defaultLayer, CrossSpawnSpawner.defaultLayer))
 const fakeServer = path.join(__dirname, "../fixture/lsp/fake-lsp-server.js")
 const typescriptProject = {
   config: { lsp: { eslint: { disabled: true }, oxlint: { disabled: true }, biome: { disabled: true } } },
@@ -125,6 +126,10 @@ describe("LSP service lifecycle", () => {
     spawnSpy.mockImplementation(async () => ({ process: spawn(process.execPath, [fakeServer]) }))
     yield* lsp.touchFile(file)
     expect(yield* lsp.status()).toHaveLength(1)
+    yield* Config.use.update({ lsp: { pyright: { disabled: true } } })
+    expect(yield* lsp.status()).toHaveLength(1)
+    yield* lsp.touchFile(file)
+    expect(spawnSpy).toHaveBeenCalledTimes(1)
     yield* Effect.promise(() => Process.stop(first))
     yield* pollWithTimeout(
       lsp.status().pipe(Effect.map((rows) => rows.length === 0 ? true : undefined)),
@@ -135,14 +140,26 @@ describe("LSP service lifecycle", () => {
     expect(yield* lsp.status()).toHaveLength(1)
   }, typescriptProject)
 
-  it.live("runtimeStats observes broken servers without retrying the launch", inDirectory(function* (dir) {
-    const lsp = yield* LSP.Service
-    yield* lsp.touchFile(path.join(dir, "broken.ts"))
-    const stats = yield* lsp.runtimeStats
-    expect(stats.broken).toBeGreaterThan(0)
-    expect(yield* lsp.runtimeStats).toEqual(stats)
-    expect(spawnSpy).toHaveBeenCalledTimes(1)
-  }, { config: { lsp: true } }))
+  it.instance("a failed server retries on demand without restarting its neighbors", () =>
+    Effect.gen(function* () {
+      const lsp = yield* LSP.Service
+      const file = path.join((yield* TestInstance).directory, "index.ts")
+      spawnSpy.mockRejectedValueOnce(new Error("temporarily unavailable"))
+      yield* lsp.touchFile(file)
+      expect((yield* lsp.runtimeStats).broken).toBe(1)
+      yield* lsp.touchFile(file)
+      expect(yield* lsp.hasClients(file)).toBe(false)
+      yield* TestClock.adjust("30 seconds")
+      yield* lsp.touchFile(file, "sync")
+      expect(yield* lsp.hasClients(file)).toBe(true)
+      expect(spawnSpy).toHaveBeenCalledTimes(1)
+      spawnSpy.mockImplementation(async () => ({ process: spawn(process.execPath, [fakeServer]) }))
+      yield* Effect.all([lsp.touchFile(file), lsp.touchFile(file)], { concurrency: 2 })
+      expect(spawnSpy).toHaveBeenCalledTimes(2)
+      expect(yield* lsp.runtimeStats).toEqual({ connected: 1, starting: 0, broken: 0 })
+      yield* Config.use.update({ lsp: { typescript: { disabled: true } } })
+      expect(yield* lsp.status()).toEqual([])
+    }).pipe(Effect.provide(TestClock.layer())), typescriptProject)
 
   it.live("repeated init leaves queries empty when LSP is unset", inDirectory(function* (dir) {
     const lsp = yield* LSP.Service

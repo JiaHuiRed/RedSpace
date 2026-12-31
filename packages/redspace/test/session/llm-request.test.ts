@@ -313,7 +313,13 @@ describe("session.llm.request developer instructions wire shape", () => {
     if (replay) expect(bodies[0]!.input[2]).toMatchObject({ type: "reasoning", encrypted_content: "reasoning-fixture" })
     expect(bodies).toHaveLength(retry ? 2 : 1)
     if (retry) expect(bodies[1]!.input.map(item => item.type)).not.toContain(replay ? "compaction" : "compaction_trigger")
-    expect(CodexCompaction.scope(model, auth)).toBe(retry ? undefined : scope)
+    const badItem = retry && param?.endsWith("encrypted_content")
+    expect(CodexCompaction.scope(model, auth)).toBe(retry && !badItem ? undefined : scope)
+    if (badItem) {
+      const item = { scope, itemId: "cmp_fixture", encryptedContent: "opaque", tokens: 1 }
+      expect(CodexCompaction.restore(messages, scope, { text: "ledger", item })).toBe(messages)
+      expect(CodexCompaction.restore(messages, scope, { text: "ledger", item: { ...item, itemId: "other" } })).not.toBe(messages)
+    }
   })
 
   test("Codex V2 requires a completed stream and replays the checkpoint only in its OAuth scope", async () => {

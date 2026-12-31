@@ -185,6 +185,8 @@ export const layer = Layer.effect(
       }),
     )
 
+    yield* Config.refreshOn(config, ["formatter", "plugin"], state)
+
     const init = Effect.fn("Format.init")(function* () {
       yield* InstanceState.get(state)
     })

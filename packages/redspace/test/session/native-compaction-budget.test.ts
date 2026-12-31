@@ -6,10 +6,10 @@ import type { Config } from "../../src/config/config"
 import type { MessageV2 } from "../../src/session/message-v2"
 import type { Provider } from "../../src/provider/provider"
 
-// 只需要 limit 与 api.id —— usable()/maxOutputTokens 用到的就这些
+// 使用不同的供应商和模型目录 ID 验证同名模型的配置隔离。
 const model = (context: number, output: number, input?: number) =>
   ({
-    id: "test-model", api: { id: "test-model" }, limit: { context, output, ...(input ? { input } : {}) },
+    providerID: "test", id: "test-model", api: { id: "test-model" }, limit: { context, output, ...(input ? { input } : {}) },
   }) as unknown as Provider.Model
 
 const tokens = (total: number): MessageV2.Assistant["tokens"] => ({
@@ -173,6 +173,24 @@ describe("overflow native 触发点", () => {
       })
     })
   }
+
+  test("按供应商和模型覆盖自动阈值，保留全局回退与可用窗口上限", () => {
+    const cfg = nativeCfg({ enabled: true, trigger_tokens: 400_000 }, {
+      model_thresholds: { "test/test-model": 272_000, "other/test-model": 600_000, "test/alias": 0 },
+    })
+    expect(isOverflow({ cfg, model: big, tokens: tokens(271_999) })).toBe(false)
+    expect(assess({ cfg, model: big, tokens: tokens(272_000) })).toEqual({ level: "compact", limit: 272_000, count: 272_000 })
+    const window = (model: Provider.Model) => assess({ cfg, model, tokens: tokens(400_000) })?.limit
+    expect(window({ ...big, providerID: "other" } as Provider.Model)).toBe(600_000)
+    expect(window({ ...big, id: "alias" } as Provider.Model)).toBe(400_000)
+    expect(window(small)).toBe(84_000)
+    const legacy = { compaction: { model_thresholds: cfg.compaction?.model_thresholds } }
+    expect(assess({ cfg: legacy, model: big, tokens: tokens(1) })?.limit).toBe(272_000)
+    expect(assess({ cfg: { compaction: { ...legacy.compaction, auto: false } }, model: big, tokens: tokens(300_000) })).toBeUndefined()
+    const spec = NativeCompaction.resolve(cfg.compaction?.native)
+    expect(NativeCompaction.automatic(spec, 272_000).targetTokens).toBe(spec.targetTokens)
+    expect(NativeCompaction.automatic(spec, 100_000).targetTokens).toBeLessThan(100_000)
+  })
 
   test("native 默认在 200k/225k/250k 分档，只有 250k 触发压缩", () => {
     const cfg = nativeCfg({ enabled: true })

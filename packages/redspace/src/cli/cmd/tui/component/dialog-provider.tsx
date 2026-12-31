@@ -306,7 +306,6 @@ function AutoMethod(props: AutoMethodProps) {
       dialog.clear()
       return
     }
-    await sdk.client.instance.dispose()
     await sync.bootstrap()
     dialog.replace(() => <DialogModel providerID={props.providerID} />)
   })
@@ -357,7 +356,6 @@ function CodeMethod(props: CodeMethodProps) {
           code: value,
         })
         if (!error) {
-          await sdk.client.instance.dispose()
           await sync.bootstrap()
           dialog.replace(() => <DialogModel providerID={props.providerID} />)
           return
@@ -417,7 +415,6 @@ function ApiMethod(props: ApiMethodProps) {
           })
           return
         }
-        await sdk.client.instance.dispose()
         await sync.bootstrap()
         // 261022 Red 目录懒加载：先等目录就位再判重，否则「还没回来」会被误判成「未配置」。
         //   目录加载失败时 status 不是 ready，这时不弹这条提示（无法区分两种原因）。

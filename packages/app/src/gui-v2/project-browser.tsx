@@ -49,7 +49,8 @@ const labels = zh
       fit: "自适应",
       mobile: "手机",
       desktop: "桌面",
-      allowHint: "允许本会话通过 WebQA 读取和操作这一页，包含已登录的内容。随时可以接管。",
+      allowHint: "允许本会话在后台读写这一页，包括登录后的内容。切换会话或收起预览后仍可操作。",
+      takeHint: "接管后 WebQA 停止操作。只想收起预览，点侧栏的「网页预览」。",
     }
   : {
       title: "Web preview",
@@ -84,7 +85,8 @@ const labels = zh
       mobile: "Mobile",
       desktop: "Desktop",
       allowHint:
-        "Allow WebQA in this session to inspect and control this page, including signed-in content. Take over at any time.",
+        "Allow WebQA in this session to read and control this page, including signed-in content, even when you switch sessions or hide the preview.",
+      takeHint: "Take over to stop WebQA. To hide the preview and keep WebQA running, toggle Web preview in the sidebar.",
     }
 
 export function createProjectBrowser(
@@ -250,7 +252,7 @@ export function ProjectBrowserPane(props: {
   const [ui, set] = createStore({ address: "", editing: false, services: false })
   createEffect(() => {
     const url = page()?.url
-    if (url && !ui.editing) set("address", url)
+    if (url !== undefined && !ui.editing) set("address", url)
   })
   function open(raw: string) {
     const target = localPage(raw, true)
@@ -300,9 +302,6 @@ export function ProjectBrowserPane(props: {
     capture,
     surface: () => <PageSurface controller={c} hidden={props.obscured || !!page()?.error} />,
   }
-  onCleanup(() => {
-    void c.send({ action: "hide" })
-  })
   return (
     <section class="project-page" data-component="project-browser" onKeyDown={(e) => {
       // Keep navigation, submission and permission decisions local to their own controls.
@@ -325,7 +324,7 @@ export function ProjectBrowserPane(props: {
             class="project-page-share"
             data-active={page()?.shared || undefined}
             data-action="project-share"
-            data-v2-tooltip={!page()?.shared ? labels.allowHint : undefined}
+            data-v2-tooltip={page()?.shared ? labels.takeHint : labels.allowHint}
             onClick={() => void c.send({ action: "share", enabled: !page()?.shared })}
           >
             {page()?.shared ? labels.take : labels.share}

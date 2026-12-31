@@ -154,7 +154,7 @@ export const layer = Layer.effect(
     const config = yield* Config.Service
     const flags = yield* RuntimeFlags.Service
 
-    const state = yield* InstanceState.make<State>(
+    const state: InstanceState.InstanceState<State> = yield* InstanceState.make<State>(
       Effect.fn("Plugin.state")(function* (ctx) {
         const hooks: Hooks[] = []
         const bridge = yield* EffectBridge.make()
@@ -323,37 +323,41 @@ export const layer = Layer.effect(
           row.status = "active"
         }
 
-        // Notify plugins of current config
-        // 260828 cc 插件的 config hook 是**创建 agent 的合法通道之一**（往 cfg.agent 塞新 key）。
-        // 收口第 6 步之后 jsonc 只能覆写、不能创建，创建权靠 cfg.agent_origins 这张名单授予 ——
-        // 所以钩子跑完要把它新加的 key 补进名单，否则插件注册的 agent 会被静默丢掉。
-        const agentKeysBefore = new Set(Object.keys(cfg.agent ?? {}))
-        for (const hook of hooks) {
-          if (!hook.config) continue
-          const row = startedBy.get(hook)
-          // External configuration runs on a private copy. A timed-out hook
-          // cannot grant a new permission or mutate the live configuration later.
-          const outcome = yield* Effect.tryPromise(async () => {
-            const next = row ? structuredClone(cfg) : cfg
-            await hook.config!(next as Parameters<NonNullable<Hooks["config"]>>[0])
-            return next
-          }).pipe(Effect.timeout("30 seconds"), Effect.exit)
-          if (Exit.isFailure(outcome)) {
-            if (row) row.status = Cause.isTimeoutError(Cause.squash(outcome.cause)) ? "timed-out" : "failed"
-            log.error("plugin config hook failed", { plugin: row?.name ?? "internal" })
-            publishPluginError("Plugin configuration failed: " + (row?.name ?? "internal"))
-          } else if (row) {
-            for (const key of Object.keys(cfg)) if (!(key in outcome.value)) Reflect.deleteProperty(cfg, key)
-            Object.assign(cfg, outcome.value)
+        const configure = Effect.fnUntraced(function* (cfg: Config.Info) {
+          // 260828 cc 插件的 config hook 是**创建 agent 的合法通道之一**（往 cfg.agent 塞新 key）。
+          // 收口第 6 步之后 jsonc 只能覆写、不能创建，创建权靠 cfg.agent_origins 这张名单授予 ——
+          // 所以钩子跑完要把它新加的 key 补进名单，否则插件注册的 agent 会被静默丢掉。
+          const agentKeysBefore = new Set(Object.keys(cfg.agent ?? {}))
+          for (const hook of hooks) {
+            if (!hook.config) continue
+            const row = startedBy.get(hook)
+            // External configuration runs on a private copy. A timed-out hook
+            // cannot grant a new permission or mutate the live configuration later.
+            const outcome = yield* Effect.tryPromise(async () => {
+              const next = row ? structuredClone(cfg) : cfg
+              await hook.config!(next as Parameters<NonNullable<Hooks["config"]>>[0])
+              return next
+            }).pipe(Effect.timeout("30 seconds"), Effect.exit)
+            if (Exit.isFailure(outcome)) {
+              if (row) row.status = Cause.isTimeoutError(Cause.squash(outcome.cause)) ? "timed-out" : "failed"
+              log.error("plugin config hook failed", { plugin: row?.name ?? "internal" })
+              publishPluginError("Plugin configuration failed: " + (row?.name ?? "internal"))
+            } else if (row) {
+              for (const key of Object.keys(cfg)) if (!(key in outcome.value)) Reflect.deleteProperty(cfg, key)
+              Object.assign(cfg, outcome.value)
+            }
           }
-        }
-        for (let i = hooks.length - 1; i >= 0; i--) {
-          const row = startedBy.get(hooks[i]!)
-          if (row && row.status !== "active") hooks.splice(i, 1)
-        }
-        const addedByPlugins = Object.keys(cfg.agent ?? {}).filter((name) => !agentKeysBefore.has(name))
-        if (addedByPlugins.length > 0)
-          cfg.agent_origins = [...new Set([...(cfg.agent_origins ?? []), ...addedByPlugins])]
+          for (let i = hooks.length - 1; i >= 0; i--) {
+            const row = startedBy.get(hooks[i]!)
+            if (row && row.status !== "active") hooks.splice(i, 1)
+          }
+          const addedByPlugins = Object.keys(cfg.agent ?? {}).filter((name) => !agentKeysBefore.has(name))
+          if (addedByPlugins.length > 0)
+            cfg.agent_origins = [...new Set([...(cfg.agent_origins ?? []), ...addedByPlugins])]
+        })
+        yield* configure(cfg)
+        if (hooks.some((hook) => hook.config)) yield* config.onLoad(configure)
+        yield* Config.restartOn(config, "plugin", () => state)
 
         // Subscribe to bus events, fiber interrupted when scope closes
         yield* (yield* bus.subscribeAll()).pipe(

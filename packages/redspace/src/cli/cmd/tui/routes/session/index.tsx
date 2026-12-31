@@ -992,8 +992,7 @@ export function Session() {
     },
     {
       // 260814 Red busy_enter 切换:steer=插话(中途消息下个 step 送达)/queue=排队(等本轮结束)
-      // 写回走 PATCH /global/config(patchJsonc 只动这一个键),changed 时 server dispose
-      // 全部 instance 强制重载——立即生效,无需重启。详见 MANUAL 7.3 与 docs/notes/ 的 busy-enter note。
+      // 项目配置按字段刷新，只改变后续输入的默认送达方式。
       title: `繁忙时消息：${(sync.data.config.busy_enter ?? "steer") === "steer" ? "插话（下个模型步骤送达）" : "排队（等本轮结束）"} → 切换`,
       value: "config.busyEnter",
       category: "Config",

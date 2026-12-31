@@ -1,3 +1,4 @@
+import type { Config } from "@/config/config"
 import { Flag } from "@redcode-ai/core/flag/flag"
 import { lazy } from "@/util/lazy"
 import { Filesystem } from "@/util/filesystem"
@@ -153,6 +154,13 @@ function fallback() {
   const bash = which("bash")
   if (bash) return bash
   return "/bin/sh"
+}
+
+// The initial tool description and the notice for an already pinned session use the same dialect.
+export function agentDefault(config: Pick<Config.Info, "shell" | "shellRouting">) {
+  const shell = acceptable(config.shell)
+  const selected = choose(undefined, config.shellRouting?.agentDefault, shell, config.shell)
+  return { shell, name: name(selected ?? shell) }
 }
 
 export function name(file: string) {

@@ -871,8 +871,7 @@ export const ShellTool = Tool.define(
     return () =>
       Effect.gen(function* () {
         const cfg = yield* config.get()
-        const shell = Shell.acceptable(cfg.shell)
-        const name = Shell.name(shell)
+        const { shell, name } = Shell.agentDefault(cfg)
         const limits = yield* trunc.limits()
         // 260803 Red workspace temp: point ${tmp} at the workspace's own
         // .redcode/temp instead of the global C-drive temp dir

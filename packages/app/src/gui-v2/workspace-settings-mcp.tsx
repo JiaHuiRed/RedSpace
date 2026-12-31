@@ -104,7 +104,7 @@ export function SettingsMcpGroup(props: {
   directory?: string
   entries: ReadonlyArray<readonly [string, McpConfigEntry]>
   busy?: boolean
-  onToggleConfig: (name: string, enabled: boolean) => void
+  onToggleConfig: (name: string, enabled: boolean) => void | Promise<unknown>
   /** 新增/删除会改全局配置，父层需要重读 config 才能刷新列表。 */
   onConfigChanged?: () => void
 }) {
@@ -115,11 +115,11 @@ export function SettingsMcpGroup(props: {
       return (data ?? {}) as Record<string, McpStatus>
     },
   )
-  const [pending, setPending] = createSignal<string>()
-  const [failure, setFailure] = createSignal<string>()
+  type Operation = "connect" | "disconnect" | "auth" | "clearAuth" | "remove" | "toggle"
+  const [pending, setPending] = createSignal(new Map<string, Operation>())
+  const [failures, setFailures] = createSignal(new Map<string, string>())
   const [confirmRemove, setConfirmRemove] = createSignal<string>()
   const [confirmClearAuth, setConfirmClearAuth] = createSignal<string>()
-  const [authPending, setAuthPending] = createSignal<string>()
   const [formOpen, setFormOpen] = createSignal(false)
   const [form, setForm] = createSignal<McpFormState>(EMPTY_FORM)
   const [submitting, setSubmitting] = createSignal(false)
@@ -135,95 +135,70 @@ export function SettingsMcpGroup(props: {
   const connected = (row: McpRow) => row.status?.status === "connected"
   const target = (name: string) => (props.directory ? { name, directory: props.directory } : { name })
 
-  // 状态和配置都要重读：运行态来自 status，列表来自父层的 config。
-  async function refresh() {
+  const busy = (row: McpRow) => pending().has(row.name)
+  const writing = () => props.busy || submitting() || Array.from(pending().values()).some(
+    (action) => action === "remove" || action === "toggle",
+  )
+
+  // Solid only publishes the newest status read. Runtime operations never rewrite the config list.
+  async function refresh(configChanged = false) {
     try {
       await refetch()
     } catch {
-      // 状态读取失败保留上一份快照，交给下一次操作重试。
+      // A subsequent operation can retry the status read.
     }
-    props.onConfigChanged?.()
+    if (configChanged) props.onConfigChanged?.()
   }
 
-  async function operate(row: McpRow) {
-    if (pending()) return
-    const disconnect = connected(row)
-    const failedKey = disconnect ? "action.disconnectFailed" : "action.connectFailed"
-    setPending(row.name)
-    setFailure(undefined)
-    try {
-      const result = disconnect ? await props.client.mcp.disconnect(target(row.name)) : await props.client.mcp.connect(target(row.name))
-      if (result.error) setFailure(settingsMcpT(failedKey, { name: row.name }))
-    } catch {
-      setFailure(settingsMcpT(failedKey, { name: row.name }))
-    } finally {
-      // 成功和异常都重读状态，避免把 connect 的返回值当成已连接。
-      await refresh()
-      setPending(undefined)
-    }
-  }
-
-  async function remove(row: McpRow) {
-    if (pending() || authPending() || submitting()) return
-    if (confirmRemove() !== row.name) {
-      setConfirmRemove(row.name)
+  async function operate(row: McpRow, action: Operation) {
+    const name = row.name
+    if (busy(row) || ((action === "remove" || action === "toggle") && writing())) return
+    if (action === "remove" && confirmRemove() !== name) {
+      setConfirmRemove(name)
       setConfirmClearAuth(undefined)
       return
     }
-    setConfirmRemove(undefined)
-    setPending(row.name)
-    setFailure(undefined)
-    try {
-      const result = await props.client.mcp.remove(target(row.name))
-      if (result.error) setFailure(settingsMcpT("action.removeFailed", { name: row.name }))
-    } catch {
-      setFailure(settingsMcpT("action.removeFailed", { name: row.name }))
-    } finally {
-      await refresh()
-      setPending(undefined)
-    }
-  }
-
-  async function authenticate(row: McpRow) {
-    if (pending() || authPending() || submitting()) return
-    setAuthPending(row.name)
-    setFailure(undefined)
-    try {
-      const result = await props.client.mcp.auth.authenticate(target(row.name))
-      if (result.error) setFailure(settingsMcpT("action.authFailed", { name: row.name }))
-    } catch {
-      setFailure(settingsMcpT("action.authFailed", { name: row.name }))
-    } finally {
-      await refresh()
-      setAuthPending(undefined)
-    }
-  }
-
-  async function clearAuth(row: McpRow) {
-    if (pending() || authPending() || submitting()) return
-    if (confirmClearAuth() !== row.name) {
-      setConfirmClearAuth(row.name)
+    if (action === "clearAuth" && confirmClearAuth() !== name) {
+      setConfirmClearAuth(name)
       setConfirmRemove(undefined)
       return
     }
-    setConfirmClearAuth(undefined)
-    setAuthPending(row.name)
-    setFailure(undefined)
+    if (confirmRemove() === name) setConfirmRemove(undefined)
+    if (confirmClearAuth() === name) setConfirmClearAuth(undefined)
+    setPending((prev) => new Map(prev).set(name, action))
+    setFailures((prev) => {
+      const next = new Map(prev)
+      next.delete(name)
+      return next
+    })
     try {
-      const result = await props.client.mcp.auth.remove(target(row.name))
-      if (result.error) setFailure(settingsMcpT("action.clearAuthFailed", { name: row.name }))
+      if (action === "toggle") {
+        await props.onToggleConfig(name, row.entry?.enabled === false)
+        return
+      }
+      const mcp = props.client.mcp
+      const result = action === "auth" ? await mcp.auth.authenticate(target(name))
+        : action === "clearAuth" ? await mcp.auth.remove(target(name))
+        : await mcp[action](target(name))
+      if (result.error) throw result.error
     } catch {
-      setFailure(settingsMcpT("action.clearAuthFailed", { name: row.name }))
+      if (action !== "toggle") {
+        const error = settingsMcpT(`action.${action}Failed`, { name })
+        setFailures((prev) => new Map(prev).set(name, error))
+      }
     } finally {
-      await refresh()
-      setAuthPending(undefined)
+      await refresh(action === "remove")
+      setPending((prev) => {
+        const next = new Map(prev)
+        next.delete(name)
+        return next
+      })
     }
   }
 
   function openForm() {
     setForm(EMPTY_FORM)
     setFormOpen(true)
-    setFailure(undefined)
     setConfirmRemove(undefined)
     setConfirmClearAuth(undefined)
   }
@@ -235,7 +210,7 @@ export function SettingsMcpGroup(props: {
 
   async function submit(event: Event) {
     event.preventDefault()
-    if (submitting()) return
+    if (writing()) return
     const current = form()
     const name = current.name.trim()
     if (!name) return setForm({ ...current, error: settingsMcpT("form.nameRequired") })
@@ -253,7 +228,6 @@ export function SettingsMcpGroup(props: {
     }
 
     setSubmitting(true)
-    setFailure(undefined)
     try {
       const result = await props.client.mcp.add({ ...target(name), name, config })
       if (result.error) {
@@ -264,13 +238,14 @@ export function SettingsMcpGroup(props: {
     } catch {
       setForm({ ...current, error: settingsMcpT("action.addFailed", { name }) })
     } finally {
-      await refresh()
+      await refresh(true)
       setSubmitting(false)
     }
   }
 
   const actionLabel = (row: McpRow) => {
-    if (pending() === row.name) return settingsMcpT(connected(row) ? "action.disconnecting" : "action.connecting")
+    const action = pending().get(row.name)
+    if (action === "connect" || action === "disconnect") return settingsMcpT(`action.${action}ing`)
     return settingsMcpT(connected(row) ? "action.disconnect" : "action.connect")
   }
 
@@ -290,13 +265,13 @@ export function SettingsMcpGroup(props: {
   return (
     <>
       <SettingsGroup scope="directory" unsaved={formOpen()} title={t("settings.code.mcp")} description={settingsMcpT("hint")}>
-        <Show when={failure()}>
+        <For each={Array.from(failures().values())}>
           {(message) => (
             <p class="gui-v2-settings-mcp-error" role="alert" data-slot="settings-mcp-error">
-              {message()}
+              {message}
             </p>
           )}
-        </Show>
+        </For>
         <Show when={rows().length > 0} fallback={<p class="gui-v2-settings-empty">{t("settings.code.mcp.empty")}</p>}>
           <For each={rows()}>
             {(row) => (
@@ -313,17 +288,17 @@ export function SettingsMcpGroup(props: {
                   <SettingsButton
                     action="authenticate-mcp"
                     tone="quiet"
-                    disabled={!!pending() || !!authPending() || submitting()}
-                    onClick={() => void authenticate(row)}
+                    disabled={busy(row)}
+                    onClick={() => void operate(row, "auth")}
                   >
-                    {authPending() === row.name ? settingsMcpT("action.authenticating") : settingsMcpT("action.authenticate")}
+                    {pending().get(row.name) === "auth" ? settingsMcpT("action.authenticating") : settingsMcpT("action.authenticate")}
                   </SettingsButton>
                 </Show>
                 <small class="settings-scope" title={props.directory}>{t("compose.directoryRuntime")}</small>
                 <SettingsButton
                   action={connected(row) ? "disconnect-mcp" : "connect-mcp"}
-                  disabled={!!pending() || !!authPending() || submitting()}
-                  onClick={() => void operate(row)}
+                  disabled={busy(row)}
+                  onClick={() => void operate(row, connected(row) ? "disconnect" : "connect")}
                 >
                   {actionLabel(row)}
                 </SettingsButton>
@@ -332,8 +307,8 @@ export function SettingsMcpGroup(props: {
                   <SettingsButton
                     action="toggle-mcp"
                     tone={row.entry!.enabled === false ? "default" : "quiet"}
-                    disabled={props.busy || !!pending() || submitting()}
-                    onClick={() => props.onToggleConfig(row.name, row.entry!.enabled === false)}
+                    disabled={busy(row) || writing()}
+                    onClick={() => void operate(row, "toggle")}
                   >
                     {settingsMcpT(row.entry!.enabled === false ? "config.enable" : "config.disable")}
                   </SettingsButton>
@@ -342,8 +317,8 @@ export function SettingsMcpGroup(props: {
                   <SettingsButton
                     action={confirmClearAuth() === row.name ? "confirm-clear-mcp-auth" : "clear-mcp-auth"}
                     tone="quiet"
-                    disabled={!!pending() || !!authPending() || submitting()}
-                    onClick={() => void clearAuth(row)}
+                    disabled={busy(row)}
+                    onClick={() => void operate(row, "clearAuth")}
                   >
                     {confirmClearAuth() === row.name ? settingsMcpT("action.confirmClearAuth") : settingsMcpT("action.clearAuth")}
                   </SettingsButton>
@@ -351,8 +326,8 @@ export function SettingsMcpGroup(props: {
                 <SettingsButton
                   action={confirmRemove() === row.name ? "confirm-remove-mcp" : "remove-mcp"}
                   tone={confirmRemove() === row.name ? "danger" : "quiet"}
-                  disabled={!!pending() || !!authPending() || submitting()}
-                  onClick={() => void remove(row)}
+                  disabled={busy(row) || writing()}
+                  onClick={() => void operate(row, "remove")}
                 >
                   {confirmRemove() === row.name ? settingsMcpT("action.confirmRemove") : settingsMcpT("action.remove")}
                 </SettingsButton>
@@ -366,7 +341,7 @@ export function SettingsMcpGroup(props: {
         when={formOpen()}
         fallback={
           <div class="gui-v2-settings-mcp-add">
-            <SettingsButton action="add-mcp" disabled={!!pending() || submitting()} onClick={openForm}>
+            <SettingsButton action="add-mcp" disabled={writing()} onClick={openForm}>
               {settingsMcpT("action.add")}
             </SettingsButton>
           </div>
@@ -447,7 +422,7 @@ export function SettingsMcpGroup(props: {
             <button type="button" class="gui-v2-settings-button" data-action="cancel-mcp" onClick={closeForm}>
               {settingsMcpT("form.cancel")}
             </button>
-            <button type="submit" class="gui-v2-settings-button" data-tone="primary" data-action="submit-mcp" disabled={submitting()}>
+            <button type="submit" class="gui-v2-settings-button" data-tone="primary" data-action="submit-mcp" disabled={writing()}>
               {submitting() ? settingsMcpT("form.submitting") : settingsMcpT("form.submit")}
             </button>
           </div>

@@ -153,69 +153,74 @@ async function main() {
     select()
     await sleep(80)
     assert(updates.some((update) => update.note?.includes("#add")))
-    assert(!tab.state.shared)
+    assert(tab.state.shared)
   } finally {
     Menu.buildFromTemplate = build
   }
   assert((await command({ action: "capture" }))?.jpeg)
   await command({ action: "viewport" })
-  await share()
+  assert(tab.state.shared)
   await perform([{ action: "goto", url: "https://example.invalid/" }, click], true)
   const cancel = new AbortController()
   const aborted = perform([{ action: "wait", ms: 250 }, click], true, cancel.signal)
   await sleep(40)
   cancel.abort()
   await aborted
-  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
+  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
   await sleep(280)
   assert.equal(await js("n"), 2)
   const release = reserveServerPort(address.port)
   assert.equal(projectAddress(url), false)
   release()
-  await share()
-  // The compaction dialog temporarily covers the native page. Never queue a click behind it.
-  const interrupted = perform([{ action: "wait", ms: 500 }, click], true)
-  await sleep(0)
+  // A dialog, a collapsed preview and another conversation only affect presentation.
+  const snapshot = await perform([{ action: "observe" }])
+  const ref = snapshot.list[0].snapshot.match(/button.*?\[ref=(e\d+)\]/)[1]
+  const background = perform([{ action: "wait", ms: 150 }, { action: "click", selector: "aria-ref=" + ref }])
   assert(tab.state.busy)
   await command({ action: "bounds" })
-  assert.deepEqual(latest(), [[pageKey(scope), "hidden"]])
-  await interrupted
-  const blocked = assert.rejects(perform([click]), /hidden/)
+  assert(!tab.visible)
+  await background
   await mount()
-  await blocked
-  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
   await command({ action: "hide" })
-  assert.deepEqual(latest(), [[pageKey(scope), "hidden"]])
-  await js("history.replaceState(null, '', '#summary')")
-  await command({ action: "unbind" })
-  await command({ action: "bind", scope: { ...scope, sessionID: "ses_other" } })
-  assert.deepEqual(latest(), [])
-  await assert.rejects(perform([click]), /hidden or closed/)
-  await command({ action: "bind", scope })
-  await mount()
-  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
-  assert.deepEqual(await js("[mark,amount.value,n]"), [mark, "1107", 2])
   await perform([click])
-  assert.equal(await js("n"), 3)
+  await command({ action: "unbind" })
+  await command({ action: "bind", scope })
+  assert(!updates.at(-1)?.reveal)
+  await mount()
+  const otherScope = { ...scope, sessionID: "ses_other" }
+  await command({ action: "bind", scope: otherScope })
+  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
+  const before = updates.length
+  const hidden = await perform([
+    { action: "fill", selector: "#second", value: "后台" },
+    click,
+    { action: "screenshot", selector: "#add", ms: 3000 },
+  ])
+  assert.equal(hidden.images, 1)
+  await unlink(hidden.list[2].path)
+  assert.equal(updates.length, before)
+  assert(!tab.visible)
+  await command({ action: "bind", scope })
+  assert(updates.at(-1)?.reveal)
+  await mount()
+  assert.deepEqual(await js("[mark,amount.value,second.value,n]"), [mark, "1107", "后台", 5])
   assert.equal(visits, 1)
 
-  // Reloading even the same URL replaces the document, unlike the hash change above.
   await command({ action: "hide" })
   const reloaded = once(tab.page, "did-finish-load", { signal: AbortSignal.timeout(3000) })
   tab.page.reload()
   await reloaded
+  await perform([{ action: "observe" }])
   await mount()
-  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
-  await assert.rejects(perform([{ action: "observe" }]), /manual control/)
+  assert.deepEqual(latest(), [[pageKey(scope), "shared"]])
 
-  // Hold the next project's response until the preview has been covered and restored.
-  await share()
+  // An unsolicited cross-origin navigation must not inherit access from the previous service.
   const second = createServer()
   await new Promise<void>((done) => second.listen(0, "127.0.0.1", done))
   const target = second.address()
   assert(target && typeof target === "object")
   const requested = once(second, "request", { signal: AbortSignal.timeout(3000) })
-  const loading = tab.page.loadURL(`http://127.0.0.1:${target.port}/`)
+  const loading = tab.page.loadURL(`http://127.0.0.1:${target.port}/#route`)
   const [, response] = await requested
   await command({ action: "bounds" })
   await mount()
@@ -237,22 +242,64 @@ async function main() {
   data.end()
   await loading
   second.close()
+  second.closeAllConnections()
+  const read = async (maxChars: number) => (await perform([{ action: "observe", diagnostics: true, maxChars }])).list[0]
+  const stale = await read(3400)
+  assert.equal(stale.service, "refused")
+  const repeated = await read(3700)
+  assert(repeated.unchanged && repeated.snapshot === stale.snapshot)
+  assert.equal((await read(4500)).snapshot, undefined)
+  await assert.rejects(read(3000), /no progress/)
+  assert(tab.shared)
+  const restored = createServer((_req, res) => res.end("<h1>Restarted on same port</h1>"))
+  await new Promise<void>((done) => restored.listen(target.port, "127.0.0.1", done))
+  const current = await perform([{ action: "reload" }, { action: "observe", diagnostics: true }])
+  assert.equal(current.list[1].service, "listening")
+  assert.match(current.list[1].snapshot, /Restarted on same port/)
+  restored.close()
+  await command({ action: "bounds" })
+  const next = await perform([{ action: "newpage" }, { action: "goto", url }, { action: "observe" }])
+  assert.match(next.list[2].snapshot, /Add/)
+  assert.equal(updates.at(-1)?.state?.url, url.split("?")[0])
+  await mount()
   await command({ action: "destroy" })
   assert.deepEqual(latest(), [])
-  lifetime.abort()
   await sleep(80)
   assert(tab.page.isDestroyed())
-  await assert.rejects(perform([{ action: "goto", url }]), /hidden or closed/)
-  assert.equal(await driveProject({ ...request, steps: [{ action: "newpage" }] }), undefined)
+  await assert.rejects(perform([{ action: "goto", url }]), /was closed/)
+  await assert.rejects(perform([{ action: "newpage" }]), /was closed/)
+  assert.equal(await driveProject({ ...request, run: "next", steps: [{ action: "newpage" }] }), undefined)
   await command({ action: "navigate", url: new URL("/redirect", url).href }).catch(() => {})
-  assert.deepEqual(latest(), [])
+  assert.deepEqual(latest(), [[pageKey(scope), "manual"]])
   await mount()
   assert(!host.target(request)!.page.getURL().includes("example.invalid"))
+
+  // First goto after switching away uses its own viewport and never steals the active pane.
+  const late = { ...request, ...otherScope, steps: [{ action: "goto", url }, click] }
+  const opened = await driveProject(late)
+  assert(opened && !opened.isError, JSON.stringify(opened?.content[0]))
+  const guest = host.target(late)!
+  assert(!guest.visible && host.target(request)!.visible)
+  for (let i = 0; i < 4; i++) {
+    await command({ action: "bind", scope: { ...scope, sessionID: "ses_warm_" + i } })
+    await command({ action: "navigate", url: new URL("/other", url).href })
+  }
+  assert.equal(latest()?.length, 4)
+  assert.equal(await guest.page.executeJavaScript("n"), 1)
+  await command({ action: "bind", scope: otherScope })
+  assert(updates.at(-1)?.reveal)
+  await mount()
+  assert.equal(host.target(late), guest)
+  await share(false)
+  await command({ action: "unbind" })
+  await assert.rejects(driveProject(late), /manual control/)
   host.dispose()
+  assert.deepEqual(latest(), [])
+  lifetime.abort()
   win.destroy()
   server.close()
   console.log(
-    "PASS one document, handover, manual stop, cancellation, scaled input and inspection, isolation, disposal",
+    "PASS background and first goto, handover, cancellation, scaled input, isolation, retention, disposal",
   )
 }
 main().then(

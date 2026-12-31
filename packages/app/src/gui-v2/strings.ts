@@ -220,7 +220,7 @@ const en = {
   "compose.openTabs": "Open sessions",
   "reader.interruptSend": "Interrupt and send",
   "reader.interrupting": "Interrupting…",
-  "reader.interruptHint": "Stop the current run and send this draft as a new turn.",
+  "reader.interruptHint": "Interrupt this turn and send. Earlier background tasks keep running.",
   "reader.queue": "After this turn",
   // 投出后仍可改、撤或立即送达的等待消息；状态与结果都以服务端为准。
   "reader.queue.waiting": "Messages waiting to send",
@@ -755,7 +755,7 @@ const zh: Record<GuiV2Key, string> = {
   "compose.openTabs": "已打开的会话",
   "reader.interruptSend": "中断并发送",
   "reader.interrupting": "正在中断…",
-  "reader.interruptHint": "停止当前任务，用这条草稿开始新一轮。",
+  "reader.interruptHint": "中断本轮并发送，之前轮次的后台任务继续运行。",
   "reader.queue": "排在本轮之后",
   "reader.queue.waiting": "待发送的消息",
   "reader.queue.next": "下一步送达",

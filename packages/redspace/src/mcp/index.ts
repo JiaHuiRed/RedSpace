@@ -1216,6 +1216,7 @@ export const layer = Layer.effect(
         const cfg = yield* cfgSvc.get()
         const bridge = yield* EffectBridge.make()
         const config = cfg.mcp ?? {}
+        let previous = config
         const s: State = {
           sources: new Map(),
           directory: yield* InstanceState.directory,
@@ -1290,12 +1291,55 @@ export const layer = Layer.effect(
             yield* Fiber.interrupt(connecting)
             yield* Effect.forEach(Object.keys(s.clients), (name) => closeClient(s, name), { concurrency: "unbounded" })
             for (const [name, flow] of pendingOAuthTransports) {
-              const server = config[name]
+              const server = previous[name]
               if (flow.owner === s.directory && server && isMcpConfigured(server) && server.type === "remote" && server.url === flow.url)
                 pendingOAuthTransports.delete(name)
             }
           }),
         )
+        // Reconcile effective entries only. Preserve manual disconnects, lazy clients and in-flight
+        // requests on other servers, including when a project overrides the changed global entry.
+        const reconcile = Effect.fnUntraced(function* () {
+          if (s.disposed) return
+          const next = (yield* cfgSvc.get()).mcp ?? {}
+          if (s.disposed) return
+          const before = previous
+          previous = next
+          for (const name of new Set([...Object.keys(before), ...Object.keys(next)])) {
+            const mcp = next[name]
+            if (JSON.stringify(before[name]) === JSON.stringify(mcp)) continue
+            if (s.disposed) return
+            const enabled = mcp && isMcpConfigured(mcp) && mcp.enabled !== false
+            if (enabled && s.clients[name] && s.sources.get(name) === sourceKey(mcp)) continue
+
+            const pending = s.creating.get(name)
+            if (pending) s.cancelled.add(name)
+            const request = {}
+            s.requests.set(name, request)
+            s.reconnect.delete(name)
+            s.invalid.delete(name)
+            s.status[name] = { status: "disabled" }
+            yield* closeClient(s, name)
+            if (s.disposed || s.requests.get(name) !== request) continue
+            const deferred = enabled && shouldDeferStartup(s, name, mcp)
+            if (deferred) s.status[name] = { status: "deferred" }
+            else if (enabled) s.status[name] = { status: "connecting" }
+            yield* bus.publish(ToolsChanged, { server: name }).pipe(Effect.ignore)
+            if (!enabled || deferred) {
+              if (s.requests.get(name) === request) s.requests.delete(name)
+              continue
+            }
+
+            // Connecting can take up to two server timeouts. Keep it off the config write path.
+            yield* bridge.run(Effect.forkScoped(Effect.gen(function* () {
+              if (pending) yield* Deferred.await(pending)
+              if (s.disposed || s.requests.get(name) !== request) return
+              yield* createAndStoreInState(s, name, mcp)
+            })))
+          }
+        })
+        yield* Config.onDirectoryChange(cfgSvc, ["mcp", "plugin"], bridge.run(reconcile()))
+
         yield* Fiber.join(connecting).pipe(
           Effect.timeout(STARTUP_GRACE),
           Effect.catch(() =>
@@ -1337,49 +1381,9 @@ export const layer = Layer.effect(
           ),
         )
 
-        // 260603 Red 配置热重载：watch redcode.jsonc 自动触发 MCP 重连
-        const mcpDir = s.directory
-        const cfgPath = path.join(mcpDir, `${profileName()}.jsonc`)
+        const cfgPath = path.join(s.directory, `${profileName()}.jsonc`)
         if (fs.existsSync(cfgPath)) {
           let timer: ReturnType<typeof setTimeout> | null = null
-          const reconcile = Effect.fnUntraced(function* () {
-            if (s.disposed) return
-            const newCfg = yield* cfgSvc.get()
-            if (s.disposed) return
-            const newMcps = newCfg.mcp ?? {}
-            const currentNames = new Set([...Object.keys(s.clients), ...s.deferred.keys(), ...s.creating.keys()])
-
-            for (const name of currentNames) {
-              if (!newMcps[name] || newMcps[name]?.enabled === false) {
-                s.requests.delete(name)
-                if (s.creating.has(name)) s.cancelled.add(name)
-                s.status[name] = { status: "disabled" }
-                yield* closeClient(s, name)
-              }
-            }
-            for (const [name, mcp] of Object.entries(newMcps)) {
-              if (s.disposed) return
-              if (!isMcpConfigured(mcp) || mcp.enabled === false) continue
-              if (s.clients[name] && s.sources.get(name) !== sourceKey(mcp)) {
-                s.status[name] = { status: "disabled" }
-                yield* closeClient(s, name)
-              }
-              if (!s.clients[name]) {
-                // 261111 Red 热重载不能绕过懒启动：此前只查 clients 不存在就 spawn，而 deferred 的
-                // 服务器本来就没有 client，改一次配置会把所有「首次调用才连」的服务一起拉起。
-                // 新配置仍满足 lazy 条件就保持 deferred；改成 eager 或缓存消失时 shouldDeferStartup
-                // 自然为 false，照旧连接。
-                if (shouldDeferStartup(s, name, mcp)) {
-                  if (s.status[name]?.status !== "deferred") {
-                    s.status[name] = { status: "deferred" }
-                    yield* bus.publish(ToolsChanged, { server: name }).pipe(Effect.ignore)
-                  }
-                  continue
-                }
-                yield* createAndStoreInState(s, name, mcp).pipe(Effect.catch(() => Effect.void))
-              }
-            }
-          })
           const changeHandler: fs.WatchListener<string> = () => {
             if (s.disposed) return
             if (timer) clearTimeout(timer)

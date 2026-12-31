@@ -307,7 +307,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
       },
     )
 
-    async function activity(): Promise<((SessionActivity & { scope: string }) | undefined)[]> {
+    async function activity(): Promise<((SessionActivity & { scope: string; partial?: boolean }) | undefined)[]> {
       const paths = directories()
       const connection = options.connection
       // One-directory reads stay local. Never wake every worktree on an outage or access denial.
@@ -357,7 +357,7 @@ function SessionData(props: SessionScope & IslandProps & { publish: (model?: Isl
           actors.set(id, result.scope)
       }
       run.auxiliaryDone = true
-      const failed = extra.some((item) => !item)
+      const failed = extra.some((item) => !item || item.partial)
       batch(() => {
         setStore({ auxiliaryReady: !failed, auxiliaryError: failed })
         setStore("confirmedRows", reconcile({}))

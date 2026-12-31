@@ -57,11 +57,11 @@ export const mcpHandlers = HttpApiBuilder.group(InstanceHttpApi, "mcp", (handler
       return true
     })
 
-    // 261031 Red 先断开再删定义：只删配置的话，当前实例里还挂着旧客户端与工具表。
-    // 配置可能写在本地覆盖层，所以交给 Config.removeGlobalMCP 逐文件处理。
+    // Configured clients reconcile in their own directories. A project may still provide
+    // the same name. Only a runtime-only client needs an explicit disconnect here.
     const remove = Effect.fn("McpHttpApi.remove")(function* (ctx: { params: { name: string } }) {
-      yield* mcp.disconnect(ctx.params.name)
       const { files } = yield* config.removeGlobalMCP(ctx.params.name)
+      if (!files.length) yield* mcp.disconnect(ctx.params.name)
       return files.length > 0
     })
 

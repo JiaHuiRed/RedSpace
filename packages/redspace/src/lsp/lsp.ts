@@ -11,7 +11,8 @@ import { Config } from "@/config/config"
 import { Process } from "@/util/process"
 import { editorReferences, godotRoot, requestReferences, requestSymbolData, type ReferenceInput } from "./references"
 import { spawn as lspspawn } from "./launch"
-import { Cause, Duration, Effect, Layer, Context, Option, RcMap, Schema, ScopedCache } from "effect"
+import { isDeepStrictEqual } from "node:util"
+import { Cause, Clock, Duration, Effect, Layer, Context, Option, RcMap, Schema, ScopedCache } from "effect"
 import { EffectBridge } from "@/effect/bridge"
 import { InstanceState } from "@/effect/instance-state"
 import { containsPath, type InstanceContext } from "@/project/instance-context"
@@ -126,7 +127,7 @@ const filterExperimentalServers = (servers: Record<string, LSPServer.Info>, flag
 }
 
 type LocInput = { file: string; line: number; character: number }
-type ServerKey = { root: string; id: string }
+type ServerKey = { root: string; id: string; version: number }
 type TouchMode = "document" | "full" | "first-open" | "sync"
 
 interface State {
@@ -135,8 +136,7 @@ interface State {
   starting: number
   pool: RcMap.RcMap<ServerKey, LSPClient.Info | undefined>
   clients: Map<ServerKey, LSPClient.Info>
-  servers: Record<string, LSPServer.Info>
-  broken: Set<string>
+  servers: Record<string, LSPServer.Info & { entry: unknown; version: number; retry: Map<string, number> }>
 }
 
 export interface Interface {
@@ -170,61 +170,70 @@ export const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>(
       Effect.fn("LSP.state")(function* (ctx) {
-        const cfg = yield* config.get()
+        let version = 0
+        const clock = yield* Clock.Clock
+        const configure = (lsp: Config.Info["lsp"], previous?: State) => {
+          const servers: Record<string, LSPServer.Info> = {}
 
-        const servers: Record<string, LSPServer.Info> = {}
+          if (!lsp) {
+            log.info("all LSPs are disabled")
+          } else {
+            for (const server of Object.values(LSPServer)) {
+              servers[server.id] = server
+            }
 
-        if (!cfg.lsp) {
-          log.info("all LSPs are disabled")
-        } else {
-          for (const server of Object.values(LSPServer)) {
-            servers[server.id] = server
-          }
+            filterExperimentalServers(servers, flags)
 
-          filterExperimentalServers(servers, flags)
-
-          if (cfg.lsp !== true) {
-            for (const [name, item] of Object.entries(cfg.lsp)) {
-              const existing = servers[name]
-              if (item.disabled) {
-                log.info(`LSP server ${name} is disabled`)
-                delete servers[name]
-                continue
-              }
-              servers[name] = {
-                ...existing,
-                id: name,
-                root: existing?.root ?? (async (_file, ctx) => ctx.directory),
-                extensions: item.extensions ?? existing?.extensions ?? [],
-                spawn: async (root) => ({
-                  process: lspspawn(item.command[0], item.command.slice(1), {
-                    cwd: root,
-                    env: { ...process.env, ...item.env },
+            if (lsp !== true) {
+              for (const [name, item] of Object.entries(lsp)) {
+                const existing = servers[name]
+                if (item.disabled) {
+                  log.info(`LSP server ${name} is disabled`)
+                  delete servers[name]
+                  continue
+                }
+                servers[name] = {
+                  ...existing,
+                  id: name,
+                  root: existing?.root ?? (async (_file, ctx) => ctx.directory),
+                  extensions: item.extensions ?? existing?.extensions ?? [],
+                  spawn: async (root) => ({
+                    process: lspspawn(item.command[0], item.command.slice(1), {
+                      cwd: root,
+                      env: { ...process.env, ...item.env },
+                    }),
+                    initialization: item.initialization,
                   }),
-                  initialization: item.initialization,
-                }),
+                }
               }
             }
+
+            log.info("enabled LSP servers", {
+              serverIds: Object.values(servers)
+                .map((server) => server.id)
+                .join(", "),
+            })
           }
 
-          log.info("enabled LSP servers", {
-            serverIds: Object.values(servers)
-              .map((server) => server.id)
-              .join(", "),
-          })
+          const active: State["servers"] = {}
+          for (const [id, server] of Object.entries(servers)) {
+            const entry = lsp && lsp !== true ? lsp[id] : undefined
+            const old = previous?.servers[id]
+            active[id] = old && isDeepStrictEqual(old.entry, entry)
+              ? old
+              : { ...server, entry, version: ++version, retry: new Map() }
+          }
+          const godot = !!lsp && (lsp === true || !lsp.gdscript) &&
+            !Object.values(servers).some((server) => server.extensions.includes(".gd"))
+          return { servers: active, godot }
         }
 
         const bridge = yield* EffectBridge.make()
         const s: State = {
-          godot:
-            !!cfg.lsp &&
-            (cfg.lsp === true || !cfg.lsp.gdscript) &&
-            !Object.values(servers).some((server) => server.extensions.includes(".gd")),
+          ...configure((yield* config.get()).lsp),
           disposed: false,
           starting: 0,
           clients: new Map(),
-          servers,
-          broken: new Set(),
           pool: yield* RcMap.make({
             // Each request borrows its own root's process. Status and cached diagnostics
             // are observations, not leases. Other servers retain their instance lifetime.
@@ -235,13 +244,16 @@ export const layer = Layer.effect(
 
         const launch = Effect.fnUntraced(function* (key: ServerKey) {
           const { root, id } = key
+          const server = s.servers[id]
+          if (server?.version !== key.version) return
           let handle: LSPServer.Handle | undefined
           let client: LSPClient.Info | undefined
           yield* Effect.addFinalizer(() =>
             Effect.promise(async () => {
-              if (client && s.clients.delete(key)) {
+              if (client) {
+                const visible = s.clients.delete(key)
                 await client.shutdown()
-                if (!s.disposed) await Bus.publish(ctx, Event.Updated, {})
+                if (visible && !s.disposed) await Bus.publish(ctx, Event.Updated, {})
               } else if (handle) {
                 await Process.stop(handle.process)
               }
@@ -250,17 +262,21 @@ export const layer = Layer.effect(
 
           s.starting++
           return yield* Effect.promise(async (signal) => {
-            handle = await servers[id].spawn(root, ctx, flags).catch((error) => {
+            // Missing executables may take longer to install than a transient spawn or handshake failure.
+            let retryMs = 120_000
+            handle = await server.spawn(root, ctx, flags).catch((error) => {
+              retryMs = 30_000
               log.error(`Failed to spawn LSP server ${id}`, { error })
               return undefined
             })
             if (!handle) {
-              s.broken.add(root + id)
+              server.retry.set(root, clock.currentTimeMillisUnsafe() + retryMs)
               return
             }
             // The instance can close while an executable is still being resolved.
-            if (signal.aborted || s.disposed) {
+            if (signal.aborted || s.disposed || s.servers[id] !== server) {
               await Process.stop(handle.process)
+              handle = undefined
               return
             }
             log.info("spawned lsp server", { serverID: id, root })
@@ -270,9 +286,9 @@ export const layer = Layer.effect(
                 if (!signal.aborted) log.error(`Failed to initialize LSP client ${id}`, { error })
                 return undefined
               })
-            if (signal.aborted || s.disposed) return
+            if (signal.aborted || s.disposed || s.servers[id] !== server) return
             if (!client) {
-              s.broken.add(root + id)
+              server.retry.set(root, clock.currentTimeMillisUnsafe() + 30_000)
               await Process.stop(handle.process)
               handle = undefined
               return
@@ -291,6 +307,19 @@ export const layer = Layer.effect(
           }).pipe(Effect.ensuring(Effect.sync(() => { s.starting-- })))
         })
 
+        yield* Config.onDirectoryChange(config, ["lsp", "plugin"], Effect.gen(function* () {
+          const next = configure((yield* config.get()).lsp, s)
+          if (s.disposed) return
+          Object.assign(s, next)
+          // Hide retired clients immediately. RcMap releases them once existing RPCs finish.
+          let changed = false
+          for (const key of [...(yield* RcMap.keys(s.pool))]) {
+            if (s.servers[key.id]?.version === key.version) continue
+            if (s.clients.delete(key)) changed = true
+            yield* RcMap.invalidate(s.pool, key)
+          }
+          if (changed) yield* Effect.promise(() => Bus.publish(ctx, Event.Updated, {}))
+        }))
         yield* Effect.addFinalizer(() => Effect.sync(() => { s.disposed = true }))
         return s
       }),
@@ -316,13 +345,23 @@ export const layer = Layer.effect(
           if (s.disposed) return []
           if (server.extensions.length && !server.extensions.includes(extension)) continue
           const root = yield* Effect.promise(() => server.root(file, ctx))
-          if (root && !s.broken.has(root + server.id)) keys.push({ root, id: server.id })
+          if (!root || s.servers[server.id] !== server) continue
+          const key = { root, id: server.id, version: server.version }
+          const retryAt = server.retry.get(root)
+          if (retryAt !== undefined) {
+            if (syncOnly || (yield* Clock.currentTimeMillis) < retryAt) continue
+            // Drop the cached failed lookup once. Concurrent callers share the next launch.
+            server.retry.delete(root)
+            yield* RcMap.invalidate(s.pool, key)
+          }
+          keys.push(key)
         }
       }
 
       const clients: LSPClient.Info[] = []
       for (const key of keys) {
         if (s.disposed) return []
+        if (s.servers[key.id]?.version !== key.version) continue
         const borrow = syncOnly || file === undefined
           ? RcMap.getOption(s.pool, key).pipe(Effect.map(Option.getOrUndefined))
           : RcMap.get(s.pool, key)
@@ -341,7 +380,7 @@ export const layer = Layer.effect(
         if (s.disposed) continue
         stats.connected += s.clients.size
         stats.starting += s.starting
-        stats.broken += s.broken.size
+        for (const server of Object.values(s.servers)) stats.broken += server.retry.size
       }
       return stats
     })
@@ -357,7 +396,7 @@ export const layer = Layer.effect(
       for (const client of s.clients.values()) {
         result.push({
           id: client.serverID,
-          name: s.servers[client.serverID].id,
+          name: client.serverID,
           root: path.relative(ctx.directory, client.root),
           status: "connected",
         })
@@ -369,13 +408,14 @@ export const layer = Layer.effect(
       const ctx = yield* InstanceState.context
       if (!acceptsFile(file, ctx)) return false
       const s = yield* InstanceState.get(state)
+      const now = yield* Clock.currentTimeMillis
       return yield* Effect.promise(async () => {
         const extension = path.parse(file).ext || file
         for (const server of Object.values(s.servers)) {
           if (server.extensions.length && !server.extensions.includes(extension)) continue
           const root = await server.root(file, ctx)
           if (!root) continue
-          if (s.broken.has(root + server.id)) continue
+          if (s.servers[server.id] !== server || (server.retry.get(root) ?? 0) > now) continue
           return true
         }
         return purpose === "references" && extension === ".gd" && s.godot && !!(await godotRoot(file, ctx.directory))

@@ -6,7 +6,8 @@
 // and kills the process when the test scope closes. The OS-assigned port is
 // parsed off the "listening on http://..." line.
 import { describe, expect } from "bun:test"
-import { Effect } from "effect"
+import { Effect, Fiber } from "effect"
+import { createOpencodeClient } from "@redcode-ai/sdk/v2"
 import { HttpClient } from "effect/http"
 import { cliIt } from "../../lib/cli-process"
 
@@ -31,6 +32,35 @@ describe("redcode serve (subprocess)", () => {
         expect(body).toBeDefined()
       }),
     60_000,
+  )
+
+  cliIt.live("global settings reach a running session without aborting it or rewriting pinned tools",
+    ({ redcode, llm, home }) => Effect.gen(function* () {
+      const server = yield* redcode.serve()
+      const sdk = createOpencodeClient({ baseUrl: server.url, directory: home })
+      const options = { throwOnError: true } as const
+      const { data } = yield* Effect.promise(() => sdk.session.create({ title: "Settings", mode: "code" }, options))
+      const send = () => Effect.promise(() => sdk.session.prompt({
+        sessionID: data.id, agent: "build", model: { providerID: "test", modelID: "test-model" },
+        parts: [{ type: "text", text: "Continue" }],
+      }, options))
+      const gate = Promise.withResolvers<void>()
+      yield* llm.hold("Done", gate.promise)
+      const turn = yield* send().pipe(Effect.forkChild)
+      yield* llm.wait(1).pipe(Effect.timeout("10 seconds"))
+      const explore = { light: "test/test-model", strong: "test/strong" }
+      yield* Effect.promise(() => sdk.global.config.update({
+        config: { subagent_models: { explore }, permission: { edit: "ask" } },
+      }, options))
+      yield* Effect.promise(() => sdk.global.config.permissionRemove({ key: "edit" }, options))
+      gate.resolve()
+      expect((yield* Fiber.join(turn)).data.info.error).toBeUndefined()
+      yield* llm.text("Finished")
+      expect((yield* send()).data.info.error).toBeUndefined()
+      const [before, after] = yield* llm.inputs
+      expect(after!.tools).toEqual(before!.tools)
+      expect(JSON.stringify(after!.messages)).toContain("strong=test/strong")
+    }), 60_000,
   )
 
   // The scope-close finalizer must actually terminate the child. Without this

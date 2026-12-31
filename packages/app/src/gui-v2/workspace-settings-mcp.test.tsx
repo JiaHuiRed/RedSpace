@@ -7,7 +7,7 @@ import type { SettingsMcpKey } from "./workspace-settings-mcp.strings"
 import { settingsMcpT } from "./workspace-settings-mcp.strings"
 
 // Focused headless tests for the MCP settings group: runtime state per directory,
-// one in-flight operation at a time, and config toggles kept separate from it.
+// one in-flight operation per server, and config toggles kept separate from it.
 
 const cleanups: Array<() => void> = []
 
@@ -165,23 +165,25 @@ test("failed and disabled servers connect and reread the status", async () => {
   expect(statusReads(fake.calls)).toBe(before + 2)
 })
 
-test("only one runtime operation runs at a time and every runtime button disables", async () => {
+test("a slow connection blocks duplicate requests only for that server", async () => {
   let release!: (result: unknown) => void
   const gate = new Promise((resolve) => {
     release = resolve
   })
   const fake = fakeClient({
     status: () => ({ a: { status: "disabled" }, b: { status: "disabled" } }),
-    connect: () => gate,
+    connect: async ({ name }) => name === "a" ? gate : { data: true },
   })
   mount({ client: fake.client })
 
   await waitFor(() => document.querySelectorAll('[data-action="connect-mcp"]').length === 2)
   document.querySelector<HTMLButtonElement>('[data-mcp="a"] [data-action="connect-mcp"]')!.click()
-  await waitFor(() => document.querySelectorAll('[data-action="connect-mcp"]:disabled').length === 2)
-
+  await waitFor(() => document.querySelectorAll('[data-action="connect-mcp"]:disabled').length === 1)
+  document.querySelector<HTMLButtonElement>('[data-mcp="a"] [data-action="connect-mcp"]')!.click()
   document.querySelector<HTMLButtonElement>('[data-mcp="b"] [data-action="connect-mcp"]')!.click()
-  expect(fake.calls.filter((call) => call.method === "connect").length).toBe(1)
+  await waitFor(() => statusReads(fake.calls) === 2)
+  expect(fake.calls.filter((call) => call.method === "connect").map((call) => call.params?.name)).toEqual(["a", "b"])
+  expect(document.querySelector('[data-mcp="a"] [data-action="connect-mcp"]:disabled')).not.toBeNull()
 
   release({ data: true })
   await waitFor(() => document.querySelectorAll('[data-action="connect-mcp"]:disabled').length === 0)

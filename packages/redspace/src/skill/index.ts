@@ -341,6 +341,9 @@ export const layer = Layer.effect(
       }),
     )
 
+    yield* Config.refreshOn(config, ["skills", "plugin"], discovered)
+    yield* Config.refreshOn(config, ["skills", "plugin"], state)
+
     const get = Effect.fn("Skill.get")(function* (name: string) {
       const s = yield* InstanceState.get(state)
       return s.skills[name]

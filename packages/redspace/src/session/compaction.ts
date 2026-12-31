@@ -20,7 +20,7 @@ import { Cause, Clock, Effect, Exit, Layer, Context, Option, Schema } from "effe
 import path from "node:path"
 import { Permission } from "@/permission"
 import { InstanceState } from "@/effect/instance-state"
-import { isOverflow as overflow, level as overflowLevel, usable, type Level } from "./overflow"
+import { isOverflow as overflow, level as overflowLevel, budget, usable, type Level } from "./overflow"
 import { serviceUse } from "@/effect/service-use"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { NativeCompaction } from "@/config/native-compaction"
@@ -612,10 +612,13 @@ export const layer = Layer.effect(
         const mainModel = yield* provider.getModel(userMessage.model.providerID, userMessage.model.modelID).pipe(
           Effect.orDie,
         )
-        const spec = NativeCompaction.resolve(
-          cfg.compaction?.native,
-          usable({ cfg, model: mainModel, outputTokenMax: flags.outputTokenMax }),
-        )
+        const marker = parent.parts.find((part) => part.type === "compaction")
+        const window = { cfg, model: mainModel, outputTokenMax: flags.outputTokenMax }
+        const base = NativeCompaction.resolve(cfg.compaction?.native, usable(window))
+        // A queued automatic summary belongs to the threshold that fired, even after a settings change.
+        const spec = input.auto
+          ? NativeCompaction.automatic(base, marker?.trigger?.limit || budget(window, base).limit)
+          : base
         mark("projection")
         const active = ContextCompaction.list(input.sessionID)
         const route = yield* llm.prefixRoute(mainModel)
@@ -648,7 +651,6 @@ export const layer = Layer.effect(
         // 261010 Red 选段锚点用 provider 实报的完整请求（触发口径），不是历史粗估——
         // 现场 250k 实报被 171k 粗估顶替后，回收需求只剩 27k，7 条消息就提前收工。
         // 实报缺失（首个请求/未回执）退回粗估，行为同旧。
-        const marker = parent.parts.find((part) => part.type === "compaction")
         // 预检占位本身没有 usage。使用同一条已核对的实报及增量，避免选段时丢掉工具回传。
         const last = view.findLast((message) => message.info.role === "assistant" && !message.info.summary)?.info
         const measured = marker?.trigger?.count ?? (last?.role === "assistant" ? last.tokens.context ?? 0 : 0)

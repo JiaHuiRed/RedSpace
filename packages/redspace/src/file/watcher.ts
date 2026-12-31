@@ -71,7 +71,7 @@ export const layer = Layer.effect(
     const config = yield* Config.Service
     const git = yield* Git.Service
 
-    const state = yield* InstanceState.make(
+    const state: InstanceState.InstanceState<void> = yield* InstanceState.make(
       Effect.fn("FileWatcher.state")(
         function* () {
           if (yield* Flag.REDCODE_EXPERIMENTAL_DISABLE_FILEWATCHER) return
@@ -120,6 +120,7 @@ export const layer = Layer.effect(
             )
           }
 
+          yield* Config.restartOn(config, "watcher", () => state)
           const cfg = yield* config.get()
           const cfgIgnores = cfg.watcher?.ignore ?? []
 

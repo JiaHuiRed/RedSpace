@@ -1,5 +1,5 @@
 import { canSuggestWith, suggestionEffort } from "@redcode-ai/core/composer-suggestion-policy"
-import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { Model, OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import type { ModelEffortPickerLabels, PickerModel, PickerProvider } from "@/components/model-effort-picker-view"
 import type { PickerModelKey } from "@/utils/model-picker"
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js"
@@ -7,7 +7,7 @@ import { loadProviderCatalog, loadReaderProviders } from "./reader-insights"
 import { modelHidden, readModelVisibility } from "./session-model-preferences"
 import { sessionModelT } from "./session-model.strings"
 
-export type CatalogModel = PickerModel & { variants: string[] }
+export type CatalogModel = PickerModel & { variants: string[]; context?: number; autoCompaction?: Model["autoCompaction"] }
 
 // 工程设置与输入框共用项目的可见目录；选择和保存仍归各自的宿主。
 export async function readModelCatalog(
@@ -36,6 +36,8 @@ export async function readModelCatalog(
         id: model.id,
         name: model.name || model.id,
         cost: model.cost,
+        context: model.limit?.context,
+        autoCompaction: model.autoCompaction,
         variants,
       })
     }

@@ -9,11 +9,19 @@ const MAX_EXCERPT_LENGTH = 32_000
 const sourceExtension = /\.(?:[cm]?[jt]sx?|rs|go|py|kt|java|cs|c|cc|cpp|h|hpp|md)$/i
 const secretSegment = /(?:^|[-_.])(?:env|secret[s]?|credentials?|password[s]?|tokens?|keys?|private)(?:$|[-_.])/i
 let epoch = 0
-export function invalidateMobileApprovalPolicy() {
+let globalEpoch = 0
+const projectEpochs = new Map<string, number>()
+export function invalidateMobileApprovalPolicy(directories?: ReadonlySet<string>) {
   epoch++
+  if (directories) {
+    for (const dir of directories) projectEpochs.set(dir, epoch)
+    return
+  }
+  globalEpoch = epoch
+  projectEpochs.clear()
 }
-export function mobileApprovalPolicyEpoch() {
-  return epoch
+export function mobileApprovalPolicyEpoch(directory: string) {
+  return projectEpochs.get(directory) ?? globalEpoch
 }
 
 function identity(stat: BigIntStats) {

@@ -240,5 +240,5 @@ test("real MCP: idle timeout excludes active work, allows close, restart and new
   assert.match((await steps(observe))[0].error, /no page open/)
   assert.equal((await steps(close))[0].ok, true)
   assert.equal((await steps({ action: "newpage" }, go, observe, close))[2].title, "WebQA")
-  assert.equal((await steps(go, observe))[1].title, "WebQA")
+  assert.equal((await steps(go, { action: "reload", waitUntil: "load" }, observe))[2].title, "WebQA")
 })

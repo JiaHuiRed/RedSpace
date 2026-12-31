@@ -91,6 +91,7 @@ import { InstanceStore } from "@/project/instance-store"
 import { Worktree } from "@/worktree"
 import { canStartSubagent, TaskTool, type TaskPromptOps } from "@/tool/task"
 import { SessionRunState } from "./run-state"
+import { RunOwner } from "./run-owner"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionEvent } from "@redcode-ai/core/session-event"
@@ -112,6 +113,9 @@ import { Commitment } from "@/companion/commitment"
 import { companionContinuity, companionWorkspace, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-continuity"
 import { companionAgent, isCompanionChat } from "./companion"
 import { makeShell } from "./prompt/shell"
+import { Shell } from "@/shell/shell"
+import { ShellPrompt } from "@/tool/shell/prompt"
+import { modelTiers, tierLabel } from "@/tool/task-models"
 import { SessionReminders } from "./reminders"
 import { projectNotice } from "./webqa-preview"
 import { ToolDiscovery } from "./tool-discovery"
@@ -128,7 +132,7 @@ import * as NativeRuntime from "./native-context-runtime"
 import * as ContextCompaction from "./context-compaction"
 import * as NativePreflight from "./native-preflight"
 import { Token } from "@/util/token"
-import { usable as usableContext } from "./overflow"
+import { budget as compactionBudget } from "./overflow"
 import { OutputLoss } from "./output-loss"
 
 // @ts-ignore
@@ -226,6 +230,36 @@ export interface Interface {
 }
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/SessionPrompt") {}
+
+// Keep the pinned declarations byte-stable. Only differences relevant to the next call
+// belong at the request tail, including after restoring a pin from disk.
+function toolSettingsNotice(
+  cfg: Config.Info,
+  tools: Record<string, AITool>,
+  pinned: (name: string) => string | undefined,
+) {
+  const changes: string[] = []
+  const task = tools.task?.description
+  const prior = pinned("task")
+  if (typeof task === "string" && prior && task !== prior) {
+    for (const role of ["explore", "execute"] as const) {
+      const entry = (text: string) => text.split(`\n- ${role}:`)[1]?.split("\n- ")[0]
+      const current = entry(task)
+      const old = entry(prior)
+      if (!current || current === old) continue
+      const pair = modelTiers(cfg.subagent_models, role)
+      if (pair && current.includes(tierLabel(pair))) changes.push(`${role} ${tierLabel(pair)}`)
+      else if (!pair && old?.includes("model_tier:")) changes.push(`${role}: omit model_tier.`)
+    }
+  }
+  const bash = tools.bash?.description
+  const previous = pinned("bash")
+  if (typeof bash === "string" && previous && bash !== previous) {
+    const { name } = Shell.agentDefault(cfg)
+    if (!previous.includes(`(Shell: ${name})`)) changes.push(`Default shell: ${name}. ${ShellPrompt.execution(name)}`)
+  }
+  return changes.length ? "[System notice] Updated tool settings for new calls. " + changes.join(" ") : undefined
+}
 
 export const layer = Layer.effect(
   Service,
@@ -1683,6 +1717,8 @@ export const layer = Layer.effect(
       // 和「回合中途新到的」—— 只有后者才该提醒，且只提醒一次（详见下方注入处的注释）。
       // 260814 Red 起点改存消息本体：ID 48 位编码 795 天回绕后字典序失真（见 MessageV2.compareTime），
       // 边界比较必须走 time.created。
+      const owner = yield* RunOwner
+      const turnParents = owner?.sessionID === sessionID ? owner.turnParents : undefined
       let turnStart: MessageV2.User | undefined
       let shellReceipts = new ShellReceipts(sessionID)
       let claimedUserID: MessageID | undefined
@@ -1719,6 +1755,7 @@ export const layer = Layer.effect(
         outputLossRetried = false
         omitHistoryReferences = false
         turnStart = undefined
+        turnParents?.clear()
         shellReceipts = new ShellReceipts(sessionID)
         remindedUserIDs.clear()
       }
@@ -2105,8 +2142,10 @@ export const layer = Layer.effect(
           MessageV2.compareTime(stepSettings.user, lastAssistant) > 0
         ) {
           turnStart = stepSettings.user
+          turnParents?.clear()
           shellReceipts = new ShellReceipts(sessionID)
         }
+        turnParents?.add(stepSettings.user.id)
         const visibility = { busyEnter, ownedQueuedMessageID: ownership.claim?.id, turnStart }
         if (busyEnter === "queue") msgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
         touchSession(sessionID)
@@ -2308,6 +2347,9 @@ export const layer = Layer.effect(
           // The skill description follows the permission-scoped catalog above.
           // Fix: pin descriptions + schemas from the first step, overlay on subsequent steps.
           // 261017 Red StructuredOutput 除外——它的 schema 跟随本轮 format（见 overlayToolDefs）。
+          const settingsNotice = toolSettingsNotice(
+            nativeConfig, sortedTools, (name) => cachedTools?.defs.get(name)?.description ?? coldPin?.tools[name]?.description,
+          )
           const isLive = (name: string) => MCP.toolServerName(sortedTools[name]) !== undefined
           let definitionsChanged = false
           if (cachedTools) definitionsChanged = overlayToolDefs(sortedTools, cachedTools.defs, isLive)
@@ -2927,9 +2969,10 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             ? projectNotice({ directory: stepSettings.session.directory, sessionID })
             : undefined
           if (page) log.info("webqa.access", {
-            sessionID, step, version: 1, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
+            sessionID, step, version: 2, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
           })
           const requestTail: ModelMessage[] = [
+            ...(settingsNotice ? [{ role: "user" as const, content: settingsNotice }] : []),
             ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
             ...(exits ? [{ role: "user" as const, content: exits.text }] : []),
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
@@ -2971,10 +3014,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           }
           rebuilt = false
           if (preflight) {
-            const budget = NativeCompaction.resolve(
-              nativeConfig.compaction?.native,
-              usableContext({ cfg: nativeConfig, model, outputTokenMax: flags.outputTokenMax }),
-            )
+            const { limit } = compactionBudget({ cfg: nativeConfig, model, outputTokenMax: flags.outputTokenMax }, nativeSpec)
             const trigger = NativePreflight.check({
               anchor,
               // Dropped whole messages invalidate positional boundaries, just as for the prefix pin.
@@ -2984,9 +3024,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               system,
               tools: offered,
               prefixTokens,
-              limit: budget.triggerTokens,
+              limit,
             })
-            if (trigger.count >= budget.triggerTokens) {
+            if (trigger.count >= limit) {
               nativeAttemptRevision = nativeRevision
               handle.message.finish = "context-preflight"
               handle.message.time.completed = Date.now()
@@ -3575,7 +3615,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
     // busy 到来，不提前宣称新任务已开始。新 delivery 强制普通（Runner 已取消，开新轮）；
     // 此前未领取的 pending_steer 由新轮首步 promote 一并领取，引导内容不丢。
     const interruptPrompt = (input: PromptInput) =>
-      Effect.flatMap(state.cancel(input.sessionID), () =>
+      Effect.flatMap(state.cancel(input.sessionID, "turn"), () =>
         prompt({ ...input, delivery: undefined }).pipe(Effect.catch(Effect.die)),
       )
 

@@ -1,4 +1,4 @@
-import { modelTiers } from "./task-models"
+import { modelTiers, tierLabel } from "./task-models"
 import { OfficeTool } from "./office"
 import { ReminderTool } from "./reminder"
 import { McpCatalog, taskMatch } from "./mcp-catalog"
@@ -588,6 +588,8 @@ export const layer = Layer.effect(
       }),
     )
 
+    yield* Config.refreshOn(config, ["shell", "shellRouting", "tool_output", "compaction.native.enabled", "plugin"], state)
+
     const all: Interface["all"] = Effect.fn("ToolRegistry.all")(function* () {
       const s = yield* InstanceState.get(state)
       return [...s.builtin, ...s.custom] as Tool.Def[]
@@ -624,7 +626,7 @@ export const layer = Layer.effect(
         const guidance = item.name === "explore"
           ? "Light for lookups and tracing. Strong for architecture analysis, diagnosis and review."
           : "Prefer light for clear changes, even across modules. Consider strong for a hard problem like a race or design trade-off."
-        return `${role} model_tier: light=${pair.light} (default), strong=${pair.strong}.\n  ${guidance}`
+        return `${role} ${tierLabel(pair)}\n  ${guidance}`
       }).join("\n")
       return ["Available roles:", description].join("\n")
     })

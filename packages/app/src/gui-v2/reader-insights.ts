@@ -6,6 +6,7 @@ import type { StepSpeed } from "@redcode-ai/core/util/step-speed"
 import type {
   AssistantMessage,
   Goal,
+  Model,
   OpencodeClient,
   Part,
   Provider,
@@ -35,6 +36,10 @@ import { computerDetail } from "./computer-record"
 
 export type ReaderCostCurrency = "USD" | "CNY"
 
+// Thresholds and windows are configuration values. Don't round 1.05M up to 1.1M.
+export const formatContextLimit = (n: number) =>
+  n >= 1_000_000 ? `${n / 1_000_000}M` : n >= 1_000 ? `${n / 1_000}K` : String(n)
+
 /** 当轮/当步的实时窗口指标；累计账本不从这里取。 */
 export type ReaderContextView = {
   message?: AssistantMessage
@@ -44,6 +49,7 @@ export type ReaderContextView = {
   window?: number
   /** 该 assistant 记录的模型窗口上限（config.providers 的 limit.context）。 */
   limit?: number
+  autoCompaction?: Model["autoCompaction"]
   /** window / limit，允许短暂超过 100。 */
   usage?: number
   speed?: StepSpeed
@@ -188,7 +194,7 @@ export function readerRows(props: { rows?: readonly SessionFeedRow[]; feed?: { r
   return props.rows ?? props.feed?.rows ?? EMPTY_ROWS
 }
 
-/** 复用 V1 的纯指标计算；providers 只用来解析 model.limit.context 与显示名。 */
+/** 复用 V1 的纯指标计算，按最后实报的模型展示窗口和自动压缩阈值。 */
 export function readerContextView(rows: readonly SessionFeedRow[], providers: Provider[] | undefined): ReaderContextView {
   const messages = rows.map((row) => row.info)
   const metrics = getSessionContextMetrics(messages, providers ?? [])
@@ -199,6 +205,7 @@ export function readerContextView(rows: readonly SessionFeedRow[], providers: Pr
     modelLabel: context?.modelLabel,
     window: context?.window,
     limit: context?.limit,
+    autoCompaction: context?.model?.autoCompaction,
     usage: context?.usage ?? undefined,
     speed: context?.speed,
     stalled: context?.stalled ?? false,

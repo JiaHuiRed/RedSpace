@@ -3,6 +3,7 @@ import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http"
 import { NodeFileSystem, NodePath } from "@effect/platform-node"
 import { Config } from "@/config/config"
+import { mobileApprovalPolicyEpoch } from "@/permission/mobile-read"
 import { ConfigManaged } from "@/config/managed"
 import { ConfigParse } from "../../src/config/parse"
 import { ConfigRetire } from "../../src/config/retire"
@@ -189,7 +190,7 @@ const withConfigTree = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const root = yield* tmpdirScoped()
-    const global = yield* tmpdirScoped()
+    const global = path.join(yield* tmpdirScoped(), ".redcode")
     const directory = path.join(root, "project")
     yield* Effect.all(
       [
@@ -335,11 +336,11 @@ it.instance("loads shell config field", function* () {
 
 it.instance("updates config and preserves empty shell sentinel", function* () {
   const test = yield* TestInstance
-  yield* writeConfigEffect(test.directory, schemaConfig({ shell: "bash" }), "config.json")
+  yield* writeConfigEffect(test.directory, schemaConfig({ shell: "bash" }), "redcode.json")
 
   yield* Config.Service.use((svc) => svc.update(ConfigParse.schema(Config.Info, { shell: "" }, "test:config")))
 
-  expect(yield* AppFileSystem.use.readJson(path.join(test.directory, "config.json"))).toMatchObject({ shell: "" })
+  expect(yield* AppFileSystem.use.readJson(path.join(test.directory, "redcode.json"))).toMatchObject({ shell: "" })
 })
 
 it.effect("updates global config and omits empty shell key in json", () =>
@@ -916,7 +917,7 @@ it.instance("updates config and writes to file", function* () {
     svc.update(ConfigParse.schema(Config.Info, { model: "updated/model" }, "test:config")),
   )
 
-  const writtenConfig = yield* AppFileSystem.use.readJson(path.join(test.directory, "config.json"))
+  const writtenConfig = yield* AppFileSystem.use.readJson(path.join(test.directory, "redcode.json"))
   expect(writtenConfig).toMatchObject({ model: "updated/model" })
 })
 
@@ -989,6 +990,30 @@ it.effect("merges plugin arrays from global and local configs", () =>
       expect(
         plugins.filter((p) => p.includes("global-plugin") || p.includes("local-plugin")).length,
       ).toBeGreaterThanOrEqual(3)
+    }),
+  ),
+)
+
+it.effect("global edits refresh inherited keys and keep project overrides", () =>
+  withConfigTree(
+    { global: { default_agent: "auto" }, project: { default_agent: "plan" } },
+    Effect.gen(function* () {
+      expect((yield* Config.use.get()).default_agent).toBe("plan")
+      const directory = (yield* InstanceRef)!.directory
+      const other = mobileApprovalPolicyEpoch("another-workspace")
+      const epoch = () => mobileApprovalPolicyEpoch(directory)
+      const initial = epoch()
+      yield* Config.use.updateGlobal({ busy_enter: "queue" })
+      yield* Config.use.updateGlobal({ busy_enter: "queue" })
+      expect(epoch()).toBe(initial)
+      yield* Config.use.update({ permission: { read: "deny" } })
+      const restricted = epoch()
+      expect(restricted).toBeGreaterThan(initial)
+      expect(mobileApprovalPolicyEpoch("another-workspace")).toBe(other)
+      yield* Config.use.update({ permission: { read: "deny" } })
+      expect(epoch()).toBe(restricted)
+      yield* Config.use.updateGlobal({ default_agent: "redmind", busy_enter: "queue" })
+      expect(yield* Config.use.get()).toMatchObject({ default_agent: "plan", busy_enter: "queue" })
     }),
   ),
 )

@@ -1,7 +1,7 @@
 // 260819 Karina: webqa MCP server — Playwright screenshot + interaction for visual verification.
 // Tools:
 //   webqa_screenshot(url, {width,height,fullPage,waitUntil,waitMs}) -> {path,width,height}
-//   webqa_interact(steps) -> per-step results (goto/click/clickAt/hover/scroll/fill/type/press/
+//   webqa_interact(steps) -> per-step results (goto/reload/click/clickAt/hover/scroll/fill/type/press/
 //                            screenshot/resize/wait/observe/waitFor/eval/tab/newpage/close)
 // Screenshots land in os.tmpdir()/webqa so any agent can read them back.
 // 260824 优化（借鉴 ego-lite 的 snapshotText 设计）：
@@ -125,6 +125,8 @@ async function getBrowser() {
   return browser
 }
 
+const formResponses = new WeakSet()
+
 async function getPage() {
   if (!page) {
     const b = await getBrowser()
@@ -136,6 +138,12 @@ async function getPage() {
       context = ctx
       ctx.on("page", (opened) => {
         trackPage(opened)
+        opened.on("response", (response) => {
+          const request = response.request()
+          if (!request.isNavigationRequest() || response.frame() !== opened.mainFrame()) return
+          if (request.method() === "GET") formResponses.delete(opened)
+          else formResponses.add(opened)
+        })
         opened.once("close", () => {
           if (page !== opened) return
           page = ctx.pages().at(-1) ?? null
@@ -270,6 +278,7 @@ server.tool(
 const stepSchema = z.object({
   action: z.enum([
     "goto",
+    "reload",
     "click",
     "clickAt",
     "hover",
@@ -306,7 +315,7 @@ const stepSchema = z.object({
   index: z.number().int().nonnegative().optional().describe("tab switch/close 用 list 返回的下标"),
   ms: z.number().int().positive().optional().describe("wait 时长或 waitFor/hover/eval 超时。eval 默认 30000，超时只停止等待"),
   maxChars: z.number().int().positive().optional().describe("observe 字符上限，默认 120000"),
-  diagnostics: z.boolean().optional().describe("observe 附最近 12 条页面、控制台、网络错误"),
+  diagnostics: z.boolean().optional().describe("observe 附最近 12 条错误。桌面共享页另报当前端口状态 service，历史 HTTP 错误不代表已停服"),
   incremental: z.boolean().optional().describe("observe 同页同范围差异，+ 行可操作，空表示无变化，否则回全量"),
   expr: z.string().optional().describe("eval 的 JavaScript 表达式"),
   mode: z.enum(["selector", "loadState", "url"]).optional().describe("waitFor 分别传 selector、value 或 url（支持 glob）"),
@@ -319,10 +328,10 @@ const MAX_TABS = 10
 
 server.tool(
   "webqa_interact",
-  "Control a browser across calls. For a shared desktop page start with observe. Otherwise start with goto or newpage. Observe again after handover, navigation or major DOM changes to refresh refs.",
+  "Control a browser across calls. Use existing selectors or refs. Observe when targets are unknown or stale. Use goto for an initial or different URL, reload after a server restart, newpage for a fresh context.",
   {
     steps: z.array(stepSchema).min(1).describe(
-      "按序执行。先 observe 取 [ref=eN]，用 aria-ref=eN 操作，再用 waitFor 或 observe 验证。看布局或画布时 screenshot，自绘控件用视口截图坐标 clickAt。"
+      "按序执行。用 CSS 或 aria-ref=eN 操作。等待变化用 waitFor。看布局或画布用 screenshot，自绘控件用视口截图坐标 clickAt。"
     ),
   },
   async ({ steps }, extra) => serialize(() => runSteps(steps, extra), extra.signal),
@@ -375,6 +384,11 @@ async function runSteps(steps, extra) {
           case "goto":
             await p.goto(s.url, { waitUntil: s.waitUntil ?? "networkidle", timeout: 30000 })
             results.push({ action: "goto", ok: true, url: safeUrl(p.url()) })
+            break
+          case "reload":
+            if (formResponses.has(p)) throw new Error("Reload would resubmit a form. Check its result without resubmitting.")
+            await p.reload({ waitUntil: s.waitUntil ?? "networkidle", timeout: 30000 })
+            results.push({ action: "reload", ok: true, url: safeUrl(p.url()) })
             break
           case "click":
             await p.click(s.selector, { timeout: 10000 })

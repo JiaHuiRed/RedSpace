@@ -158,6 +158,8 @@ export const layer = Layer.effect(
 
     const state = yield* InstanceState.make<State>((ctx) => init(ctx))
 
+    yield* Config.refreshOn(config, ["command", "skills", "mcp", "plugin"], state)
+
     const get = Effect.fn("Command.get")(function* (name: string) {
       const s = yield* InstanceState.get(state)
       return s.commands[name]

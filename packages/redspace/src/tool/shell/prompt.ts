@@ -43,7 +43,7 @@ function renderPrompt(template: string, values: Record<string, string>) {
   })
 }
 
-function execution(shell: string) {
+export function execution(shell: string) {
   switch (shell) {
     case "powershell":
     case "pwsh": {

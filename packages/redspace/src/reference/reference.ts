@@ -203,6 +203,8 @@ export const layer = Layer.effect(
       }),
     )
 
+    yield* Config.refreshOn(config, ["reference", "plugin"], state)
+
     return Service.of({
       init: Effect.fn("Reference.init")(function* () {
         if (!flags.experimentalReference) return

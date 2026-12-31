@@ -3,7 +3,6 @@ import { Reminder } from "@/reminder/reminder"
 import { Config } from "@/config/config"
 import { GlobalBus } from "@/bus/global"
 import { ConfigServer } from "@/config/server"
-import { EffectBridge } from "@/effect/bridge"
 import { Bus } from "@/bus"
 import { BackgroundJob } from "@/background/job"
 import { Installation } from "@/installation"
@@ -80,7 +79,6 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     const lsp = yield* LSP.Service
     const pty = yield* Pty.Service
     const background = yield* BackgroundJob.Service
-    const bridge = yield* EffectBridge.make()
 
     const health = Effect.fn("GlobalHttpApi.health")(function* () {
       return { healthy: true as const, version: InstallationVersion }
@@ -159,15 +157,12 @@ export const globalHandlers = HttpApiBuilder.group(RootHttpApi, "global", (handl
     })
 
     const configUpdate = Effect.fn("GlobalHttpApi.configUpdate")(function* (ctx) {
-      const result = yield* config.updateGlobal(ctx.payload)
-      if (result.changed) bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
-      return result.info
+      return (yield* config.updateGlobal(ctx.payload)).info
     })
 
     const configPermissionRemove = Effect.fn("GlobalHttpApi.configPermissionRemove")(
       function* (ctx: { params: { key: string } }) {
         const result = yield* config.removeGlobalPermission(ctx.params.key)
-        if (result.files.length > 0) bridge.fork(disposeAllInstancesAndEmitGlobalDisposed({ swallowErrors: true }))
         return result.files.length > 0
       },
     )

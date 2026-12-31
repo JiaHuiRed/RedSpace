@@ -946,6 +946,15 @@ export const Model = Schema.Struct({
   capabilities: ProviderCapabilities,
   cost: ProviderCost,
   limit: ProviderLimit,
+  // Effective policy on the public /config/providers copy only. Never a provider option.
+  autoCompaction: optionalOmitUndefined(Schema.Struct({
+    enabled: Schema.Boolean,
+    limit: Schema.Finite,
+    available: Schema.Finite,
+    override: optionalOmitUndefined(Schema.Finite),
+    soft: Schema.Finite,
+    prune: Schema.Finite,
+  })),
   status: ModelStatus,
   options: Schema.Record(Schema.String, Schema.Any),
   headers: Schema.Record(Schema.String, Schema.String),
@@ -1742,6 +1751,8 @@ export const layer = Layer.effect(
         }
       }),
     )
+
+    yield* Config.refreshOn(config, ["provider", "enabled_providers", "disabled_providers", "plugin"], state)
 
     // A cached SDK can close over a key. Retire the whole directory catalog
     // lazily after a login change, even if it happened during initialization.
