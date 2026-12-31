@@ -2828,6 +2828,7 @@ export function SessionReader(props: SessionReaderProps) {
     draftElement.setSelectionRange(text.length, text.length)
   }
 
+  const localDeliverables = () => !props.session?.workspaceID && ["desktop:local", "sidecar"].includes(props.serverKey)
   const voiceDraft = props.mode === "chat" && (!liveSessionID || props.compact || !!props.dailyHistory)
   const voiceOwner = props.draft?.ownerID ?? props.session?.companionID
   const audioModel = createMemo(() => {
@@ -3236,7 +3237,7 @@ export function SessionReader(props: SessionReaderProps) {
                                     turn={row.info.id} images={deliveries().images} open={(path) => inspector.file?.(props.directory, path)} />
                                 ) : undefined}
                                 client={props.client}
-                                local={!props.session?.workspaceID && ["desktop:local", "sidecar"].includes(props.serverKey)}
+                                local={localDeliverables()}
                                 onQuote={quoteToDraft}
                                 verification={checks().length ? (
                                   <TurnVerificationPanel

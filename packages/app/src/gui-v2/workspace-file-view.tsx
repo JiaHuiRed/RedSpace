@@ -138,6 +138,7 @@ export function WorkspaceFilePreview(props: {
   line?: number
   expectedLine?: string
   forceSource?: boolean
+  position?: ReadingPosition
 }) {
   const [file, setFile] = createSignal<FileState>({ status: "loading", path: props.path })
   const [attempt, setAttempt] = createSignal(0)
@@ -161,14 +162,14 @@ export function WorkspaceFilePreview(props: {
     // in this current-source view, never an automatic replay of a diff lookup.
     if (value.content.split("\n")[props.line - 1]?.replace(/\r$/, "") === props.expectedLine) return props.line
   })
-  const position: ReadingPosition = { top: 0, page: 0 }
+  const position = props.position ?? { top: 0, page: 0 }
   createEffect(
-    on([() => props.client, () => props.directory, () => props.path, () => props.workspace, attempt], ([client, directory, path, workspace]) => {
+    on([() => props.client, () => props.directory, () => props.path, () => props.workspace, attempt], ([client, directory, path, workspace], previous) => {
       const request = new AbortController()
       onCleanup(() => request.abort())
       setImageError(false)
       setShowSource(false)
-      position.top = position.page = 0
+      if (previous) position.top = position.page = 0
       setFile({ status: "loading", path })
       void client.file.read({ directory, workspace, path }, { signal: request.signal, throwOnError: true }).then(
         ({ data }) => {

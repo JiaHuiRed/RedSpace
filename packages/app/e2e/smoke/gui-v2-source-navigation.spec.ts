@@ -132,7 +132,7 @@ test("snapshot diff never queries LSP, and Back restores the original review sou
   await expect(capsule.locator('[data-slot="capsules-panel"]')).not.toBeVisible()
   await captureVisual(page, info, "RedSpace-从差异打开当前源码.png")
   await clickWord(line, "formatLabel", "left")
-  await expect(preview.locator('[data-slot="file-head"]')).toHaveText("new-labels.ts")
+  await expect(preview.locator('[data-slot="file-head"] > code')).toHaveText("new-labels.ts")
   expect(requests.map(({ path, operation }) => [path, operation])).toEqual([["app.ts", "definition"]])
   await page.getByRole("button", { name: "返回跳转前" }).click()
   await expect(line).toBeInViewport()

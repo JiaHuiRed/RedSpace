@@ -2,15 +2,27 @@ import { expect, test } from "@playwright/test"
 import { apiPath, mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
 
+// Only the local desktop is allowed to use the system file opener.
+test.beforeEach(async ({ page }) => {
+  await page.route("**/verify-v2-host.html**", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+  }))
+})
+
 async function firstVisibleSourceFrame(page: import("@playwright/test").Page) {
   await page.evaluate(() => {
-    const result = window as Window & { firstSourceFrame?: boolean }
+    const result = window as Window & { firstSourceFrame?: { text: string; colored: boolean; pending: boolean } }
     delete result.firstSourceFrame
     const sample = () => {
       const row = document.querySelector('[data-component="workspace-file-preview"] [data-source-line] code')
       if (row instanceof HTMLElement && row.textContent?.trim() && row.getClientRects().length &&
           getComputedStyle(row).visibility === "visible") {
-        result.firstSourceFrame = !!row.querySelector("[data-syntax-token]")
+        result.firstSourceFrame = {
+          text: row.textContent,
+          colored: !!row.querySelector("[data-syntax-token]"),
+          pending: !!row.closest('[aria-busy="true"]'),
+        }
         return
       }
       requestAnimationFrame(sample)
@@ -65,7 +77,7 @@ test("the current TSX deliverable opens as source in the right pane, not in anot
       ? route.fulfill({ status: 503, json: { message: "Unavailable" } })
       : route.fulfill({ json: { type: "text", content: source } })
   })
-  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await page.goto(`/verify-v2-host.html?local-media=1#code/${fixture.project.id}/${fixture.sourceID}`)
   const open = page.locator('[data-action="open-deliverable"]')
   await expect(open).toHaveAccessibleName("查看 " + path)
   expect(reads).toHaveLength(0)
@@ -88,27 +100,55 @@ test("the current TSX deliverable opens as source in the right pane, not in anot
   if (process.env.REDCODE_E2E_CAPTURE_SOURCE_PREVIEW === "1") {
     await page.screenshot({ path: info.outputPath("RedSpace-本轮产出源码预览.png"), animations: "disabled" })
   }
+  const tokenRequests = () => page.evaluate(() => (window as unknown as { sourceTokenRequests: number }).sourceTokenRequests)
+  // Text can paint before syntax. Never show the previous version while waiting for the worker.
+  async function checkFrame() {
+    const frame = () => page.evaluate(() => (window as Window & { firstSourceFrame?: {
+      text: string; colored: boolean; pending: boolean
+    } }).firstSourceFrame)
+    await expect.poll(frame).toMatchObject({ text: source.split("\n")[0] })
+    const first = (await frame())!
+    expect(first.colored || first.pending).toBe(true)
+    await expect(code.locator("[data-syntax-token]").first()).toBeVisible()
+  }
+  await checkFrame()
   await pane.locator('[data-action="close-side-pane"]').click()
   await expect(pane).toHaveCount(0)
   await expect(open).toBeFocused()
 
-  const firstFrame = () => page.evaluate(() => (window as Window & { firstSourceFrame?: boolean }).firstSourceFrame)
-  const tokenRequests = () => page.evaluate(() => (window as unknown as { sourceTokenRequests: number }).sourceTokenRequests)
-  await expect.poll(firstFrame).toBe(true)
   const initialRequests = await tokenRequests()
 
   await firstVisibleSourceFrame(page)
   await open.click()
-  await expect.poll(firstFrame).toBe(true)
+  await checkFrame()
   expect(await tokenRequests()).toBe(initialRequests)
 
   await pane.locator('[data-action="close-side-pane"]').click()
-  source = source.replace("WorkspacePanel", "UpdatedPanel")
+  source = source.replace("WorkspacePanel", "UpdatedPanel") + "\n// more code".repeat(120)
   await firstVisibleSourceFrame(page)
   await open.click()
-  await expect.poll(firstFrame).toBe(true)
+  await checkFrame()
   await expect(code.locator('[data-syntax-token]').filter({ hasText: "UpdatedPanel" })).toBeVisible()
   expect(await tokenRequests()).toBeGreaterThan(initialRequests)
+  const go = (target: string) => page.evaluate((hash) => { location.hash = hash }, `#code/${fixture.project.id}/${target}`)
+  await code.evaluate((el) => { el.scrollTop = 450 })
+  await expect.poll(() => code.evaluate((el) => el.scrollTop)).toBeGreaterThan(400)
+  const before = reads.length
+  await page.evaluate(() => { location.hash = "#home" })
+  await expect(preview).toHaveCount(0)
+  expect(reads).toHaveLength(before)
+  source = source.replace("UpdatedPanel", "NewestPanel")
+  await go(fixture.sourceID)
+  await expect(code).toContainText("NewestPanel")
+  await expect.poll(() => code.evaluate((el) => el.scrollTop)).toBeGreaterThan(400)
+  expect(reads).toHaveLength(before + 1)
+  await pane.locator('[data-action="close-side-pane"]').click()
+  await go(fixture.targetID)
+  await expect(page.locator("main h1")).toHaveText(fixture.sessions[1]!.title)
+  await go(fixture.sourceID)
+  await expect(open).toBeVisible()
+  await expect(preview).toHaveCount(0)
+  expect(reads).toHaveLength(before + 1)
 })
 
 test("TXT, Markdown and images from the assistant stay in RedSpace whether opened from prose or cards", async ({ page }, info) => {
@@ -162,7 +202,7 @@ test("TXT, Markdown and images from the assistant stay in RedSpace whether opene
       ? { type: "text", content: image, encoding: "base64", mimeType: "image/png" }
       : { type: "text", content: path === md ? document : "[Zhiwei] polish the RedSpace workbench\n\nKeep file previews in RedSpace." } })
   })
-  await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+  await page.goto(`/verify-v2-host.html?local-media=1#code/${fixture.project.id}/${fixture.sourceID}`)
   const card = (name: string) => page.getByRole("button", { name, exact: true })
   const preview = page.locator('[data-component="workspace-file-preview"]')
   const close = async () => {

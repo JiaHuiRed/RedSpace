@@ -218,8 +218,10 @@ export function ReviewCode(props: {
     ),
   )
 
-  createEffect(on([() => props.line, shape], ([line, index]) => {
+  createEffect(on([() => props.line, shape], ([line, index], previous) => {
     if (!line || diff()) return
+    // Restoring the viewport must not remove the source-line marker or jump back to it.
+    if (!previous && !props.review && (props.position.top || props.position.page)) return
     const target = index.find(line, "additions")
     if (target < 0) return
     goToPage(target)
