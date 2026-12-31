@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.4.3/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.4.4/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![TypeScript](https://badgen.net/badge/TypeScript/7.x/3178c6)](https://typescriptlang.org)
 [![Bun](https://badgen.net/badge/Bun/1.4.5/fb6e19)](https://bun.sh)
@@ -40,7 +40,9 @@ From the repository root, pick an entry point:
 
 Your first Code session in a workspace automatically opens or creates its [RedSpace.md](MANUAL.md#47-自定义-code-搭档). You and your workspace partner can edit the whole note. Each new session reads the opening for names and working preferences, then recalls relevant topics under `## 技术交接` as needed.
 
-**Upgrading from an earlier version?** Existing sessions keep their original identity. To carry a familiar voice and working habits into new Code sessions, copy the parts you want from the old Soul into the opening of the workspace note before starting a new session. [Where to find older files](docs/plans/2026-12-28-workspace-partner-v2-handoff.md#2-本地档案和旧项目)
+**Upgrading from an earlier version?** Starting with 1.4.4, identical inline attachments can share one stored copy. Older servers cannot read these references. Make a full backup before upgrading and restore it if you roll back. In **Settings → [Storage](MANUAL.md#74-查看存储空间和整理历史附件)**, you can scan older attachments for duplicates. Nothing is merged until you confirm.
+
+Existing sessions keep their original identity. To carry a familiar voice and working habits into new Code sessions, copy the parts you want from the old Soul into the opening of the workspace note before starting a new session. [Where to find older files](docs/plans/2026-12-28-workspace-partner-v2-handoff.md#2-本地档案和旧项目)
 
 The interface supports English and Chinese. Use the interactive TUI in a terminal or the SDK or HTTP API for scripts.
 
@@ -57,6 +59,8 @@ Try “Remind me to send my weekly report every Friday at 4 pm.” Check the tim
 In Chat on Windows, with an audio-capable GPT-6.3 Astra or Fast model, record a message to preview the original audio or review the local transcript before sending. Sent voice messages can be played back from the conversation history.
 
 In a project, you can review sessions and usage, inspect the file tree and diffs, or preview HTML alongside your conversation.
+
+In a local desktop Code session, open [**Web preview**](MANUAL.md#44-看网页直接在画面上说哪里要改) in the sidebar and pick a local address from the terminal output. Right-click an element to add its details to your draft. With WebQA connected, choose **Allow WebQA** to let the assistant inspect and operate that same page, including signed-in content. Choose **Take over** to stop sharing.
 
 The workbench also works from the keyboard: press `Ctrl+Shift+P` for the command palette, `Ctrl+'` to search providers or models, or `Ctrl+Shift+K` to search the transcript. Arrow keys move through sessions and turns, and `Ctrl+Alt+N` opens a new draft in the current project. Pin up to four frequently used projects in the sidebar, or click the plus beside a project to prepare its draft. Question and approval cards accept keyboard input while keeping explicit confirmation.
 
@@ -81,6 +85,8 @@ When working across projects, you can see up to four session cards at once. Clic
 If responses stream quickly but a step takes a long time, click the context ring to compare [estimated generation speed, tool time, and total step time](MANUAL.md#63-看懂上下文和花费). The agent can keep working while tests run in the background. Once a command exits, its status travels with the next request in that turn.
 
 Open **Flight recorder → Runtime** to check server memory, background jobs, and local desktop processes. On Windows, compare two snapshots to see which processes appeared or disappeared. If [cache hits suddenly drop to zero](docs/notes/implemented/feature/2026-11-26-flight-recorder.md#缓存突降怎么查), switch to **Actual requests** to check for retries and changes to the outbound endpoint or session headers. When OpenAI returns a cache comparison, the request details also show any reported reason for a miss.
+
+Open **办公室** (Office) in the top bar to play Gomoku or read the interactive story *开门以前*. Choose **自由开篇** to start your own story and let the default model write the next page. Bookmarks and games last only for the current connection and stay out of chat history and companion memory.
 
 In **Music**, you can queue local tracks, direct audio links, and public audio from web pages together. Links stay in the current window only. Pick a wallpaper, or adopt the desktop pets from **Settings → General**: they move into the companion cottage, join you on the activity island, revisit recent tasks together, and leave good-night letters. Click the puppy below **Music** in the desktop sidebar to open the notebook, track growth, and read letters.
 
