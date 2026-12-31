@@ -1911,9 +1911,12 @@ it.instance("image eviction keeps every read pair and replays the same images af
   yield* Effect.promise(() => PromptPin.flush())
 })
 
-it.instance("the active turn keeps its reference and eight candidates until the next turn", function* () {
-  const { dir, llm } = yield* useServerConfig(visionConfig)
-  const { chat, prompt } = yield* boot()
+for (const auto of [false, true]) it.instance(`native image history batches only at a committed boundary with auto=${auto}`, function* () {
+  const native = { enabled: true, trigger_tokens: 400_000, target_tokens: 110_000 }
+  const { dir, llm } = yield* useServerConfig((url) => ({ ...visionConfig(url), compaction: { native, auto } }))
+  const { chat, prompt, sessions } = yield* boot()
+  const start = yield* seed(chat.id, { finish: "stop" })
+  yield* sessions.updatePart(textPart(chat.id, start.assistant.id, "Prior work. ".repeat(200)))
   const input = { sessionID: chat.id, model: ref, agent: "build" }
   const ids: string[] = []
   for (let i = 1; i <= 8; i++) {
@@ -1938,8 +1941,37 @@ it.instance("the active turn keeps its reference and eight candidates until the 
   yield* llm.text("Next")
   yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "Start a new task" }] })
   const next = (yield* llm.hits).at(-1)!
-  expect(JSON.stringify(wireBody(next).messages).match(/data:image/g)).toHaveLength(5)
+  expect(JSON.stringify(wireBody(next).messages).match(/data:image/g)).toHaveLength(auto ? 9 : 5)
   expect(wireToolResults(next.body).map((result) => result.tool_call_id)).toEqual(ids)
+  if (auto) {
+    const previous = wireBody(last).messages
+    expect(wireBody(next).messages.slice(0, previous.length)).toEqual(previous)
+    ContextCompaction.commit({
+      sessionID: chat.id, messages: yield* sessions.messages({ sessionID: chat.id }),
+      limits: NativeCompaction.resolve(native), mode: "auto", requestID: "image-boundary",
+      ranges: [{ startId: start.user.id, endId: start.assistant.id, summary: "Prior work." }],
+    })
+    yield* llm.text("After commit.")
+    yield* prompt.prompt({ ...input, parts: [{ type: "text", text: "Use the new window" }] })
+    const rebuilt = (yield* llm.hits).at(-1)!
+    const body = wireBody(rebuilt).messages
+    expect(JSON.stringify(body).match(/data:image/g)).toHaveLength(5)
+    expect(wireToolResults(rebuilt.body).map((result) => result.tool_call_id)).toEqual(ids)
+    yield* Effect.promise(() => PromptPin.flush())
+    dropSession(chat.id)
+    yield* llm.text("Updated.")
+    yield* prompt.prompt({
+      ...input, parts: [
+        { type: "text", text: "Four new references" },
+        ...Array.from({ length: 4 }, (_, i) => ({
+          type: "file" as const, filename: `new-${i}.png`, mime: "image/png", url: `data:image/png;base64,${tinyPng}`,
+        })),
+      ],
+    })
+    const cold = wireBody((yield* llm.hits).at(-1)!).messages
+    expect(cold.slice(0, body.length)).toEqual(body)
+    expect(JSON.stringify(cold).match(/data:image/g)).toHaveLength(9)
+  }
   yield* Effect.promise(() => PromptPin.flush())
 })
 
@@ -2040,18 +2072,39 @@ it.instance("shared WebQA status is not a new user instruction after every tool 
     return Effect.succeed(live)
   })
   yield* Effect.addFinalizer(() => Effect.sync(() => tools.mockRestore()))
+  let access: "shared" | "manual" | undefined = "shared"
   const remove = installProjectPage(async () => { throw Error("unexpected page operation") },
-    (scope) => scope.sessionID === chat.id ? "shared" : undefined)
+    (scope) => scope.sessionID === chat.id ? access : undefined)
   yield* Effect.addFinalizer(() => Effect.sync(remove))
   yield* llm.tool("todoread", {})
   yield* llm.text("Done.")
   yield* prompt.prompt(buildPrompt(chat.id, "Check the WebQA task list.", { model: ref }))
   yield* llm.text("Ready.")
   yield* prompt.prompt(buildPrompt(chat.id, "Check the same page.", { model: ref }))
-  const notices = (yield* llm.hits).map((hit) =>
-    wireBody(hit).messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("[WebQA]")).length,
-  )
-  expect(notices).toEqual([1, 0, 1])
+  // A retry after takeover must not repeat the grant from the first attempt.
+  const failed = Promise.withResolvers<void>()
+  yield* Effect.addFinalizer(() => Effect.sync(() => failed.resolve()))
+  yield* llm.push(httpError(503, { error: { message: "retry fixture" } }, failed.promise))
+  yield* llm.tool("todoread", {})
+  yield* llm.text("Handed over.")
+  const pending = yield* prompt.prompt(buildPrompt(chat.id, "Now I have control.", { model: ref })).pipe(Effect.forkChild)
+  yield* awaitWithTimeout(llm.wait(4), "no request before page takeover", "10 seconds")
+  access = "manual"
+  failed.resolve()
+  yield* Fiber.join(pending)
+  access = undefined
+  yield* llm.text("Closed.")
+  yield* prompt.prompt(buildPrompt(chat.id, "Closed the page.", { model: ref }))
+  const requests = (yield* llm.hits).map((hit) => wireBody(hit).messages)
+  expect(requests[1].slice(0, requests[0].length)).toEqual(requests[0])
+  expect(requests[1].at(-1)?.role).toBe("tool")
+  expect(requests.map((messages) =>
+    messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("[WebQA]")).length,
+  )).toEqual([1, 1, 1, 1, 1, 1, 0])
+  expect(JSON.stringify(requests[3]).includes("已共享")).toBe(true)
+  expect(JSON.stringify(requests[4]).includes("已共享")).toBe(false)
+  expect(JSON.stringify(requests[4].at(-1))).toContain("允许 WebQA")
+  expect(requests[5].slice(0, requests[4].length)).toEqual(requests[4])
 })
 
 it.instance("desktop grants change live CUA guidance and tools on the next model request without pinning them", function* () {
@@ -5480,21 +5533,36 @@ it.instance("returns a non-zero shell exit code to the model as a completed tool
   )
 })
 
-it.instance("returns background shell exits in active DeepSeek requests without waking a session or rewriting launch history", function* () {
-  const id = "deepseek-v4.1-flash"
+for (const astra of [false, true]) it.instance(`pins background shell exits across ${astra ? "Astra Responses" : "DeepSeek"} steps and cold resume`, function* () {
+  const id = astra ? "gpt-6.3-astra" : "deepseek-v4.1-flash"
+  const providerID = astra ? ProviderID.openai : ref.providerID
   const { dir, llm } = yield* useServerConfig((url) => {
-    const provider = providerCfg(url).provider.test
-    return { provider: { test: { ...provider, models: { [id]: { ...provider.models["test-model"], id } } } } }
+    const config = windowConfig(url)
+    const provider = config.provider.test
+    return {
+      ...(astra ? { compaction: config.compaction } : {}),
+      provider: { [providerID]: {
+        ...provider, ...(astra ? { npm: "@ai-sdk/openai" } : {}),
+        models: { [id]: { ...provider.models["test-model"], id } },
+      } },
+    }
   })
+  if (astra) {
+    const provider = yield* (yield* ProviderSvc.Service).getProvider(providerID)
+    provider.options.fetch = (_: unknown, init: RequestInit) => fetch(`${llm.url}/responses`, init)
+    provider.options.baseURL = "https://api.openai.com/v1"
+  }
   const sessions = yield* Session.Service
   const chat = yield* sessions.create({ title: "Check", permission: [{ permission: "bash", pattern: "*", action: "allow" }] })
+  yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
   const prompt = yield* SessionPrompt.Service
   const send = (text: string) => prompt.prompt({
-    sessionID: chat.id, model: { ...ref, modelID: ModelID.make(id) }, parts: [{ type: "text", text }],
+    sessionID: chat.id, model: { providerID, modelID: ModelID.make(id) }, parts: [{ type: "text", text }],
   })
   const gate = Promise.withResolvers<void>()
   yield* Effect.addFinalizer(() => Effect.sync(() => gate.resolve()))
-  yield* writeText(path.join(dir, "note.txt"), "Independent review.")
+  const note = path.join(dir, "note.txt")
+  yield* writeText(note, "Independent review.\n".repeat(16))
   yield* writeText(path.join(dir, "check.mjs"), `
       console.log("private-log-sentinel")
       const deadline = Date.now() + 15000
@@ -5505,8 +5573,11 @@ it.instance("returns background shell exits in active DeepSeek requests without 
     command: "bun check.mjs", shell: "bash", description: "Start long verification", background: true,
     keep_alive_on_exit: false,
   })
-  yield* llm.push(reply().wait(gate.promise).tool("read", { filePath: path.join(dir, "note.txt") }).item())
-  yield* llm.tool("todoread", {})
+  yield* llm.push(reply().wait(gate.promise).tool("read", { filePath: note, limit: 1 }, "call_note").item())
+  const steps = astra ? 12 : 1
+  for (let i = 0; i < steps; i++) {
+    yield* llm.push(reply().tool("read", { filePath: note, offset: i + 2, limit: 1 }, `call_read_${i}`).item())
+  }
   yield* llm.text("The check failed with exit 7.")
   const running = yield* send("Run the check and review note.txt independently.").pipe(Effect.forkChild)
   yield* awaitWithTimeout(llm.wait(2), "second request was blocked on the process", "10 seconds")
@@ -5527,15 +5598,30 @@ it.instance("returns background shell exits in active DeepSeek requests without 
   yield* Fiber.join(running)
   yield* llm.text("New turn.")
   yield* send("Start another turn.")
-  const requests = (yield* llm.hits).map(wireBody)
-  expect(requests).toHaveLength(5)
-  expect(toolDescription(requests[0], "bash")).toContain("background: true when independent work remains")
-  const marker = "[RedSpace shell receipts v1]"
+  yield* Effect.promise(() => PromptPin.flush())
+  dropSession(chat.id)
+  yield* llm.text("Resumed.")
+  yield* send("After restart.")
+  const hits = yield* llm.hits
+  expect(hits).toHaveLength(steps + 5)
+  if (!astra) expect(toolDescription(wireBody(hits[0]), "bash")).toContain("background: true when independent work remains")
+  const requests = hits.map((hit) => {
+    const messages = astra ? hit.body.input : hit.body.messages
+    if (!Array.isArray(messages)) throw Error("missing request history")
+    return messages
+  })
+  const marker = "[RedSpace shell receipts"
   for (const [i, request] of requests.entries()) {
-    const messages = JSON.stringify(request.messages)
+    const messages = JSON.stringify(request)
     expect(messages).not.toContain("private-log-sentinel")
-    expect(messages.split(marker)).toHaveLength(i === 2 || i === 3 ? 2 : 1)
-    if (i === 2 || i === 3) expect(messages).toContain(`${job}: exit 7`)
+    expect(messages.split(marker)).toHaveLength(i >= 2 ? 2 : 1)
+    if (i >= 2) expect(messages).toContain(`${job}: exit 7`)
+    if (i > 2) {
+      const previous = requests[i - 1]
+      expect(request.length).toBeGreaterThan(previous.length)
+      expect(JSON.stringify(request.slice(0, previous.length)) === JSON.stringify(previous)).toBe(true)
+      expect(JSON.stringify(request.at(-1))).not.toContain(marker)
+    }
   }
   const history = yield* sessions.messages({ sessionID: chat.id })
   expect(completedTool(history.flatMap((m) => m.parts))?.state.output).toBe(launch.state.output)

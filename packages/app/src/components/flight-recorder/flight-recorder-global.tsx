@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } fro
 import { createStore } from "solid-js/store"
 import { Icon } from "@redcode-ai/ui/icon"
 import { Select } from "@redcode-ai/ui/select"
+import { cacheStalls } from "./cache-stalls"
 import type {
   FlightRecorderCoverage as SdkFlightRecorderCoverage,
   FlightRecorderCostBucket as SdkFlightRecorderCostBucket,
@@ -977,6 +978,7 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
   const workspaceName = (id: string | undefined) => (id ? workspaceLabel(id) : undefined)
 
   const lowest = createMemo(() => flightRecorderLowest(state.rows.items))
+  const stalls = createMemo(() => (state.source === "requests" ? cacheStalls(state.rows.items) : undefined))
 
   const revealDetail = (id: string) => {
     requestAnimationFrame(() => {
@@ -1533,33 +1535,75 @@ export function FlightRecorderGlobalPanel(props: FlightRecorderGlobalPanelProps)
           <div class="flex flex-col gap-1">
             <For each={state.rows.items}>
               {(row) => (
-                <FlightRecorderRowItem
-                  row={row}
-                  format={format()}
-                  t={t}
-                  workspaceName={workspaceName(row.workspaceID)}
-                  sessionTags={() => (
-                    <>
-                      <Tag>{t("flightRecorder.global.rows.session", { id: flightRecorderGlobalShortID(row.sessionID) })}</Tag>
-                      <Show when={row.sub}>
-                        <Tag>{t("flightRecorder.global.rows.sub")}</Tag>
-                      </Show>
-                    </>
-                  )}
-                  open={selected() === row.id}
-                  onToggle={() => toggleRow(row.id)}
-                >
-                  <GlobalRowDetail
+                <>
+                  <Show when={stalls()?.get(row.id)}>
+                    {(run) => (
+                      <div data-testid="flight-cache-stall" class="flex flex-col gap-1 text-11-regular py-1">
+                        <strong
+                          class="text-text-strong"
+                          style={{ "border-inline-start": "3px solid var(--syntax-warning)", "padding-inline-start": "6px" }}
+                        >
+                          {t("flightRecorder.global.stall.title", {
+                            count: run().count,
+                            read: format().number(run().end.read),
+                          })}
+                        </strong>
+                        <span class="text-text-weak">
+                          {t("flightRecorder.global.stall.range", {
+                            start: format().number(run().start.input),
+                            end: format().number(run().end.input),
+                          })}
+                        </span>
+                        <For each={Array.from(run().examples.values())}>
+                          {(example) => (
+                            <button
+                              type="button"
+                              class="text-left"
+                              data-stall-example={example.kind}
+                              onClick={() => {
+                                setSelected(example.row.id)
+                                revealDetail(example.row.id)
+                              }}
+                            >
+                              {t(`flightRecorder.global.stall.${example.kind}`, {
+                                times: example.times,
+                                index: format().number(example.index + 1),
+                                bytes: example.kind === "notice" ? format().number(example.bytes) : "",
+                              })}
+                            </button>
+                          )}
+                        </For>
+                      </div>
+                    )}
+                  </Show>
+                  <FlightRecorderRowItem
                     row={row}
-                    previous={previousRequest(state.rows.items, row)}
-                    source={state.source}
                     format={format()}
                     t={t}
-                    onOpenSession={props.onOpenSession}
-                    onFilterSession={filterSession}
-                    onOpenRequest={(requestID) => void openLinkedRequest(requestID)}
-                  />
-                </FlightRecorderRowItem>
+                    workspaceName={workspaceName(row.workspaceID)}
+                    sessionTags={() => (
+                      <>
+                        <Tag>{t("flightRecorder.global.rows.session", { id: flightRecorderGlobalShortID(row.sessionID) })}</Tag>
+                        <Show when={row.sub}>
+                          <Tag>{t("flightRecorder.global.rows.sub")}</Tag>
+                        </Show>
+                      </>
+                    )}
+                    open={selected() === row.id}
+                    onToggle={() => toggleRow(row.id)}
+                  >
+                    <GlobalRowDetail
+                      row={row}
+                      previous={previousRequest(state.rows.items, row)}
+                      source={state.source}
+                      format={format()}
+                      t={t}
+                      onOpenSession={props.onOpenSession}
+                      onFilterSession={filterSession}
+                      onOpenRequest={(requestID) => void openLinkedRequest(requestID)}
+                    />
+                  </FlightRecorderRowItem>
+                </>
               )}
             </For>
           </div>

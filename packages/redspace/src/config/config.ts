@@ -530,7 +530,7 @@ export const Info = Schema.Struct({
         }),
       ).annotate({
         description:
-          "Replace older user and tool images with placeholders. By default, reaching nine images keeps the latest five and all images from the current turn. An explicit keepRecent applies immediately. A negative value disables eviction.",
+          "Replace older user and tool images with placeholders. By default, keep the latest five and the current turn at native auto-compaction boundaries, or batch at nine images without auto-compaction. Explicit keepRecent applies immediately; negative disables count-based eviction. Request size limits still apply.",
       }),
       childStall: Schema.optional(ConfigChildStall.Info).annotate({
         description:

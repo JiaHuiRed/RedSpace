@@ -970,6 +970,8 @@ export type ModelMessageOptions = {
   /** 已结算的驱逐集合；传入后不再重算，避免重启改变同一段历史的序列化。 */
   evictedMedia?: ReadonlySet<string>
   goalNotices?: ReadonlyMap<string, string>
+  /** IDs of assistant steps that first received a host notice. */
+  noticeAnchors?: ReadonlySet<string>
 }
 
 // 261024 Red 驱逐标记预扫描：key = "<partID>"（用户附件）或 "<partID>#<attachmentIndex>"
@@ -980,32 +982,45 @@ export function markEvictedMedia(
   keepRecent: number | undefined,
   settled?: ReadonlySet<string>,
   activeTurn?: User,
+  // undefined: ordinary window; 0: defer; timestamp: rebuild the committed window.
+  imageBoundary?: number,
 ): Set<string> {
   if (keepRecent === undefined || keepRecent < 0) return new Set()
   const evicted = new Set<string>()
+  const batch = new Set<string>()
   let seen = 0
-  const consider = (key: string, protectedTurn: boolean) => {
+  let atCommit = 0
+  const consider = (key: string, mime: string, protectedTurn: boolean, created: number) => {
     if (settled?.has(key)) return
-    if (++seen > keepRecent && !protectedTurn) evicted.add(key)
+    seen++
+    // A cold rebuild must not let media added *after* the commit displace
+    // surviving images. Audio retains the original rolling batch policy.
+    if (imageBoundary !== undefined && created <= imageBoundary) atCommit++
+    if (protectedTurn) return
+    if (imageBoundary !== undefined && mime !== "audio/wav") {
+      if (imageBoundary && created <= imageBoundary && atCommit > keepRecent) evicted.add(key)
+    } else if (seen > keepRecent) batch.add(key)
   }
   for (let i = input.length - 1; i >= 0; i--) {
     // Count the current task against the window, but never remove its reference or candidates.
     const protectedTurn = activeTurn !== undefined && compareTime(input[i].info, activeTurn) >= 0
+    const created = input[i].info.time.created
     const parts = input[i].parts
     for (let j = parts.length - 1; j >= 0; j--) {
       const part = parts[j]
-      if (part.type === "file" && (part.mime?.startsWith("image/") || part.mime === "audio/wav")) consider(part.id, protectedTurn)
+      if (part.type === "file" && (part.mime?.startsWith("image/") || part.mime === "audio/wav"))
+        consider(part.id, part.mime, protectedTurn, created)
       if (part.type === "tool" && part.state.status === "completed") {
         const attachments = part.state.attachments ?? []
         for (let k = attachments.length - 1; k >= 0; k--) {
           if (attachments[k].mime?.startsWith("image/") || attachments[k].mime === "audio/wav")
-            consider(`${part.id}#${k}`, protectedTurn)
+            consider(`${part.id}#${k}`, attachments[k].mime, protectedTurn, created)
         }
       }
     }
   }
   // Only the default main request batches evictions. Explicit windows and summaries stay strict.
-  if (activeTurn && seen < keepRecent + 4) evicted.clear()
+  if (!activeTurn || seen >= keepRecent + 4) for (const key of batch) evicted.add(key)
   return evicted
 }
 
@@ -1555,15 +1570,34 @@ export const projectModelMessages = Effect.fnUntraced(function* (
     }
     return converted
   }
-  if (index < 0) return { messages: yield* Effect.promise(() => convert(visible)), covered: undefined }
-  const end = index + 1
-  const head = yield* Effect.promise(() => convert(end === visible.length ? visible : visible.slice(0, end)))
-  const covered = head.at(-1)?.role === "tool" ? head.length - 1 : head.length
-  if (end < visible.length) {
-    const tail = yield* Effect.promise(() => convert(visible.slice(end)))
-    return { messages: head.concat(tail), covered }
+  // Split only between UI messages: one assistant can expand into several
+  // tool messages. Never infer its position from the number of stored parts.
+  const offsets = new Map<string, number>()
+  const cuts = new Map<number, string>()
+  if (options?.noticeAnchors?.size) {
+    for (const [i, msg] of visible.entries()) {
+      if (msg.role === "assistant" && options.noticeAnchors.has(msg.id)) cuts.set(i, msg.id)
+    }
   }
-  return { messages: head, covered }
+  if (index < 0 && !cuts.size) {
+    return { messages: yield* Effect.promise(() => convert(visible)), covered: undefined, offsets }
+  }
+  const ends = new Set([...cuts.keys(), visible.length])
+  if (index >= 0) ends.add(index + 1)
+  let start = 0
+  let covered: number | undefined
+  const output: ModelMessage[] = []
+  for (const end of [...ends].sort((a, b) => a - b)) {
+    if (start < end) {
+      const chunk = yield* Effect.promise(() => convert(visible.slice(start, end)))
+      for (const message of chunk) output.push(message)
+    }
+    if (index >= 0 && end === index + 1) covered = output.length - (output.at(-1)?.role === "tool" ? 1 : 0)
+    const id = cuts.get(end)
+    if (id) offsets.set(id, output.length)
+    start = end
+  }
+  return { messages: output, covered, offsets }
 })
 
 export const toModelMessagesEffect = Effect.fnUntraced(function* (

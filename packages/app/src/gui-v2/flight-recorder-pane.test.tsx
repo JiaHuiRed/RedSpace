@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
+import { cacheStalls } from "@/components/flight-recorder/cache-stalls"
 import {
   FLIGHT_RECORDER_GLOBAL_PAGE_SIZE,
   type FlightRecorderGlobalRequestSummary,
@@ -99,6 +100,36 @@ function row(): FlightRecorderGlobalRow {
   }
 }
 
+function stalledRows() {
+  const section = { change: "unchanged", count: 1, bytes: 20 } as const
+  return Array.from({ length: 14 }, (_, i): FlightRecorderGlobalRow => {
+    const change = i === 0 ? "baseline" : i === 4 ? "append" : "rewrite"
+    const previousCount = 100 + i * 2
+    const input = 140085 + Math.round((39026 * i) / 13)
+    return {
+      ...row(), id: `req-${i}`, messageID: `msg-${i}`, time: NOW + i,
+      input, cacheRead: 132041, cacheMiss: input - 132041,
+      prefix: { system: "unchanged", tools: "unchanged", history: change, compressed: false },
+      diagnostics: {
+        version: 1, runtime: "native", attempt: "initial",
+        assembly: {
+          resolveMs: 1, prepareMs: 2, beforePluginBytes: 20, afterPluginBytes: 20,
+          dynamicTailBytes: i === 13 || i === 1 ? 0 : 78,
+        },
+        capture: {
+          status: "captured", previousRequestID: i ? `req-${i - 1}` : undefined,
+          system: section, tools: section, parameters: "unchanged", wire: "changed",
+          serialized: "changed", affinity: "unchanged",
+          history: {
+            change, count: previousCount + 2, bytes: input * 3,
+            firstDifference: !i ? undefined : i === 7 ? 21 : i === 4 ? previousCount : previousCount - 1,
+          },
+        },
+      },
+    }
+  }).reverse()
+}
+
 type Calls = {
   summary: Array<Record<string, unknown>>
   rows: Array<Record<string, unknown>>
@@ -106,7 +137,7 @@ type Calls = {
   get: Array<Record<string, unknown>>
 }
 
-function fakeClient(input: { get?: () => Promise<unknown>; rowID?: string } = {}) {
+function fakeClient(input: { get?: () => Promise<unknown>; rowID?: string; rows?: FlightRecorderGlobalRow[] } = {}) {
   const signals: AbortSignal[] = []
   const calls: Calls = { summary: [], rows: [], workspaces: [], get: [] }
   const client = {
@@ -119,7 +150,8 @@ function fakeClient(input: { get?: () => Promise<unknown>; rowID?: string } = {}
       flightRecorderRows: async (parameters: Record<string, unknown>, options: { signal?: AbortSignal }) => {
         if (options.signal) signals.push(options.signal)
         calls.rows.push({ ...parameters })
-        return { data: { items: [{ ...row(), id: input.rowID ?? "row-1" }], scanned: 1, truncated: false } }
+        const items = input.rows ?? [{ ...row(), id: input.rowID ?? "row-1" }]
+        return { data: { items, scanned: items.length, truncated: false } }
       },
       get: async (parameters: Record<string, unknown>, options: { signal?: AbortSignal }) => {
         if (options.signal) signals.push(options.signal)
@@ -174,6 +206,60 @@ async function openRowDetail() {
   click('[data-row-id="row-1"] button')
   await waitFor(() => document.querySelector('[data-testid="flight-recorder-global-open-session"]') !== null)
 }
+
+test("shows a single stall only on actual requests and opens the latest example of each change", async () => {
+  const fake = fakeClient({ rows: stalledRows() })
+  mount(fake.client)
+  const stall = () => document.querySelector('[data-testid="flight-cache-stall"]')
+  await waitFor(() => !!document.querySelector('[data-row-id="req-13"]'))
+  expect(stall()).toBeNull()
+  click('[data-testid="flight-recorder-global-source-requests"]')
+  await waitFor(() => !!stall())
+  expect(document.querySelectorAll('[data-testid="flight-cache-stall"]')).toHaveLength(1)
+  for (const n of ["14", "132041", "140085", "179111"]) expect(stall()?.textContent?.replaceAll(",", "")).toContain(n)
+  expect(stall()?.querySelector('[data-stall-example="notice"]')?.textContent).toContain("78 B")
+  for (const [kind, id] of Object.entries({ notice: 13, earlier: 7, append: 4, last: 2 })) {
+    click(`[data-stall-example="${kind}"]`)
+    await waitFor(() => !!document.querySelector(`[data-detail-id="req-${id}"]`))
+  }
+  expect(fake.calls.rows).toHaveLength(2)
+})
+
+test("counts loaded, strictly linked runs and compares against the previous tail, not this one", () => {
+  const rows = stalledRows()
+  const run = cacheStalls([rows[0], { ...row(), sessionID: "other" }, ...rows.slice(1)]).get("req-13")!
+  expect(run.count).toBe(14)
+  expect(run.examples.get("notice")).toMatchObject({ times: 10, bytes: 78, index: 125 })
+  expect(run.examples.get("earlier")).toMatchObject({ times: 1, index: 21 })
+  expect(run.examples.get("last")?.times).toBe(1)
+  expect(run.examples.get("append")?.times).toBe(1)
+  expect(cacheStalls(rows.slice(0, 3)).get("req-13")?.count).toBe(3)
+  expect(cacheStalls(rows.slice(0, 2)).size).toBe(0)
+  expect(cacheStalls([rows[0], rows[1], rows[3], rows[4]]).size).toBe(0)
+  expect(cacheStalls([rows[0], rows[1], row(), rows[2]]).size).toBe(0)
+})
+
+test("invalid usage, incomplete evidence, retries, compaction and identity changes break a run", () => {
+  const [end, mid, start] = stalledRows()
+  const d = mid.diagnostics!
+  const c = d.capture!
+  if (c.status !== "captured") throw Error("missing fixture capture")
+  const changes: Partial<FlightRecorderGlobalRow>[] = [
+    { outcome: "estimated" }, { outcome: "failed" }, { outcome: "unknown" }, { summary: true },
+    { input: 0 }, { input: undefined }, { input: start.input }, { cacheRead: undefined }, { cacheRead: 123 },
+    { sessionID: "other" }, { modelID: "other" }, { providerID: "other" }, { time: end.time },
+    { prefix: undefined }, { diagnostics: undefined }, { diagnostics: { ...d, runtime: "ai-sdk" } },
+    { diagnostics: { ...d, attempt: "session-retry" } }, { diagnostics: { ...d, attempt: "transport-retry" } },
+    { diagnostics: { ...d, capture: { status: "unsupported", reason: "message-limit" } } },
+    { diagnostics: { ...d, capture: { ...c, compacted: true } } },
+    { diagnostics: { ...d, capture: { ...c, previousRequestID: undefined } } },
+    { diagnostics: { ...d, capture: { ...c, history: { ...c.history, firstDifference: undefined } } } },
+  ]
+  for (const patch of changes) expect(cacheStalls([end, { ...mid, ...patch }, start]).size).toBe(0)
+  for (const read of [0, -1, NaN, Infinity, 200000]) {
+    expect(cacheStalls([end, mid, start].map((r) => ({ ...r, cacheRead: read }))).size).toBe(0)
+  }
+})
 
 test("uses the current directory on mount and after changing filters, without polling", async () => {
   const fake = fakeClient()

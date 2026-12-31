@@ -822,6 +822,12 @@ export const dict = {
   "flightRecorder.global.rows.end.requests":
     "End of the queryable range; whether earlier records were evicted is unknown.",
   "flightRecorder.global.rows.lowest": "Lowest in loaded rows: {{percent}} · {{time}}",
+  "flightRecorder.global.stall.title": "Cache reads stayed at {{read}} for {{count}} consecutive requests",
+  "flightRecorder.global.stall.range": "Input {{start}} → {{end}} · Select a history change to see its latest example",
+  "flightRecorder.global.stall.notice": "Last item rewritten ×{{times}} · Previous tail: {{bytes}} B, possibly a temporary notice",
+  "flightRecorder.global.stall.last": "Last item rewritten ×{{times}} · No recorded dynamic tail",
+  "flightRecorder.global.stall.earlier": "Earlier rewrite ×{{times}} · From item {{index}}",
+  "flightRecorder.global.stall.append": "Append-only history ×{{times}} · From item {{index}}",
   "flightRecorder.global.rows.session": "session {{id}}",
   "flightRecorder.global.rows.sub": "sub",
   "flightRecorder.global.detail.session": "Session",

@@ -38,16 +38,10 @@ const pageNotices: Record<PageAccess, string> = {
   multiple: "[WebQA] 多个窗口打开了本会话。需要操作当前网页时，请用户只保留目标窗口并确认共享，不要猜测目标。",
 }
 
-// A request-tail status is not retained in history. Repeat restrictions, but don't
-// make a standing grant look like a new request to check the page after every tool.
-export function createProjectNotice() {
-  let sharedTurn: string | undefined
-  return (scope: BrowserScope | undefined, turn: string) => {
-    const access = scope && desktop?.access?.(scope)
-    if (access === "shared" && turn === sharedTurn) return
-    sharedTurn = access === "shared" ? turn : undefined
-    if (access) return pageNotices[access]
-  }
+// Never cache a grant. Only its position can be reused while access is unchanged.
+export function projectNotice(scope: BrowserScope | undefined) {
+  const access = scope && desktop?.access?.(scope)
+  if (access) return pageNotices[access]
 }
 
 export async function projectPage(owner: Owner, args: unknown, signal?: AbortSignal) {

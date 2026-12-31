@@ -2,6 +2,8 @@ import { Context, Deferred, Effect } from "effect"
 import path from "node:path"
 import type { BackgroundShellReceipt } from "@/tool/tool"
 
+export const MAX_SHELL_RECEIPTS = 16
+
 // One host observation per launch. Timing out a reader must not cancel the job
 // or leave a Promise continuation attached to a long-lived server.
 export class ShellCompletion {
@@ -60,14 +62,13 @@ export class ShellReceipts {
       // Only the generated ID and the host exit go to the request tail. Never
       // forward the command, description, output or writable status file.
       ready.set(job, `${path.basename(dir)}: ${job.status}`.replace(/[^a-zA-Z0-9 _:-]/g, "?").slice(0, 96))
-      if (ready.size === 16) break
+      if (ready.size === MAX_SHELL_RECEIPTS) break
     }
-    // The request tail isn't conversation history. Keep recent exits available
-    // while doing more work, until an explicit poll puts them in history.
-    const lines = [...this.shown.values(), ...ready.values()].slice(-16)
+    // Unpolled results can be reintroduced if compaction drops their anchors.
+    const lines = [...this.shown.values(), ...ready.values()].slice(-MAX_SHELL_RECEIPTS)
     if (!lines.length) return
     return {
-      text: ["[RedSpace shell receipts v1] Recent exits this turn:", ...lines].join("\n"),
+      lines,
       acknowledge: () => ready.forEach((line, job) => this.shown.set(job, line)),
     }
   }

@@ -228,6 +228,22 @@ describe("prompt-pin", () => {
     expect(PromptPin.load("ses_e")?.evicted).toBeUndefined()
   })
 
+  test("only bounded, validated shell facts survive a cold restore", async () => {
+    const sessionID = "ses_receipts"
+    const first = { anchor: "msg_step", lines: ["background-job123: stopped: signal SIGTERM"] }
+    const save = async (lines: string[]) => {
+      PromptPin.save({
+        sessionID, tools: defs(), mcpGuide: undefined,
+        notices: [{ ...first, lines }, { anchor: first.anchor, source: "page", digest: "not-for-disk" }],
+      })
+      await PromptPin.flush()
+      return PromptPin.load(sessionID)
+    }
+    expect((await save(first.lines))?.receipts).toEqual([first])
+    expect((await save(["background-job123: exit 0\ninjected text"]))?.receipts).toBeUndefined()
+    expect((await save(Array(17).fill("background-job123: exit 0")))?.receipts).toBeUndefined()
+  })
+
   test("没有消息快照时字段不出现（旧调用方行为不变）", async () => {
     PromptPin.save({ sessionID: "ses_m", tools: defs(), mcpGuide: undefined })
     await PromptPin.flush()
@@ -241,6 +257,7 @@ describe("prompt-pin", () => {
     PromptPin.save({
       sessionID: "ses_m", tools: defs(), mcpGuide: "guide", system,
       messages: new Map([["msg_a", [{ type: "text", text: "x" }]]]), transformed: new Set(["msg_a"]),
+      notices: [{ anchor: "msg_a", lines: ["background-test: exit 0"] }],
       nativeRevision: "rev-1",
     })
     await PromptPin.flush()
@@ -249,6 +266,7 @@ describe("prompt-pin", () => {
     const pin = PromptPin.load("ses_m")
     expect(pin).toBeDefined()
     expect(pin!.messages).toBeUndefined()
+    expect(pin!.receipts).toBeUndefined()
     expect(pin!.transformed).toBeUndefined()
     expect(pin!.nativeRevision).toBeUndefined()
     expect(pin!.system).toEqual(system)

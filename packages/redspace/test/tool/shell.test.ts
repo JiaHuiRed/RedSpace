@@ -11,6 +11,7 @@ import { Shell } from "../../src/shell/shell"
 import { ShellTool } from "../../src/tool/shell"
 import { ShellJobs } from "@/shell/jobs"
 import { CurrentShellReceipts, ShellCompletion, ShellReceipts } from "@/shell/receipts"
+import { placeNotices } from "@/session/request-notices"
 import { Session } from "@/session/session"
 import { Filesystem } from "@/util/filesystem"
 import { TestInstance, provideInstance, tmpdirScoped } from "../fixture/fixture"
@@ -1635,19 +1636,33 @@ describe("shell job ownership", () => {
     yield* Effect.all(jobs.map((job) => job.completed))
     const first = turn.notice()
     if (!first) return yield* Effect.die("missing shell receipts")
-    expect(first.text.split("\n")).toHaveLength(17)
-    expect(first.text).not.toContain("private")
-    expect(first.text).toContain("background-0: exit unknown")
-    expect(first.text).toContain("background-1: signal SIGTERM")
-    expect(first.text).not.toContain("background-16:")
-    expect(turn.notice()?.text).toBe(first.text)
+    expect(first.lines).toHaveLength(16)
+    expect(first.lines.join("\n")).not.toContain("private")
+    expect(first.lines).toContain("background-0: exit unknown")
+    expect(first.lines).toContain("background-1: signal SIGTERM")
+    expect(first.lines).not.toContain("background-16: exit 16")
+    expect(turn.notice()?.lines).toEqual(first.lines)
+    const firstSend = placeNotices([], { messages: [], offsets: new Map() }, [], "a", {}, first.lines)
     first.acknowledge()
     const next = turn.notice()
-    expect(next?.text).toContain("background-16: exit 16")
-    expect(next?.text).not.toContain("background-17:")
+    expect(next?.lines).toContain("background-16: exit 16")
+    expect(next?.lines).not.toContain("background-17: exit 17")
+    const one = { role: "assistant" as const, content: "First step" }
+    const two = { role: "assistant" as const, content: "Next step" }
+    const second = placeNotices([one], {
+      messages: [one], offsets: new Map([["a", 0]]), covered: 1,
+    }, firstSend.positions, "b", {}, next?.lines)
+    expect(second.messages.slice(0, 2)).toEqual([...firstSend.messages, one])
+    expect(second.covered).toBe(2)
+    expect(second.tail[0]?.split("\n").slice(1)).toEqual(["background-16: exit 16"])
     next?.acknowledge()
     turn.polled(jobs[16])
-    expect(turn.notice()?.text).not.toContain("background-16:")
+    expect(turn.notice()?.lines).not.toContain("background-16: exit 16")
+    const third = placeNotices([one, two], {
+      messages: [one, two], offsets: new Map([["a", 0], ["b", 1]]),
+    }, second.positions, "c", {}, turn.notice()?.lines)
+    expect(third.messages).toEqual([...second.messages, two])
+    expect(third.tail).toEqual([])
   })
 
   const start = Effect.fn("test.startShellJob")(function* (sessionID: SessionID, keep?: boolean) {

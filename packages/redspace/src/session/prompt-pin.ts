@@ -6,6 +6,7 @@ import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Global } from "@redcode-ai/core/global"
 import { isRecord } from "@/util/record"
 import { ComputerPrivacy } from "./computer-privacy"
+import type { NoticePosition, ShellNotice } from "./request-notices"
 
 // 261029 Red 会话级 prompt 钉住的磁盘延伸：把冷组装定型的工具定义与 MCP guide 落盘，
 // 重启续接时优先恢复，让「重启后重建的前缀」与「未重启时钉住的前缀」逐字节一致。
@@ -51,6 +52,8 @@ export type SystemPin = {
 export type GoalNotice = { anchor: string } & ({ text: string } | { digest: string })
 export const GOAL_NOTICES_MAX = 8
 export const GOAL_NOTICE_BYTES = 8192
+// Bound the disk supplement independently of packed message parts.
+const RECEIPT_BATCHES_MAX = 32
 
 export interface Pin {
   version: number
@@ -65,6 +68,7 @@ export interface Pin {
   referencedMessages?: Record<string, unknown[]>
   transformed?: string[]
   goalNotices?: GoalNotice[]
+  receipts?: ShellNotice[]
   /** 快照对应的 native compaction 版本；不匹配时整份消息快照作废。 */
   nativeRevision?: string
   /** 已结算的图片驱逐 part key。冷恢复原样沿用，不再按当前历史尾部重数。 */
@@ -91,6 +95,7 @@ function clearMessages(pin: Pin) {
   delete pin.referencedMessages
   delete pin.transformed
   delete pin.goalNotices
+  delete pin.receipts
   delete pin.nativeRevision
 }
 
@@ -181,6 +186,15 @@ function readPin(sessionID: string): Pin | undefined {
           : index === items.length - 1 && typeof item.digest === "string" && /^[a-f0-9]{64}$/.test(item.digest)),
       )
     )) delete parsed.goalNotices
+    if (parsed.receipts !== undefined && (
+      !Array.isArray(parsed.receipts) || parsed.receipts.length > RECEIPT_BATCHES_MAX ||
+      !parsed.receipts.every((item) =>
+        item && typeof item.anchor === "string" && /^msg_[a-zA-Z0-9_-]{1,124}$/.test(item.anchor) &&
+        isStringArray(item.lines) && item.lines.length > 0 && item.lines.length <= 16 &&
+        item.lines.every((line) => line.length <= 96 &&
+          /^background-[a-zA-Z0-9_-]+: (?:stopped: )?(?:exit (?:-?\d+|unknown)|signal [A-Z0-9]+)$/.test(line)),
+      )
+    )) delete parsed.receipts
     if (parsed.evicted !== undefined && !isStringArray(parsed.evicted)) delete parsed.evicted
     if (!Number.isSafeInteger(parsed.savedAt)) return undefined
     const age = Date.now() - parsed.savedAt
@@ -338,9 +352,11 @@ export function save(input: {
   stableMessages?: boolean
   transformed?: ReadonlySet<string>
   goalNotices?: GoalNotice[]
+  notices?: readonly NoticePosition[]
   nativeRevision?: string
   evicted?: readonly string[]
 }): void {
+  const receipts = input.notices?.filter((item) => "lines" in item).slice(-RECEIPT_BATCHES_MAX)
   const pin: Pin = {
     version: VERSION,
     sessionID: input.sessionID,
@@ -352,6 +368,7 @@ export function save(input: {
     ...(input.system && isSystemPin(input.system) ? { system: input.system } : {}),
     ...(input.messages ? packMessages(input.messages, input.transformed, input.stableMessages) : {}),
     ...(input.goalNotices?.length ? { goalNotices: input.goalNotices } : {}),
+    ...(receipts?.length ? { receipts } : {}),
     ...(input.nativeRevision !== undefined ? { nativeRevision: input.nativeRevision } : {}),
     ...(input.evicted?.length ? { evicted: [...input.evicted] } : {}),
   }
@@ -384,7 +401,7 @@ export function dropMessages(sessionID: string): void {
   writeChain = writeChain
     .then(async () => {
       const pin = readPin(sessionID)
-      if (!pin?.messages && !pin?.referencedMessages && !pin?.goalNotices) return
+      if (!pin?.messages && !pin?.referencedMessages && !pin?.goalNotices && !pin?.receipts) return
       clearMessages(pin)
       pin.savedAt = Date.now()
       await AppFileSystem.writeFileAtomic(file(sessionID), JSON.stringify(pin), 0o600)

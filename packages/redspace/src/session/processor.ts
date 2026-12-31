@@ -64,6 +64,7 @@ const log = Log.create({ service: "session.processor" })
 const warnedMissingCurrency = new Set<string>()
 
 export type Result = "compact" | "stop" | "continue"
+type RetryHistory = (reason: "reference" | "retry") => Effect.Effect<LLM.StreamInput["messages"] | undefined>
 
 // 261013 Red Diagnostic-only, monotonic timestamps; never part of persisted/model-visible messages.
 export interface CompactionTiming {
@@ -106,7 +107,7 @@ export interface Handle {
   readonly process: (
     streamInput: LLM.StreamInput,
     onResponse?: Effect.Effect<void>,
-    rebuildHistoryAfterReferenceLoop?: Effect.Effect<LLM.StreamInput["messages"]>,
+    retryHistory?: RetryHistory,
     preflight?: MessageV2.StepFinishPart["preflight"],
     prefixTokens?: number,
   ) => Effect.Effect<Result>
@@ -1566,7 +1567,7 @@ export const layer = Layer.effect(
       const process = Effect.fn("SessionProcessor.process")(function* (
         streamInput: LLM.StreamInput,
         onResponse?: Effect.Effect<void>,
-        rebuildHistoryAfterReferenceLoop?: Effect.Effect<LLM.StreamInput["messages"]>,
+        retryHistory?: RetryHistory,
         preflight?: MessageV2.StepFinishPart["preflight"],
         prefixTokens?: number,
       ) {
@@ -1700,6 +1701,14 @@ export const layer = Layer.effect(
               ctx.reasoningNgramTripped = false
               ctx.reasoningNgramTextLen = 0
               inputLoop = undefined
+              if (sessionRetry && retryHistory) {
+                const refreshed = yield* retryHistory(attempt === 1 ? "reference" : "retry")
+                if (refreshed) {
+                  messages = refreshed
+                  // Only a response to the new layout can confirm its notice anchors.
+                  responseReceived = false
+                }
+              }
               // 重试改变了历史或加了临时指令时，原预检不能拿来对比这次实报。
               ctx.preflight = !smallerWriteRetry && messages === streamInput.messages ? preflight : undefined
               ctx.prefixTokens = !smallerWriteRetry && messages === streamInput.messages ? prefixTokens : undefined
@@ -1832,7 +1841,6 @@ export const layer = Layer.effect(
                 break
               }
               yield* discardOutput("attempt")
-              if (rebuildHistoryAfterReferenceLoop) messages = yield* rebuildHistoryAfterReferenceLoop
             }
           }).pipe(
             Effect.onInterrupt(() =>

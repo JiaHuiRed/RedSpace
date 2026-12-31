@@ -117,7 +117,8 @@ import { Shell } from "@/shell/shell"
 import { ShellPrompt } from "@/tool/shell/prompt"
 import { modelTiers, tierLabel } from "@/tool/task-models"
 import { SessionReminders } from "./reminders"
-import { createProjectNotice } from "./webqa-preview"
+import { projectNotice } from "./webqa-preview"
+import { placeNotices } from "./request-notices"
 import { ToolDiscovery } from "./tool-discovery"
 import * as Recovery from "./recovery"
 import { SessionTools } from "./tools"
@@ -127,7 +128,7 @@ import { Goal } from "./goal"
 import { LoopRecoveryTracker, RECOVERY_PROMPTS } from "./text-loop-detection"
 import * as XmlToolCall from "./xml-tool-call"
 import { NativeCompaction } from "@/config/native-compaction"
-import { isCompactionContinuation, withoutMessageReferences } from "./native-context"
+import { isCompactionContinuation, latestRequestIndex, withoutMessageReferences } from "./native-context"
 import * as NativeRuntime from "./native-context-runtime"
 import * as ContextCompaction from "./context-compaction"
 import * as NativePreflight from "./native-preflight"
@@ -1721,7 +1722,6 @@ export const layer = Layer.effect(
       const turnParents = owner?.sessionID === sessionID ? owner.turnParents : undefined
       let turnStart: MessageV2.User | undefined
       let shellReceipts = new ShellReceipts(sessionID)
-      const projectNotice = createProjectNotice()
       let claimedUserID: MessageID | undefined
       const remindedUserIDs = new Set<MessageID>()
       // 上一轮收尾也可能被取消。领取时就登记退出清理，真正切换回合时才重置步数。
@@ -2187,7 +2187,9 @@ export const layer = Layer.effect(
           messages: new Map(Object.entries(diskMessages?.messages ?? {})),
           transformed: new Set(diskMessages?.transformed),
           goalNotices: diskMessages?.goalNotices,
+          notices: diskMessages?.receipts,
           nativeRevision,
+          imageBoundary: diskMessages ? undefined : nativeBlocks?.at(-1)?.committedAt,
           evicted: new Set(diskMessages?.evicted ?? []),
         }
         _caches.msgPin.set(sessionID, pinnedMessages)
@@ -2399,6 +2401,7 @@ export const layer = Layer.effect(
           // 2) 没有去重。同一条消息即使确实是中途新到的，也只该提醒一次 —— 它本身就在
           //    msgs 里，模型看得到，反复强调只会让它以为又来了一条新指令。
           let userReminderText: string | undefined
+          const pendingReminderIDs: MessageID[] = []
           if (busyEnter === "steer" && step > 1) {
             const parts: string[] = []
             for (const m of msgs) {
@@ -2410,7 +2413,7 @@ export const layer = Layer.effect(
                 .filter((t) => t.trim())
               if (text.length === 0) continue
               parts.push(...text)
-              remindedUserIDs.add(m.info.id)
+              pendingReminderIDs.push(m.info.id)
             }
             if (parts.length > 0) {
               userReminderText = `<system-reminder>\nThe user sent the following message:\n${parts.join("\n")}\n\nPlease address this message and continue with your tasks.\n</system-reminder>`
@@ -2530,16 +2533,28 @@ export const layer = Layer.effect(
           // policy to the actual model projection.
           const visibleMsgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
           const modelHistory = omitHistoryReferences ? withoutMessageReferences(visibleMsgs) : visibleMsgs
-          // 默认只驱逐已结束轮次的图片。中途追加的指令不改变本轮起点。
-          const experimental = (yield* config.get()).experimental
+          // A successful native commit already resets the prefix. Settle old images
+          // once at that boundary, not when another screenshot enters the window.
+          const experimental = nativeConfig.experimental
           const mediaOptions = MessageV2.mediaEvictionOptions(experimental)
           const evicted = pinnedMessages.evicted
+          const defaultWindow = experimental?.mediaEviction?.keepRecent === undefined
+          const deferred = defaultWindow && nativeSpec.enabled && nativeConfig.compaction?.auto !== false
+          let active = turnStart
+          if (deferred && pinnedMessages.imageBoundary && modelHistory.some((m) =>
+            m.info.id === turnStart?.id && isCompactionContinuation(m)
+          )) {
+            const original = modelHistory[latestRequestIndex(modelHistory)]?.info
+            if (original?.role === "user") active = original
+          }
           const pending = MessageV2.markEvictedMedia(
             modelHistory,
             mediaOptions?.keepRecentMedia,
             evicted,
-            experimental?.mediaEviction?.keepRecent === undefined ? turnStart : undefined,
+            defaultWindow ? active : undefined,
+            deferred ? pinnedMessages.imageBoundary ?? 0 : undefined,
           )
+          pinnedMessages.imageBoundary = undefined
           const evictedChanged = pending.size > 0
           if (evictedChanged) {
             for (const id of pending) evicted.add(id)
@@ -2591,7 +2606,9 @@ export const layer = Layer.effect(
             msg.info.role === "user" && msg.parts.some((p) => p.type === "file" && p.metadata?.voice))
             ? voiceRoute(model) : undefined
           const voiceScope = routeID && hashText(routeID + sessionID)
-          const projection = { evictedMedia: mediaOptions && evicted, goalNotices, voiceScope }
+          const priorNotices = pinnedMessages.notices ?? []
+          const noticeAnchors = new Set(priorNotices.map((notice) => notice.anchor))
+          const projection = { evictedMedia: mediaOptions && evicted, goalNotices, voiceScope, noticeAnchors }
           // A late steer can precede the synthetic checkpoint continuation.
           // With no intervening step, don't compact the same history twice.
           const resumingCheckpoint = lastAssistant?.summary && (
@@ -2667,6 +2684,7 @@ export const layer = Layer.effect(
                 stableMessages: true,
                 transformed: pinnedMessages.transformed,
                 goalNotices: pinnedMessages.goalNotices,
+                notices: pinnedMessages.notices,
                 nativeRevision,
                 evicted: [...pinnedMessages.evicted],
               })
@@ -2949,9 +2967,6 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const personal = personalRecall?.userID === lastUser.id ? personalRecall : undefined
           const recall = personal?.text
           const focus = availableTools.workspace_visit && personal?.workspace
-          if (focus) log.info("companion.workspace", {
-            sessionID, step, source: "sideDock", version: 1, bytes: Buffer.byteLength(focus), position: "requestTail",
-          })
           const personalContext = claimed
             ? Companion.bounded(Commitment.prompt(followUp) + (recall ? "\n" + recall : ""), MAX_PERSONAL_CONTEXT_BYTES)
             : recall
@@ -2963,33 +2978,37 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             sessionID, step, version: 1, phase: attempt?.phase, bytes: Buffer.byteLength(feedback), position: "requestTail",
           })
           const exits = shellReceipts.notice()
-          if (exits) log.info("shell.receipts", {
-            sessionID, step, version: 1, source: "hostExit", bytes: Buffer.byteLength(exits.text), position: "requestTail",
+          const pageScope = mainCode && MCP.isProjectPageTool(availableTools.webqa_webqa_interact)
+            ? { directory: stepSettings.session.directory, sessionID }
+            : undefined
+          const page = projectNotice(pageScope)
+          const live = {
+            settings: settingsNotice,
+            date: overnight ? `[System notice] Today's date: ${today}.` : undefined,
+            personal: personalContext,
+            workspace: focus,
+            page,
+            recovery: ownership.recovery?.summary,
+          }
+          let placed = placeNotices(stabilizedMsgs, projected, priorNotices, msg.id, live, exits?.lines)
+          if (focus && placed.tail.includes(focus)) log.info("companion.workspace", {
+            sessionID, step, source: "sideDock", version: 2, bytes: Buffer.byteLength(focus), position: "requestTail",
           })
-          const page = projectNotice(
-            mainCode && MCP.isProjectPageTool(availableTools.webqa_webqa_interact)
-              ? { directory: stepSettings.session.directory, sessionID }
-              : undefined,
-            lastUser.id,
-          )
-          if (page) log.info("webqa.access", {
-            sessionID, step, version: 3, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
+          if (placed.receipt) log.info("shell.receipts", {
+            sessionID, step, version: 2, source: "hostExit", bytes: Buffer.byteLength(placed.receipt), position: "requestTail",
           })
+          if (page && placed.tail.includes(page)) log.info("webqa.access", {
+            sessionID, step, version: 4, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
+          })
+          // Corrections and retry instructions apply to exactly one step.
           const requestTail: ModelMessage[] = [
-            ...(settingsNotice ? [{ role: "user" as const, content: settingsNotice }] : []),
-            ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
-            ...(exits ? [{ role: "user" as const, content: exits.text }] : []),
-            ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),
-            ...(focus ? [{ role: "user" as const, content: focus }] : []),
-            ...(page ? [{ role: "user" as const, content: page }] : []),
             ...(userReminderText ? [{ role: "user" as const, content: userReminderText }] : []),
-            ...(ownership.recovery?.summary ? [{ role: "user" as const, content: ownership.recovery.summary }] : []),
             // 260710 Red loop recovery prompt 注入（跨 step 重复检测触发）
             ...(loopRecoveryPrompt ? [{ role: "user" as const, content: loopRecoveryPrompt }] : []),
             ...(feedback ? [{ role: "user" as const, content: feedback }] : []),
             ...(isLastStep && !attempt ? [{ role: "assistant" as const, content: MAX_STEPS }] : []),
           ]
-          const outgoing: ModelMessage[] = [...stabilizedMsgs, ...requestTail]
+          const outgoing = placed.messages.concat(requestTail)
           // 260820 cc 上下文构成快照，供 /session/:id/context-inspect 查看。与上面两个探针
           // 的区别：它们比对「跟上一轮比变了什么」，这个回答「现在窗口里装的是什么」。
           const recordContext = (messages: ModelMessage[]) =>
@@ -3022,7 +3041,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             const trigger = NativePreflight.check({
               anchor,
               // Dropped whole messages invalidate positional boundaries, just as for the prefix pin.
-              covered: sanitized.messages.length === modelMsgs.length ? projected.covered : undefined,
+              covered: sanitized.messages.length === modelMsgs.length ? placed.covered : undefined,
               messages: outgoing,
               model,
               system,
@@ -3060,6 +3079,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             }
           }
           const sentClaim = ownership.claim
+          let acknowledged = false
           let sent: LLMRequestPrep.PreparedTools = { tools: availableTools, search: prefixRoute?.search }
           const result = yield* handle.process(
             {
@@ -3074,7 +3094,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               sections: {
                 bucket: _caches.system.get(sessionID),
                 labels: sectionLabels,
-                tail: requestTail.flatMap((message) => typeof message.content === "string" ? [message.content] : []),
+                get tail() {
+                  return placed.tail.concat(requestTail.flatMap((message) => typeof message.content === "string" ? [message.content] : []))
+                },
               },
               messages: outgoing,
               voiceRoute: routeID,
@@ -3086,8 +3108,13 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             },
             Effect.gen(function* () {
               // 261104 Red 真实模型响应确认发送后，原子记录同代快照；preflight/准备失败不覆盖。
-              if (activeInputs.get(sessionID) !== incoming || sentClaim !== ownership.claim) return
+              if (activeInputs.get(sessionID) !== incoming || (!acknowledged && sentClaim !== ownership.claim)) return
+              pinnedMessages.notices = placed.positions
+              if (acknowledged) return
+              acknowledged = true
+              for (const id of pendingReminderIDs) remindedUserIDs.add(id)
               exits?.acknowledge()
+              if (placed.receipt && !sentClaim) savePin()
               // 只存压缩消费的字段，不深拷贝活对象（见 prompt-caches.ts recordRequest 注释）。
               recordRequest({
                 sessionID,
@@ -3122,16 +3149,23 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
                 yield* sessions.updateMessage({ ...fresh.info, delivery: "delivered" })
               }
             }),
-            nativeSpec.enabled && !omitHistoryReferences
-              ? Effect.gen(function* () {
-                  // 261130 Red 重试和本轮后续请求移除诱发复述的逐条编号，保留原文与压缩摘要。
-                  omitHistoryReferences = true
-                  const history = yield* MessageV2.toModelMessagesEffect(withoutMessageReferences(visibleMsgs), model, projection)
-                  const messages = [...MessageV2.sanitizeToolResultPairing(history).messages, ...requestTail]
-                  recordContext(messages)
-                  return messages
-                })
-              : undefined,
+            Effect.fnUntraced(function* (reason: "reference" | "retry") {
+              const strip = reason === "reference" && nativeSpec.enabled && !omitHistoryReferences
+              const access = projectNotice(pageScope)
+              if (!strip && access === live.page) return
+              live.page = access
+              // After a reference loop the retry and subsequent steps use the
+              // same unnumbered history. The assistant IDs still anchor notices.
+              if (strip) omitHistoryReferences = true
+              const view = omitHistoryReferences
+                ? yield* MessageV2.projectModelMessages(withoutMessageReferences(visibleMsgs), model, projection)
+                : projected
+              const history = view === projected ? stabilizedMsgs : MessageV2.sanitizeToolResultPairing(view.messages).messages
+              placed = placeNotices(history, view, priorNotices, msg.id, live, exits?.lines)
+              const messages = placed.messages.concat(requestTail)
+              recordContext(messages)
+              return messages
+            }),
             comparison,
             prefixTokens,
           )

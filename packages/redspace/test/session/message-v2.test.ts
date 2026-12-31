@@ -2177,6 +2177,21 @@ describe("media eviction (keepRecentMedia)", () => {
     expect(hasFilePart(out[1]?.content)).toBe(true)
   })
 
+  test("a native rebuild counts only pre-commit images and protects the active turn", () => {
+    const history = Array.from({ length: 10 }, (_, i) => {
+      const info = { ...userInfo(`msg_${i}`), time: { created: i + 1 } }
+      return { info, parts: [imagePart(info.id, `img${i}`, `${i}.png`)] }
+    })
+    const current = history[9].info
+    expect([...MessageV2.markEvictedMedia(history, 5, undefined, current, 0)]).toEqual([])
+    expect([...MessageV2.markEvictedMedia(history, 5, undefined, current, 6)]).toEqual(["prt_img0"])
+    expect([...MessageV2.markEvictedMedia(history, 5, undefined, history[1].info, 10)]).toEqual(["prt_img0"])
+    const part = history[0].parts[0]
+    if (part.type !== "file") throw Error("expected file")
+    part.mime = "audio/wav"
+    expect([...MessageV2.markEvictedMedia(history, 5, undefined, current, 0)]).toEqual(["prt_img0"])
+  })
+
   // 261202 跨进程驱逐结算：恢复后再按当前历史尾部重数，会让关前保住的图在重开后消失，
   // 同一段历史的序列化整段变化，前缀缓存从那里断开。沿用已结算集合即可保持稳定。
   test("reuses a settled eviction set instead of recounting after the tail grows", async () => {
