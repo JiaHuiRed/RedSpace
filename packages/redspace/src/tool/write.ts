@@ -97,7 +97,7 @@ export const WriteTool = Tool.define(
             },
           })
 
-          const { notice } = yield* withFileLock(
+          const result = yield* withFileLock(
             filepath,
             Effect.gen(function* () {
               ctx.abort.throwIfAborted()
@@ -142,10 +142,10 @@ export const WriteTool = Tool.define(
               diagnostics,
               filepath,
               exists: exists,
-              changed: !exists || contentOld !== contentNew,
+              changed: result.changed,
               diff: Buffer.byteLength(diff) <= 256 * 1024 ? diff : "",
             },
-            output: output + notice,
+            output: output + result.notice,
           }
         }).pipe(Effect.orDie),
     }

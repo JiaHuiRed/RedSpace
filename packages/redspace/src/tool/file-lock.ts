@@ -119,5 +119,5 @@ export const writeLockedFile = Effect.fn("FileLock.writeLockedFile")(function* (
   if (saved.has(file)) checkpoint?.replaced()
   if (checkpoint) yield* Effect.promise(() => checkpoint.written(formatted))
   yield* FileTime.record(ctx.sessionID, file)
-  return { text: result, notice }
+  return { text: result, notice, changed: oldContent !== (formatted ? Bom.join(result, bom) : content) }
 })

@@ -352,7 +352,7 @@ export const ApplyPatchTool = Tool.define(
           item.state = done + ", check final content after formatting"
           let failed = false
           if (!managed && (yield* format.file(edited, () => { failed = true }))) {
-            yield* Bom.syncFile(afs, edited, change.bom)
+            change.newContent = Bom.join(yield* Bom.syncFile(afs, edited, change.bom), change.bom)
           }
           formatFailed ||= failed
           item.state = failed ? done + ", formatting failed" : done
@@ -399,11 +399,16 @@ export const ApplyPatchTool = Tool.define(
         output += `\n\nLSP errors detected in ${rel}, please fix:\n${block}`
       }
 
+      const receipts = files.map((file, i) => {
+        const change = fileChanges[i]!
+        return { ...file, changed: change.type !== "update" || change.oldContent !== change.newContent }
+      })
       return {
         title: output,
         metadata: {
           diff: totalDiff,
-          files,
+          files: receipts,
+          changed: receipts.some((file) => file.changed),
           diagnostics,
         },
         output: output + notice,

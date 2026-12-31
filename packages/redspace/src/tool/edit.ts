@@ -102,7 +102,7 @@ export const EditTool = Tool.define(
           let diff = ""
           let contentOld = ""
           let contentNew = ""
-          const notice = yield* withFileLock(
+          const { notice, changed } = yield* withFileLock(
             filePath,
             Effect.gen(function* () {
               const version = fileVersion(filePath)
@@ -159,7 +159,7 @@ export const EditTool = Tool.define(
                   file: filePath,
                   event: existed ? "change" : "add",
                 })
-                return result.notice
+                return result
               }
 
               const info = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
@@ -267,7 +267,7 @@ export const EditTool = Tool.define(
                   normalizeLineEndings(contentNew),
                 ),
               )
-              return result.notice
+              return result
             }).pipe(Effect.orDie),
           )
 
@@ -303,6 +303,7 @@ export const EditTool = Tool.define(
 
           return {
             metadata: {
+              changed,
               diagnostics,
               diff,
               filediff,
@@ -557,7 +558,7 @@ const executeHashline = (
     let contentOld = ""
     let contentNew = ""
     let diff = ""
-    const notice = yield* withFileLock(
+    const { notice, changed } = yield* withFileLock(
       resolvedPath,
       Effect.gen(function* () {
         const version = fileVersion(resolvedPath)
@@ -665,7 +666,7 @@ const executeHashline = (
             normalizeLineEndings(contentNew),
           ),
         )
-        return result.notice
+        return result
       }).pipe(Effect.orDie),
     )
 
@@ -689,7 +690,7 @@ const executeHashline = (
     if (block) output += `\n\nLSP errors detected in this file, please fix:\n${block}`
 
     return {
-      metadata: { diagnostics, diff, filediff },
+      metadata: { diagnostics, diff, filediff, changed },
       title: `${path.relative(instance.worktree, resolvedPath)}`,
       output: output + notice,
     }

@@ -270,6 +270,29 @@ it.live("a real write stays attributable after a chat-only turn, undo and redo",
   ),
 )
 
+it.live("an ignored write cannot turn a two-file undo into a partial success", () =>
+  provideTmpdirServer(
+    Effect.fnUntraced(function* ({ dir, llm }) {
+      const sessions = yield* Session.Service
+      const { id: sessionID } = yield* sessions.create({ title: "two writes" })
+      const files = ["tracked.txt", "local.txt"]
+      yield* Effect.promise(() => fs.appendFile(path.join(dir, ".gitignore"), "\nlocal.txt\n"))
+      for (const name of files) yield* llm.tool("write", { filePath: path.join(dir, name), content: name })
+      yield* llm.text("done")
+      const prompt = yield* SessionPrompt.Service
+      yield* prompt.prompt({ sessionID, agent: "build", parts: [{ type: "text", text: "write both files" }] })
+      const turn = (yield* sessions.messages({ sessionID }))[0]!.info
+      const rewind = yield* SessionRevert.Service
+      const error = yield* Effect.flip(rewind.revise({ sessionID, messageID: turn.id, action: "undo-files" }))
+      expect(error).toMatchObject({ _tag: "SnapshotRestoreError", file: path.join(dir, "local.txt") })
+      for (const name of files) expect(yield* Effect.promise(() => fs.readFile(path.join(dir, name), "utf8"))).toBe(name)
+      const latest = yield* SessionSummary.Service.use((s) => s.diff({ sessionID, scope: "latest" }))
+      expect(latest.map((item) => item.file)).toEqual(files)
+    }),
+    { git: true, config: providerCfg },
+  ),
+)
+
 it.live("tool execution produces non-empty session diff (snapshot race)", () =>
   provideTmpdirServer(
     Effect.fnUntraced(function* ({ dir, llm }) {

@@ -17,6 +17,7 @@ export function writes(tool: string, metadata: unknown) {
     ? metadata.files.filter(record)
     : tool === "edit" && record(metadata.filediff) ? [metadata.filediff] : tool === "write" ? [metadata] : []
   return items.flatMap((item) => {
+    if (item.changed === false) return []
     const name = item.filePath ?? item.file ?? item.filepath
     if (typeof name !== "string" || !path.isAbsolute(name)) return []
     const moved = typeof item.movePath === "string" ? item.movePath : undefined

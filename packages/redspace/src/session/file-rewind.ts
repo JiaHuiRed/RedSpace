@@ -12,12 +12,16 @@ export const lock = createKeyedLock<SessionID>()
 
 // The processor writes step-finish before the patch. An interrupted step uses a
 // snapshot part instead: recording a second billing event would count usage twice.
-type Step = { hash: string; expected: string; files: string[]; ignoredHash?: string }
+type Step = { hash: string; expected: string; files: string[]; ignoredHash?: string; recorded: Set<string> }
+
+const missing = (file: string) =>
+  new Snapshot.RestoreError({ file, message: `Missing file snapshot for ${file}. Cannot restore the whole turn.` })
 
 export const changes = Effect.fnUntraced(function* (
   snapshot: Snapshot.Interface,
   rows: readonly MessageV2.WithParts[],
   point?: { messageID: string; partID?: string },
+  filesOnly = false,
 ) {
   const steps: Step[] = []
   const undone = new Set(rows.flatMap(({ info }) => info.role === "user" && info.filesUndone ? [info.id] : []))
@@ -30,6 +34,7 @@ export const changes = Effect.fnUntraced(function* (
     let start: MessageV2.StepStartPart | undefined
     let step: Step | undefined
     let ranTool = false
+    let recorded = new Set<string>()
     if (row.info.id === point?.messageID && !point.partID) active = true
     for (const part of row.parts) {
       if (part.id === point?.partID) active = true
@@ -37,16 +42,27 @@ export const changes = Effect.fnUntraced(function* (
         if (ranTool && active && (yield* snapshot.enabled())) return yield* Snapshot.incomplete()
         start = part
         step = undefined
+        recorded = new Set()
       }
-      if (part.type === "tool" && start && active) {
+      if (part.type === "tool" && active) {
+        if (filesOnly && part.state.status === "completed") {
+          for (const { name, moved } of writes(part.tool, part.state.metadata)) {
+            if (!start) return yield* missing(name)
+            recorded.add(path.normalize(name))
+            if (moved) recorded.add(path.normalize(moved))
+          }
+        }
+        if (!start) continue
         if (part.state.status === "error" && part.state.metadata?.notStarted === true) continue
         ranTool = true
       }
       if (part.type === "step-finish" || part.type === "snapshot") {
         if (start?.snapshot && part.snapshot && part.snapshot !== start.snapshot) {
-          step = { hash: start.snapshot, expected: part.snapshot, files: [] }
+          step = { hash: start.snapshot, expected: part.snapshot, files: [], recorded }
           // Keep even an empty list: a dropped patch must not turn into a successful partial undo.
           if (active) steps.push(step)
+        } else if (start && recorded.size) {
+          return yield* missing(recorded.values().next().value!)
         } else if (ranTool && (!start?.snapshot || !part.snapshot) && (yield* snapshot.enabled())) {
           return yield* Snapshot.incomplete()
         }
@@ -69,24 +85,16 @@ export const changes = Effect.fnUntraced(function* (
   return steps
 })
 
-// A standalone file action must not claim a change made by another window
-// between step-start and step-finish. Check each assistant step separately.
+// Require both directions per step. An ignored write can be missing from a
+// non-empty patch, or have no patch at all while another step has one.
 export const turnChanges = Effect.fnUntraced(function* (snapshot: Snapshot.Interface, rows: MessageV2.WithParts[]) {
-  const steps: Step[] = []
-  for (const row of rows) {
-    const captured = yield* changes(snapshot, [row])
-    const recorded = new Set<string>()
-    for (const part of row.parts) {
-      if (part.type !== "tool" || part.state.status !== "completed") continue
-      for (const { name, moved } of writes(part.tool, part.state.metadata)) {
-        recorded.add(path.normalize(name))
-        if (moved) recorded.add(path.normalize(moved))
-      }
+  const steps = yield* changes(snapshot, rows, undefined, true)
+  for (const { files, recorded } of steps) {
+    const captured = new Set(files.map((file) => path.normalize(file)))
+    for (const file of recorded) {
+      if (!captured.has(file)) return yield* missing(file)
     }
-    for (const step of captured) {
-      if (step.files.some((file) => !recorded.has(path.normalize(file)))) return yield* Snapshot.incomplete()
-      steps.push(step)
-    }
+    if (recorded.size !== captured.size) return yield* Snapshot.incomplete()
   }
   if (!steps.some((step) => step.files.length)) return yield* Snapshot.incomplete()
   return steps

@@ -72,6 +72,10 @@ const edit = Effect.fn("test.edit")(function* (
   const snapshot = yield* Snapshot.Service
   yield* ssn.updatePart({ id: PartID.ascending(), messageID, sessionID, type: "step-start", snapshot: preHash })
   yield* Effect.promise(() => fs.writeFile(file, content))
+  yield* ssn.updatePart({
+    sessionID, messageID, id: PartID.ascending(), type: "tool", tool: "write", callID: "write",
+    state: { status: "completed", title: path.basename(file), input: {}, metadata: { filepath: file }, output: "ok", time: { start: 0, end: 1 } },
+  })
   const after = yield* snapshot.track()
   if (!after) throw new Error("missing end snapshot")
   yield* ssn.updatePart({ id: PartID.ascending(), messageID, sessionID, type: "snapshot", snapshot: after })
@@ -214,10 +218,6 @@ describe("session.revise", () => {
     const base = yield* Snapshot.Service.use((s) => s.track())
     if (!base) throw new Error("missing snapshot")
     yield* edit(sessionID, reply.id, file, "agent", base)
-    yield* sessions.updatePart({
-      sessionID, messageID: reply.id, id: PartID.ascending(), type: "tool", tool: "write", callID: "write",
-      state: { status: "completed", title: "made.txt", input: {}, metadata: { filepath: file }, output: "ok", time: { start: 0, end: 1 } },
-    })
     const next = yield* user(sessionID, "thanks")
     const target = { sessionID, messageID: root.id }
     const undo = service.revise({ ...target, action: "undo-files" })

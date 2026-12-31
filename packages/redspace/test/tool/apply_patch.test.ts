@@ -254,6 +254,15 @@ describe("tool.apply_patch freeform", () => {
     expect(moveFile.patch).toContain("+new content")
   }, { git: true })
 
+  it.instance("distinguishes an unchanged update from a new file in the same patch", function* () {
+    const { directory } = yield* TestInstance
+    yield* writeText(path.join(directory, "same.txt"), "same\n")
+    const input = ["*** Begin Patch", "*** Update File: same.txt", "@@", "-same", "+same",
+      "*** Add File: new.txt", "+new", "*** End Patch"].join("\n")
+    const result = yield* execute({ input }, makeCtx().ctx)
+    expect(result.metadata.files).toMatchObject([{ changed: false }, { changed: true }])
+  })
+
   it.instance("uses hunk order to distinguish repeated lines in one file", function* () {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
