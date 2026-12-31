@@ -181,7 +181,9 @@ describe("Bedrock Converse route", () => {
       ["contentBlockDelta", { contentBlockIndex: 0, delta: { text: "!" } }],
       ["contentBlockStop", { contentBlockIndex: 0 }],
       ["messageStop", { stopReason: "end_turn" }],
-      ["metadata", { usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7 } }],
+      ["metadata", {
+        usage: { inputTokens: 5, outputTokens: 2, totalTokens: 7, cacheReadInputTokens: 2, cacheWriteInputTokens: 1 },
+      }],
     )
     const response = yield* LLMClient.generate(baseRequest).pipe(Effect.provide(fixedBytes(body)))
 
@@ -192,7 +194,10 @@ describe("Bedrock Converse route", () => {
     // terminal `finish` event with both.
     expect(finishes).toHaveLength(1)
     expect(finishes[0]).toMatchObject({ type: "finish", reason: "stop" })
-    expect(response.usage).toMatchObject({ inputTokens: 5, outputTokens: 2, totalTokens: 7 })
+    expect(response.usage).toMatchObject({
+      inputTokens: 5, outputTokens: 2, totalTokens: 7,
+      nonCachedInputTokens: 2, cacheReadInputTokens: 2, cacheWriteInputTokens: 1,
+    })
   })
 
   it.effect("assembles streamed tool call input", function* () {

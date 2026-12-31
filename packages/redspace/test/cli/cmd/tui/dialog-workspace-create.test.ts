@@ -1,28 +1,20 @@
-import { describe, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { recentConnectedWorkspaces } from "../../../../src/cli/cmd/tui/component/dialog-workspace-create"
 
-describe("recentConnectedWorkspaces", () => {
-  test("returns connected workspaces sorted by time used", () => {
-    const workspaces = [
-      { id: "wrk_a", name: "alpha", timeUsed: 700 },
-      { id: "wrk_b", name: "beta", timeUsed: 800 },
-      { id: "wrk_c", name: "gamma", timeUsed: 400 },
-      { id: "wrk_d", name: "delta", timeUsed: 300 },
-      { id: "wrk_e", name: "epsilon", timeUsed: 200 },
-    ]
-    const status = {
-      wrk_a: "connected",
-      wrk_b: "disconnected",
-      wrk_c: "error",
-      wrk_d: "connected",
-      wrk_e: "connected",
-    } as const
-
-    const { recent } = recentConnectedWorkspaces({
-      workspaces,
-      status: (workspaceID) => status[workspaceID as keyof typeof status],
-    })
-
-    expect(recent.map((workspace) => workspace.id)).toEqual(["wrk_a", "wrk_d", "wrk_e"])
+test("recent workspaces filter disconnected entries before sorting and limiting", () => {
+  const status: Record<string, string> = { offline: "disconnected", failed: "error" }
+  const { recent, hasMore } = recentConnectedWorkspaces({
+    workspaces: [
+      { id: "oldest", timeUsed: 100 },
+      { id: "offline", timeUsed: 800 },
+      { id: "second", timeUsed: 300 },
+      { id: "failed", timeUsed: 400 },
+      { id: "latest", timeUsed: 700 },
+      { id: "third", timeUsed: 200 },
+    ],
+    status: (id) => status[id] ?? "connected",
   })
+
+  expect(recent.map((workspace) => workspace.id)).toEqual(["latest", "second", "third"])
+  expect(hasMore).toBe(true)
 })

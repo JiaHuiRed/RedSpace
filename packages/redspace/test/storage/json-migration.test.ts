@@ -1,10 +1,10 @@
-import { describe, test, expect, beforeEach, afterEach } from "bun:test"
+import { describe, test, expect, beforeAll, beforeEach, afterEach } from "bun:test"
 import { Database } from "bun:sqlite"
 import { drizzle, SQLiteBunDatabase } from "drizzle-orm/bun-sqlite"
 import { migrate } from "drizzle-orm/bun-sqlite/migrator"
 import path from "path"
 import fs from "fs/promises"
-import { readFileSync, readdirSync } from "fs"
+import { migrations } from "../fixture/migrations"
 import { JsonMigration } from "@/storage/json-migration"
 import { Global } from "@redcode-ai/core/global"
 import { ProjectTable } from "../../src/project/project.sql"
@@ -15,7 +15,6 @@ import { SessionID, MessageID, PartID } from "../../src/session/schema"
 
 // Test fixtures
 const fixtures = {
-  project: { id: "proj_test123abc", name: "Test Project", worktree: "/test/path", vcs: "git" as const, sandboxes: [] },
   session: {
     id: "ses_test456def", projectID: "proj_test123abc", slug: "test-session", directory: "/test/path",
     title: "Test Session", version: "1.0.0", time: { created: 1700000000000, updated: 1700000001000 },
@@ -28,23 +27,6 @@ const fixtures = {
     id: "prt_testabc123", messageID: "msg_test789ghi", sessionID: "ses_test456def", type: "text" as const,
     text: "Hello, world!",
   },
-}
-
-// Helper to create test storage directory structure
-async function setupStorageDir() {
-  const storageDir = path.join(Global.Path.data, "storage")
-  await fs.rm(storageDir, { recursive: true, force: true })
-  await fs.mkdir(path.join(storageDir, "project"), { recursive: true })
-  await fs.mkdir(path.join(storageDir, "session", "proj_test123abc"), { recursive: true })
-  await fs.mkdir(path.join(storageDir, "message", "ses_test456def"), { recursive: true })
-  await fs.mkdir(path.join(storageDir, "part", "msg_test789ghi"), { recursive: true })
-  await fs.mkdir(path.join(storageDir, "session_diff"), { recursive: true })
-  await fs.mkdir(path.join(storageDir, "todo"), { recursive: true })
-  await fs.mkdir(path.join(storageDir, "permission"), { recursive: true })
-  await fs.mkdir(path.join(storageDir, "session_share"), { recursive: true })
-  // Create legacy marker to indicate JSON storage exists
-  await Bun.write(path.join(storageDir, "migration"), "1")
-  return storageDir
 }
 
 async function writeProject(storageDir: string, project: Record<string, unknown>) {
@@ -61,36 +43,31 @@ async function writeSession(storageDir: string, projectID: string, session: Reco
   await Bun.write(path.join(storageDir, "session", projectID, `${session.id}.json`), JSON.stringify(session))
 }
 
-// Helper to create in-memory test database with schema
-function createTestDb() {
-  const sqlite = new Database(":memory:")
-  sqlite.exec("PRAGMA foreign_keys = ON")
-
-  // Apply schema migrations using drizzle migrate
-  const dir = path.join(import.meta.dirname, "../../migration")
-  const entries = readdirSync(dir, { withFileTypes: true })
-  const migrations = entries
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => ({
-      sql: readFileSync(path.join(dir, entry.name, "migration.sql"), "utf-8"),
-      timestamp: Number(entry.name.split("_")[0]), name: entry.name,
-    }))
-    .sort((a, b) => a.timestamp - b.timestamp)
-
-  const db = drizzle({ client: sqlite })
-  migrate(db, migrations)
-
-  return [sqlite, db] as const
+async function writeDefaultSession(storageDir: string) {
+  await writeDefaultProject(storageDir)
+  await writeSession(storageDir, fixtures.session.projectID, fixtures.session)
 }
 
 describe("JSON to SQLite migration", () => {
-  let storageDir: string
+  const storageDir = path.join(Global.Path.data, "storage")
+  let schema: Buffer
   let sqlite: Database
   let db: SQLiteBunDatabase
 
+  // Only the empty schema is shared. Each import gets a separate writable database.
+  beforeAll(async () => {
+    await fs.rm(storageDir, { recursive: true, force: true })
+    using empty = new Database(":memory:")
+    empty.exec("PRAGMA foreign_keys = ON")
+    migrate(drizzle({ client: empty }), migrations)
+    schema = empty.serialize()
+  })
+
   beforeEach(async () => {
-    storageDir = await setupStorageDir()
-    ;[sqlite, db] = createTestDb()
+    sqlite = Database.deserialize(schema)
+    sqlite.exec("PRAGMA foreign_keys = ON")
+    db = drizzle({ client: sqlite })
+    await Bun.write(path.join(storageDir, "migration"), "1")
   })
 
   afterEach(async () => {
@@ -135,38 +112,19 @@ describe("JSON to SQLite migration", () => {
     expect(projects[0].id).toBe(ProjectID.make("proj_filename")) // Uses filename, not JSON id
   })
 
-  test("migrates project with commands", async () => {
-    await writeProject(storageDir, {
-      id: "proj_with_commands", worktree: "/test/path", vcs: "git", name: "Project With Commands",
-      time: { created: 1700000000000, updated: 1700000001000 }, sandboxes: ["/test/sandbox"],
-      commands: { start: "npm run dev" },
+  for (const commands of [{ start: "npm run dev" }, undefined]) {
+    test(`migrates a project ${commands ? "with" : "without"} commands`, async () => {
+      await writeProject(storageDir, {
+        id: "proj_commands", worktree: "/test/path", vcs: "git", name: "Test Project",
+        time: { created: 1700000000000, updated: 1700000001000 }, sandboxes: [], commands,
+      })
+
+      expect((await JsonMigration.run(db)).projects).toBe(1)
+      expect(db.select().from(ProjectTable).all()).toMatchObject([
+        { id: ProjectID.make("proj_commands"), commands: commands ?? null },
+      ])
     })
-
-    const stats = await JsonMigration.run(db)
-
-    expect(stats?.projects).toBe(1)
-
-    const projects = db.select().from(ProjectTable).all()
-    expect(projects.length).toBe(1)
-    expect(projects[0].id).toBe(ProjectID.make("proj_with_commands"))
-    expect(projects[0].commands).toEqual({ start: "npm run dev" })
-  })
-
-  test("migrates project without commands field", async () => {
-    await writeProject(storageDir, {
-      id: "proj_no_commands", worktree: "/test/path", vcs: "git", name: "Project Without Commands",
-      time: { created: 1700000000000, updated: 1700000001000 }, sandboxes: [],
-    })
-
-    const stats = await JsonMigration.run(db)
-
-    expect(stats?.projects).toBe(1)
-
-    const projects = db.select().from(ProjectTable).all()
-    expect(projects.length).toBe(1)
-    expect(projects[0].id).toBe(ProjectID.make("proj_no_commands"))
-    expect(projects[0].commands).toBeNull()
-  })
+  }
 
   test("migrates session with individual columns", async () => {
     await writeProject(storageDir, {
@@ -194,15 +152,14 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("migrates messages and parts", async () => {
-    await writeDefaultProject(storageDir)
-    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await writeDefaultSession(storageDir)
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_test789ghi.json"),
-      JSON.stringify({ ...fixtures.message }),
+      JSON.stringify(fixtures.message),
     )
     await Bun.write(
       path.join(storageDir, "part", "msg_test789ghi", "prt_testabc123.json"),
-      JSON.stringify({ ...fixtures.part }),
+      JSON.stringify(fixtures.part),
     )
 
     const stats = await JsonMigration.run(db)
@@ -220,8 +177,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("migrates legacy parts without ids in body", async () => {
-    await writeDefaultProject(storageDir)
-    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await writeDefaultSession(storageDir)
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_test789ghi.json"),
       JSON.stringify({
@@ -257,8 +213,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("uses filename for message id when JSON has different value", async () => {
-    await writeDefaultProject(storageDir)
-    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await writeDefaultSession(storageDir)
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_from_filename.json"),
       JSON.stringify({
@@ -279,8 +234,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("uses paths for part id and messageID when JSON has different values", async () => {
-    await writeDefaultProject(storageDir)
-    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await writeDefaultSession(storageDir)
     await Bun.write(
       path.join(storageDir, "message", "ses_test456def", "msg_realmsgid.json"),
       JSON.stringify({ role: "user", agent: "default", time: { created: 1700000000000 } }),
@@ -382,8 +336,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("migrates todos", async () => {
-    await writeDefaultProject(storageDir)
-    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await writeDefaultSession(storageDir)
 
     // Create todo file (named by sessionID, contains array of todos)
     await Bun.write(
@@ -409,8 +362,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("todos are ordered by position", async () => {
-    await writeDefaultProject(storageDir)
-    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await writeDefaultSession(storageDir)
 
     await Bun.write(
       path.join(storageDir, "todo", "ses_test456def.json"),
@@ -456,8 +408,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("migrates session shares", async () => {
-    await writeDefaultProject(storageDir)
-    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await writeDefaultSession(storageDir)
 
     // Create session share file (named by sessionID)
     await Bun.write(
@@ -480,16 +431,9 @@ describe("JSON to SQLite migration", () => {
   test("returns empty stats when storage directory does not exist", async () => {
     await fs.rm(storageDir, { recursive: true, force: true })
 
-    const stats = await JsonMigration.run(db)
-
-    expect(stats.projects).toBe(0)
-    expect(stats.sessions).toBe(0)
-    expect(stats.messages).toBe(0)
-    expect(stats.parts).toBe(0)
-    expect(stats.todos).toBe(0)
-    expect(stats.permissions).toBe(0)
-    expect(stats.shares).toBe(0)
-    expect(stats.errors).toEqual([])
+    expect(await JsonMigration.run(db)).toMatchObject({
+      projects: 0, sessions: 0, messages: 0, parts: 0, todos: 0, permissions: 0, shares: 0, errors: [],
+    })
   })
 
   test("continues when a JSON file is unreadable and records an error", async () => {
@@ -507,8 +451,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("skips invalid todo entries while preserving source positions", async () => {
-    await writeDefaultProject(storageDir)
-    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await writeDefaultSession(storageDir)
 
     await Bun.write(
       path.join(storageDir, "todo", "ses_test456def.json"),
@@ -530,8 +473,7 @@ describe("JSON to SQLite migration", () => {
   })
 
   test("skips orphaned todos, permissions, and shares", async () => {
-    await writeDefaultProject(storageDir)
-    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await writeDefaultSession(storageDir)
 
     await Bun.write(
       path.join(storageDir, "todo", "ses_test456def.json"),

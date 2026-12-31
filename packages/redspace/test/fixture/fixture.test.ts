@@ -12,15 +12,8 @@ describe("tmpdir", () => {
   })
 
   test("removes directories on dispose", async () => {
-    const tmp = await tmpdir({ git: true })
-    const dir = tmp.path
-
+    const tmp = await tmpdir()
     await tmp[Symbol.asyncDispose]()
-
-    const exists = await fs
-      .stat(dir)
-      .then(() => true)
-      .catch(() => false)
-    expect(exists).toBe(false)
+    await expect(fs.stat(tmp.path)).rejects.toMatchObject({ code: "ENOENT" })
   })
 })

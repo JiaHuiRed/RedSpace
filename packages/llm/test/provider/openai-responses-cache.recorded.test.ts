@@ -1,9 +1,7 @@
-import { describe, expect } from "bun:test"
-import { Effect } from "effect"
+import { describe } from "bun:test"
 import { LLM } from "../../src"
-import { LLMClient } from "../../src/route"
 import * as OpenAI from "../../src/providers/openai"
-import { LARGE_CACHEABLE_SYSTEM } from "../recorded-scenarios"
+import { expectCacheHitOnRepeat, LARGE_CACHEABLE_SYSTEM } from "../recorded-scenarios"
 import { recordedTests } from "../recorded-test"
 
 const model = OpenAI.configure({
@@ -28,19 +26,12 @@ const recorded = recordedTests({
   provider: "openai",
   protocol: "openai-responses",
   requires: ["OPENAI_API_KEY"],
-  // Two identical requests in one cassette — replay walks the cassette in
-  // recording order so the second call replays the cached-hit interaction,
-  // not the cold-miss one.
 })
 
 describe("OpenAI Responses cache recorded", () => {
-  recorded.effect.with("reports cached_tokens on identical second call", { tags: ["cache"] }, () =>
-    Effect.gen(function* () {
-      const first = yield* LLMClient.generate(cacheRequest)
-      expect(first.usage?.cacheReadInputTokens ?? 0).toBeGreaterThanOrEqual(0)
-
-      const second = yield* LLMClient.generate(cacheRequest)
-      expect(second.usage?.cacheReadInputTokens ?? 0).toBeGreaterThan(0)
-    }),
+  recorded.effect.with(
+    "reports cached_tokens on identical second call",
+    { tags: ["cache"] },
+    expectCacheHitOnRepeat(cacheRequest),
   )
 })

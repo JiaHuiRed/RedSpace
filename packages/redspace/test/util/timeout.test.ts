@@ -1,21 +1,11 @@
-import { describe, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { withTimeout } from "../../src/util/timeout"
 
-describe("util.timeout", () => {
-  test("should resolve when promise completes before timeout", async () => {
-    const fastPromise = new Promise<string>((resolve) => {
-      setTimeout(() => resolve("fast"), 10)
-    })
+test("withTimeout forwards an already resolved value", async () => {
+  await expect(withTimeout(Promise.resolve("fast"), 100)).resolves.toBe("fast")
+})
 
-    const result = await withTimeout(fastPromise, 100)
-    expect(result).toBe("fast")
-  })
-
-  test("should reject when promise exceeds timeout", async () => {
-    const slowPromise = new Promise<string>((resolve) => {
-      setTimeout(() => resolve("slow"), 200)
-    })
-
-    await expect(withTimeout(slowPromise, 50)).rejects.toThrow("Operation timed out after 50ms")
-  })
+test("withTimeout rejects a pending operation at its deadline", async () => {
+  const pending = Promise.withResolvers<never>().promise
+  await expect(withTimeout(pending, 1)).rejects.toThrow("Operation timed out after 1ms")
 })

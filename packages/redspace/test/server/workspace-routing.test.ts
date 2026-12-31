@@ -1,89 +1,38 @@
-import { describe, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import {
-  isLocalWorkspaceRoute,
   getWorkspaceRouteSessionID,
+  isLocalWorkspaceRoute,
   workspaceProxyURL,
 } from "../../src/server/shared/workspace-routing"
 import { SessionID } from "../../src/session/schema"
 
-describe("isLocalWorkspaceRoute", () => {
-  test("GET /session is local", () => {
-    expect(isLocalWorkspaceRoute("GET", "/session")).toBe(true)
-  })
-
-  test("GET /session/ses_abc is local (prefix match)", () => {
-    expect(isLocalWorkspaceRoute("GET", "/session/ses_abc")).toBe(true)
-  })
-
-  test("POST /session is not local (method mismatch)", () => {
-    expect(isLocalWorkspaceRoute("POST", "/session")).toBe(false)
-  })
-
-  test("/session/status is forwarded regardless of method", () => {
-    expect(isLocalWorkspaceRoute("GET", "/session/status")).toBe(false)
-    expect(isLocalWorkspaceRoute("POST", "/session/status")).toBe(false)
-  })
-
-  test("unrecognized paths are not local", () => {
-    expect(isLocalWorkspaceRoute("GET", "/config")).toBe(false)
-    expect(isLocalWorkspaceRoute("POST", "/session/ses_abc/message")).toBe(false)
-  })
+test.each([
+  ["GET", "/session", true],
+  ["GET", "/session/ses_abc", true],
+  ["POST", "/session", false],
+  ["GET", "/session/status", false],
+  ["POST", "/session/status", false],
+  ["GET", "/config", false],
+  ["POST", "/session/ses_abc/message", false],
+] as const)("isLocalWorkspaceRoute(%s %s)", (method, path, local) => {
+  expect(isLocalWorkspaceRoute(method, path)).toBe(local)
 })
 
-describe("getWorkspaceRouteSessionID", () => {
-  test("extracts session ID from path", () => {
-    const url = new URL("http://localhost/session/ses_abc123/message")
-    expect(getWorkspaceRouteSessionID(url)).toBe(SessionID.make("ses_abc123"))
-  })
-
-  test("extracts session ID without trailing path", () => {
-    const url = new URL("http://localhost/session/ses_xyz")
-    expect(getWorkspaceRouteSessionID(url)).toBe(SessionID.make("ses_xyz"))
-  })
-
-  test("returns null for /session/status", () => {
-    const url = new URL("http://localhost/session/status")
-    expect(getWorkspaceRouteSessionID(url)).toBeNull()
-  })
-
-  test("returns null for non-session paths", () => {
-    const url = new URL("http://localhost/config")
-    expect(getWorkspaceRouteSessionID(url)).toBeNull()
-  })
-
-  test("returns null for bare /session path", () => {
-    const url = new URL("http://localhost/session")
-    expect(getWorkspaceRouteSessionID(url)).toBeNull()
-  })
+test.each([
+  ["/session/ses_abc123/message", SessionID.make("ses_abc123")],
+  ["/session/ses_xyz", SessionID.make("ses_xyz")],
+  ["/session/status", null],
+  ["/session/tts", null],
+  ["/session", null],
+  ["/config", null],
+] as const)("getWorkspaceRouteSessionID(%s)", (path, id) => {
+  expect(getWorkspaceRouteSessionID(new URL(path, "http://localhost"))).toBe(id)
 })
 
-describe("workspaceProxyURL", () => {
-  test("appends request path to target", () => {
-    const result = workspaceProxyURL("http://remote:8080/base", new URL("http://localhost/config"))
-    expect(result.toString()).toBe("http://remote:8080/base/config")
-  })
-
-  test("strips trailing slash on target before appending", () => {
-    const result = workspaceProxyURL("http://remote:8080/base/", new URL("http://localhost/session/abc"))
-    expect(result.pathname).toBe("/base/session/abc")
-  })
-
-  test("preserves query params from request but removes workspace", () => {
-    const url = new URL("http://localhost/config?workspace=ws_123&keep=yes")
-    const result = workspaceProxyURL("http://remote:8080/base", url)
-    expect(result.searchParams.get("workspace")).toBeNull()
-    expect(result.searchParams.get("keep")).toBe("yes")
-  })
-
-  test("preserves hash from request", () => {
-    const url = new URL("http://localhost/page#section")
-    const result = workspaceProxyURL("http://remote:8080", url)
-    expect(result.hash).toBe("#section")
-  })
-
-  test("works with URL object as target", () => {
-    const target = new URL("http://remote:3000/api")
-    const result = workspaceProxyURL(target, new URL("http://localhost/users"))
-    expect(result.toString()).toBe("http://remote:3000/api/users")
-  })
+test("workspaceProxyURL joins the base path and removes only the workspace parameter", () => {
+  const request = new URL("http://localhost/config?workspace=ws_123&keep=yes#section")
+  for (const target of ["http://remote:8080/base", new URL("http://remote:8080/base/")]) {
+    expect(workspaceProxyURL(target, request).href).toBe("http://remote:8080/base/config?keep=yes#section")
+  }
+  expect(workspaceProxyURL("http://remote:8080", request).href).toBe("http://remote:8080/config?keep=yes#section")
 })
