@@ -553,7 +553,7 @@ it.instance("reply - reject leaves independent requests in the same session pend
   const ea = yield* Fiber.await(a)
   expect(Exit.isFailure(ea)).toBe(true)
   if (Exit.isFailure(ea)) expect(Cause.squash(ea.cause)).toBeInstanceOf(Permission.RejectedError)
-  expect((yield* list).map(item => item.id)).toEqual(["per_test4b"])
+  expect((yield* list).map((item) => item.id)).toEqual([PermissionID.make("per_test4b")])
   yield* reply({ requestID: PermissionID.make("per_test4b"), reply: "once" })
   yield* Fiber.join(b)
 })

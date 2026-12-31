@@ -1338,7 +1338,7 @@ export const layer = Layer.effect(
             })))
           }
         })
-        yield* cfgSvc.onChange(["mcp", "plugin"], bridge.run(reconcile()))
+        yield* Config.onDirectoryChange(cfgSvc, ["mcp", "plugin"], bridge.run(reconcile()))
 
         yield* Fiber.join(connecting).pipe(
           Effect.timeout(STARTUP_GRACE),

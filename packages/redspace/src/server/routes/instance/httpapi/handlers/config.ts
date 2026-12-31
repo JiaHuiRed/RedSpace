@@ -7,11 +7,9 @@ import { NativeCompaction } from "@/config/native-compaction"
 import { Provider } from "@/provider/provider"
 import { voiceRoute } from "@/provider/astra-media"
 import { sameSuggestionProvider } from "@/session/composer-suggestion"
-import * as InstanceState from "@/effect/instance-state"
 import { Effect } from "effect"
 import { HttpApiBuilder } from "effect/http-api"
 import { InstanceHttpApi } from "../api"
-import { markInstanceForDisposal } from "../lifecycle"
 
 export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (handlers) =>
   Effect.gen(function* () {
@@ -27,7 +25,6 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
 
     const update = Effect.fn("ConfigHttpApi.update")(function* (ctx) {
       yield* configSvc.update(ctx.payload)
-      yield* markInstanceForDisposal(yield* InstanceState.context)
       return ctx.payload
     })
 

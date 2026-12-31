@@ -257,7 +257,7 @@ export const layer = Layer.effect(
         card.intent.directory !== directory ||
         now < card.createdAt ||
         now >= card.expiresAt ||
-        card.epoch !== mobileApprovalPolicyEpoch() ||
+        card.epoch !== mobileApprovalPolicyEpoch(directory) ||
         sessionPolicy(sessionID, directory) !== card.session ||
         JSON.stringify(owner.approved) !== card.approved
       )
@@ -417,7 +417,7 @@ export const layer = Layer.effect(
               ticket: randomUUID(),
               createdAt: now,
               expiresAt: now + 120_000,
-              epoch: mobileApprovalPolicyEpoch(),
+              epoch: mobileApprovalPolicyEpoch(directory),
               session,
               approved: JSON.stringify(approved),
               ruleset: ruleset.map((rule) => ({ ...rule })),

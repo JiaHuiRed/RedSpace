@@ -570,11 +570,12 @@ type State = {
 }
 
 type Setting = keyof Info | "compaction.native.enabled"
-type Refresh = { keys: readonly Setting[]; run: Effect.Effect<void> }
+type Directories = ReadonlySet<string> | undefined
+type Refresh = { keys: readonly Setting[]; run: (directories: Directories) => Effect.Effect<void> }
 type Configure = (config: Info) => Effect.Effect<void>
 
 export interface Interface {
-  readonly onChange: (keys: readonly Setting[], run: Effect.Effect<void>) => Effect.Effect<void, never, Scope.Scope>
+  readonly onChange: (keys: readonly Setting[], run: Refresh["run"]) => Effect.Effect<void, never, Scope.Scope>
   readonly onLoad: (configure: Configure) => Effect.Effect<void, never, Scope.Scope>
   readonly get: () => Effect.Effect<Info>
   readonly getGlobal: () => Effect.Effect<Info>
@@ -598,17 +599,30 @@ export const use = serviceUse(Service)
 
 // Cache owners opt in. Never dispose an instance (and its runners, approvals or jobs) for a settings write.
 export function refreshOn<A, E, R>(config: Interface, keys: readonly Setting[], state: InstanceState.InstanceState<A, E, R>) {
-  return config.onChange(keys, ScopedCache.invalidateAll(state.cache))
+  return config.onChange(keys, (directories) => invalidateEntries(state, directories))
+}
+
+function invalidateEntries<A, E, R>(state: InstanceState.InstanceState<A, E, R>, directories: Directories) {
+  if (!directories) return ScopedCache.invalidateAll(state.cache)
+  return Effect.forEach(directories, (dir) => ScopedCache.invalidate(state.cache, dir), { discard: true })
+}
+
+export function onDirectoryChange(config: Interface, keys: readonly Setting[], run: Effect.Effect<void>) {
+  return Effect.gen(function* () {
+    const directory = yield* InstanceState.directory
+    const bound = attach(run)
+    yield* config.onChange(keys, (dirs) => !dirs || dirs.has(directory) ? bound : Effect.void)
+  })
 }
 
 // Bootstrap-only services need a replacement in the same directory, even without a subsequent request.
 // Register from inside the entry scope, so eviction also removes the subscription.
 export function restartOn<A>(config: Interface, key: Setting, current: () => InstanceState.InstanceState<A>) {
-  return config.onChange([key], attach(Effect.gen(function* () {
+  return onDirectoryChange(config, [key], Effect.gen(function* () {
     const state = current()
     yield* InstanceState.invalidate(state)
     yield* InstanceState.get(state)
-  })))
+  }))
 }
 
 function globalConfigFile() {
@@ -913,7 +927,12 @@ export const layer = Layer.effect(
     })
 
     // Re-reading preferences must not launch another dependency install in every open project.
-    const installations = yield* InstanceState.make(() => Effect.sync(() => new Map<string, Fiber.Fiber<void>>()))
+    const worktrees = new Map<string, string>()
+    const installations = yield* InstanceState.make((ctx) => Effect.gen(function* () {
+      worktrees.set(ctx.directory, ctx.worktree)
+      yield* Effect.addFinalizer(() => Effect.sync(() => worktrees.delete(ctx.directory)))
+      return new Map<string, Fiber.Fiber<void>>()
+    }))
     const loadInstanceState = Effect.fn("Config.loadInstanceState")(
       function* (ctx: InstanceContext) {
         const auth = yield* authSvc.all().pipe(Effect.orDie)
@@ -1273,38 +1292,43 @@ export const layer = Layer.effect(
       )
     })
 
-    const update = Effect.fn("Config.update")(function* (config: Info) {
-      invalidateMobileApprovalPolicy()
-      const ctx = yield* InstanceState.context
-      const file = bundledResources()
-        ? path.join(projectRoot(ctx), profileDirectory(), `${profileName()}.json`)
-        : path.join(ctx.directory, "config.json")
-      const existing = yield* loadFile(file)
-      yield* fs
-        .writeFileStringAtomic(file, JSON.stringify(mergeConfig(writable(existing), writable(config)), null, 2))
-        .pipe(Effect.orDie)
-      invalidateMobileApprovalPolicy()
-    })
-
     const invalidate = Effect.fn("Config.invalidate")(function* () {
       invalidateMobileApprovalPolicy()
       yield* invalidateGlobal
     })
 
-    const refresh = Effect.fn("Config.refresh")(function* (changed: Set<Setting>) {
-      yield* invalidate()
-      if (!changed.size) return
-      if (changed.has("plugin")) {
-        hooks.clear()
-        yield* ScopedCache.invalidateAll(installations.cache)
+    // Compare persisted values, including deletions. Permission rule order is significant.
+    function changedKeys(raw: unknown, patch: Info, next: Info) {
+      const previous = isRecord(raw) ? raw : {}
+      const keys = new Set<Setting>()
+      for (const key of Object.keys(patch) as (keyof Info)[]) {
+        if (JSON.stringify(previous[key]) !== JSON.stringify(next[key])) keys.add(key)
       }
-      // Resolve the usual global, local, project and managed layers again on next read.
-      yield* ScopedCache.invalidateAll(state.cache)
+      const native = isRecord(previous.compaction) ? previous.compaction.native : undefined
+      const wasNative = isRecord(native) && native.enabled === true
+      if (keys.has("compaction") && wasNative !== (next.compaction?.native?.enabled === true)) {
+        keys.add("compaction.native.enabled")
+      }
+      return keys
+    }
+
+    const policy: Setting[] = ["permission", "agent", "mode", "default_agent", "tools", "plugin", "skills"]
+    const refresh = Effect.fn("Config.refresh")(function* (changed: Set<Setting>, directories?: ReadonlySet<string>) {
+      if (!changed.size) return
+      if (policy.some((key) => changed.has(key))) invalidateMobileApprovalPolicy(directories)
+      if (!directories) yield* invalidateGlobal
+      if (changed.has("plugin")) {
+        if (directories) {
+          for (const dir of directories) hooks.delete(dir)
+        } else hooks.clear()
+        yield* invalidateEntries(installations, directories)
+      }
+      yield* invalidateEntries(state, directories)
       // A running listener may replace itself when its scope closes.
       for (const listener of [...listeners]) {
         if (!listeners.has(listener) || !listener.keys.some((key) => changed.has(key))) continue
         // A broken workspace must not prevent other workspaces from refreshing their policy.
-        yield* listener.run.pipe(Effect.catchCause((cause) => Effect.sync(() => {
+        yield* listener.run(directories).pipe(Effect.catchCause((cause) => Effect.sync(() => {
           log.error("config refresh failed", { keys: listener.keys, error: Cause.pretty(cause) })
         })))
       }
@@ -1312,8 +1336,34 @@ export const layer = Layer.effect(
 
     // Patches and deletions share a read-modify-write lock, including publication of the change.
     const writes = yield* Semaphore.make(1)
+    const update = Effect.fn("Config.update")(function* (config: Info) {
+      const ctx = yield* InstanceState.context
+      const bundled = bundledResources()
+      const root = bundled ? projectRoot(ctx) : ctx.directory
+      const base = path.join(root, bundled ? profileDirectory() : "", profileName())
+      // Edit the project file the loader actually reads. A generic config.json may belong to the user's app.
+      const file = existsSync(base + ".jsonc") ? base + ".jsonc" : base + ".json"
+      const before = (yield* readConfigFile(file)) ?? JSON.stringify({ $schema: "https://redcode.dev/config.json" })
+      const raw = ConfigParse.jsonc(before, file)
+      const patch = writable(config)
+      const normalized = isRecord(raw) && typeof raw.permission === "string" && patch.permission !== undefined
+        ? patchJsonc(before, { "*": raw.permission }, ["permission"], true)
+        : before
+      const updated = patchJsonc(normalized, patch)
+      const next = yield* loadConfig(updated, { dir: path.dirname(file), source: file })
+      const keys = changedKeys(raw, patch, next)
+      if (!keys.size) return
+      yield* fs.writeFileStringAtomic(file, updated).pipe(Effect.orDie)
+      if (Flag.REDCODE_DISABLE_PROJECT_CONFIG) return
+      // Child directories inherit this file up to their own worktree boundary.
+      const dirs = new Set([ctx.directory])
+      for (const [dir, tree] of worktrees) {
+        if (AppFileSystem.contains(root, dir) && AppFileSystem.contains(tree, root)) dirs.add(dir)
+      }
+      yield* refresh(keys, dirs)
+    }, writes.withPermits(1))
+
     const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
-      invalidateMobileApprovalPolicy()
       const file = globalConfigFile()
       const before = (yield* readConfigFile(file)) ?? "{}"
       const patch = writableGlobal(config)
@@ -1346,20 +1396,7 @@ export const layer = Layer.effect(
         if (changed) yield* fs.writeFileStringAtomic(file, updated).pipe(Effect.orDie)
       }
 
-      if (changed) {
-        // Compare persisted values, including deletions. Permission rule order is significant.
-        const previous = isRecord(raw) ? raw : {}
-        const keys = new Set<Setting>()
-        for (const key of Object.keys(patch) as (keyof Info)[]) {
-          if (JSON.stringify(previous[key]) !== JSON.stringify(next[key])) keys.add(key)
-        }
-        const native = isRecord(previous.compaction) ? previous.compaction.native : undefined
-        const wasNative = isRecord(native) && native.enabled === true
-        if (keys.has("compaction") && wasNative !== (next.compaction?.native?.enabled === true)) {
-          keys.add("compaction.native.enabled")
-        }
-        yield* refresh(keys)
-      }
+      if (changed) yield* refresh(changedKeys(raw, patch, next))
       return { info: next, changed }
     }, writes.withPermits(1))
 
