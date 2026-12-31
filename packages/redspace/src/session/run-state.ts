@@ -1,8 +1,9 @@
 import { expired, RunOwner } from "./run-owner"
 import { InstanceState } from "@/effect/instance-state"
 import { Runner } from "@/effect/runner"
+import { createKeyedLock } from "@/util/keyed-lock"
 import { BackgroundJob } from "@/background/job"
-import { Cause, Effect, Latch, Layer, Scope, Context, Schema, Semaphore, PubSub, Stream } from "effect"
+import { Cause, Effect, Latch, Layer, Scope, Context, Schema, PubSub, Stream } from "effect"
 import * as Session from "./session"
 import { MessageV2 } from "./message-v2"
 import { SessionID } from "./schema"
@@ -70,7 +71,7 @@ export const layer = Layer.effect(
           exits,
           scope,
           compactions: new Map<SessionID, CompactionJob>(),
-          compactionAdmission: Semaphore.makeUnsafe(1),
+          compactionAdmission: createKeyedLock<SessionID>("SessionRunState.compactionAdmission.wait"),
         }
       }),
     )
@@ -141,7 +142,7 @@ export const layer = Layer.effect(
       loop: Effect.Effect<unknown>,
     ) {
       const data = yield* InstanceState.get(state)
-      yield* Semaphore.withPermitsTraced(data.compactionAdmission, 1, "SessionRunState.compactionAdmission.wait")(
+      yield* data.compactionAdmission.withLock(sessionID)(
         Effect.gen(function* () {
           if (data.compactions.has(sessionID)) return
           const job: CompactionJob = { ...(yield* prepare), phase: "queued" }
