@@ -254,6 +254,8 @@ it.live("a real write stays attributable after a chat-only turn, undo and redo",
       const first = (yield* sessions.messages({ sessionID }))[0]
       if (!first) throw new Error("missing initiating turn")
       yield* send("hello")
+      const chat = (yield* sessions.messages({ sessionID })).at(-1)!.parts
+      expect(chat.some((p) => p.type === "patch" || ("snapshot" in p && !!p.snapshot))).toBe(false)
       const latest = summary.diff({ sessionID, scope: "latest" })
       expect(yield* latest).toMatchObject([{ file: "answer.txt", status: "added", additions: 1, deletions: 0 }])
       expect((yield* latest)[0]?.patch).toContain("+written")

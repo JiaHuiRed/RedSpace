@@ -326,6 +326,38 @@ describe("session.revise", () => {
 })
 
 describe("session.branch.select", () => {
+  it.live("legacy text-only snapshots never own a file created while chatting", inDirectory(function* (dir) {
+    const sessions = yield* Session.Service
+    const snapshot = yield* Snapshot.Service
+    const revert = yield* SessionRevert.Service
+    const branch = yield* SessionBranch.Service
+    const sessionID = (yield* sessions.create({})).id
+    const first = yield* user(sessionID, "first")
+    yield* assistant(sessionID, first.id, dir)
+    yield* revertAndIsland(revert, sessionID, first.id)
+    const second = yield* user(sessionID, "second")
+    const ids = { sessionID, messageID: (yield* assistant(sessionID, second.id, dir)).id }
+    const file = path.join(dir, "manual.md")
+    const read = Effect.promise(() => fs.readFile(file, "utf8"))
+    const before = yield* snapshot.track()
+    yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "step-start", snapshot: before })
+    yield* Effect.promise(() => fs.writeFile(file, "my draft"))
+    yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "text", text: "hello" })
+    const { hash, patch } = yield* snapshot.finish(before)
+    if (!hash || !patch) throw new Error("missing legacy patch")
+    yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "step-finish", snapshot: hash, reason: "stop", cost: 0, tokens })
+    yield* sessions.updatePart({ ...ids, id: PartID.ascending(), type: "patch", ...patch })
+    yield* branch.select({ sessionID, messageID: first.id })
+    expect(yield* read).toBe("my draft")
+    yield* Effect.promise(() => fs.writeFile(file, "my revision"))
+    yield* branch.select({ sessionID, messageID: second.id })
+    expect(yield* read).toBe("my revision")
+    yield* revert.revert({ sessionID, messageID: second.id })
+    expect(yield* read).toBe("my revision")
+    yield* revert.unrevert({ sessionID })
+    expect(yield* read).toBe("my revision")
+  }, { git: true }))
+
   it.live("concurrent selections leave only one visible branch and its files", inDirectory(function* (dir) {
     const sessions = yield* Session.Service
     const branch = yield* SessionBranch.Service

@@ -66,7 +66,7 @@ export const changes = Effect.fnUntraced(function* (
       continue
     }
     let start: MessageV2.StepStartPart | undefined
-    let step: Step | undefined
+    let step: (Step & { ranTool: boolean }) | undefined
     let ranTool = false
     let recorded = new Map<string, Blobs | undefined>()
     if (row.info.id === point?.messageID && !point.partID) active = true
@@ -78,8 +78,8 @@ export const changes = Effect.fnUntraced(function* (
         step = undefined
         recorded = new Map()
       }
-      if (part.type === "tool" && active) {
-        if ((start || filesOnly) && part.state.status === "completed") {
+      if (part.type === "tool") {
+        if (active && (start || filesOnly) && part.state.status === "completed") {
           const error = recordWrites(start ? recorded : undefined, part.tool, part.state.metadata)
           if (error) return yield* error
         }
@@ -89,12 +89,14 @@ export const changes = Effect.fnUntraced(function* (
       }
       if (part.type === "step-finish" || part.type === "snapshot") {
         if (start?.snapshot && part.snapshot && part.snapshot !== start.snapshot) {
-          step = { hash: start.snapshot, expected: part.snapshot, files: [], recorded }
+          // Older chat-only steps captured the whole worktree. Consume their
+          // paired patch, but never replay another writer's changes.
+          step = { hash: start.snapshot, expected: part.snapshot, files: [], recorded, ranTool }
           // Keep even an empty list: a dropped patch must not turn into a successful partial undo.
-          if (active) steps.push(step)
+          if (active && ranTool) steps.push(step)
         } else if (filesOnly && start && recorded.size) {
           return yield* missing(recorded.keys().next().value!)
-        } else if (ranTool && (!start?.snapshot || !part.snapshot) && (yield* snapshot.enabled())) {
+        } else if (active && ranTool && (!start?.snapshot || !part.snapshot) && (yield* snapshot.enabled())) {
           return yield* Snapshot.incomplete()
         }
         ranTool = false
@@ -104,13 +106,13 @@ export const changes = Effect.fnUntraced(function* (
       if (step?.hash === part.hash) {
         step.files = part.files
         step.ignoredHash = part.ignoredHash
-        if (active && steps.at(-1) !== step) steps.push(step)
+        if (active && step.ranTool && steps.at(-1) !== step) steps.push(step)
       } else if (active) {
         return yield* Snapshot.incomplete()
       }
       step = undefined
     }
-    if (ranTool && (yield* snapshot.enabled())) return yield* Snapshot.incomplete()
+    if (active && ranTool && (yield* snapshot.enabled())) return yield* Snapshot.incomplete()
   }
   if (!active) return yield* Snapshot.incomplete()
   return steps
