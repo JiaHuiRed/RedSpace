@@ -70,7 +70,7 @@ describe("LSP service lifecycle", () => {
       yield* awaitWithTimeout(Effect.promise(() => child.exited), `server survived disposal during ${phase}`)
       yield* awaitWithTimeout(Fiber.join(requests), "requests stuck after disposal")
       expect(spawnSpy).toHaveBeenCalledTimes(1)
-    }, { config: { lsp: true } }))
+    }, { config: typescriptProject.config }))
   }
 
   it.instance(
