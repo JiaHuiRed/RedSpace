@@ -359,7 +359,7 @@ describe("createSessionFeed", () => {
     }, { following: () => false, anchor: () => "msg_210" })
     try {
       await waitFor(() => harness.feed.status === "ready")
-      expect(harness.calls.changes[0]?.after).toBe("-1")
+      expect(harness.calls.changes[0]).toMatchObject({ after: "-1", directory: "/gui-v2/session-feed" })
       expect(harness.calls.messages.map((query) => [query.before, query.after])).toEqual([
         ["msg_210", undefined], [undefined, "msg_209"],
       ])

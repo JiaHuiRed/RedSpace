@@ -3083,6 +3083,7 @@ export function SessionReader(props: SessionReaderProps) {
           {(sessionID) => (
             <SessionTurnRail
               client={props.client}
+              directory={props.directory}
               sessionID={sessionID()}
               visible={navigationReady() && railFits() && !inspector?.isOpen?.() && !sideChatOpen()}
               revision={`${outlineBranch()}:${outlineTail() ?? ""}`}

@@ -4295,10 +4295,23 @@ export class Session2 extends HeyApiClient {
   public outline<ThrowOnError extends boolean = false>(
     parameters: {
       sessionID: string
+      directory?: string
+      workspace?: string
     },
     options?: Options<never, ThrowOnError>,
   ) {
-    const params = buildClientParams([parameters], [{ args: [{ in: "path", key: "sessionID" }] }])
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+          ],
+        },
+      ],
+    )
     return (options?.client ?? this.client).get<SessionOutlineResponses, SessionOutlineErrors, ThrowOnError>({
       url: "/session/{sessionID}/outline",
       ...options,
@@ -4458,6 +4471,8 @@ export class Session2 extends HeyApiClient {
   public changes<ThrowOnError extends boolean = false>(
     parameters: {
       sessionID: string
+      directory?: string
+      workspace?: string
       window?: "display-v1"
       after?: string
       until?: string
@@ -4471,6 +4486,8 @@ export class Session2 extends HeyApiClient {
         {
           args: [
             { in: "path", key: "sessionID" },
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
             { in: "query", key: "window" },
             { in: "query", key: "after" },
             { in: "query", key: "until" },

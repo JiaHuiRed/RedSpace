@@ -615,7 +615,7 @@ export function createSessionFeed(
       message: async (messageID) => {
         try {
           const result = await client.session.message(
-            { sessionID, messageID, view: "display", attachments: "reference" },
+            { directory, sessionID, messageID, view: "display", attachments: "reference" },
             { signal, throwOnError: true },
           )
           return { info: result.data.info, parts: result.data.parts }
@@ -797,6 +797,7 @@ export function createSessionFeed(
       const signal = journalSignal ?? lifetime.signal
       const result = await client.session.changes(
         {
+          directory,
           sessionID,
           after: String(query.after),
           ...(query.until === undefined ? { window: "display-v1" as const } : {}),
@@ -813,7 +814,7 @@ export function createSessionFeed(
       const signal = journalSignal ?? lifetime.signal
       try {
         const result = await client.session.message(
-          { sessionID, messageID, view: "display", attachments: "reference" },
+          { directory, sessionID, messageID, view: "display", attachments: "reference" },
           { signal, throwOnError: true },
         )
         if (!isCurrent()) return
