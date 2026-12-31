@@ -162,13 +162,9 @@ export function ProvidersSection(props: {
         await client.global.config.update({ config: { disabled_providers: next } as Config }, { throwOnError: true })
       }
       if (mode === "credentials") {
-        // auth.remove is idempotent for providers without credentials; the
-        // dispose is what makes the running instance rebuild without them.
         const removed = await client.auth.remove({ providerID: row.id })
         if (removed.error) throw removed.error
         identityChanged()
-        const disposed = await client.global.dispose()
-        if (disposed.error) throw disposed.error
       }
       if (mode !== "environment") {
         setNotice({ tone: "ok", text: oauthT("disconnect.done", { provider: row.name }) })

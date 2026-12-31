@@ -36,7 +36,7 @@ type ConnectStore = {
 type CallbackOutcome = { ok: true } | { ok: false; error: unknown }
 
 // The V2 settings dialog owns this overlay instead of pushing another dialog:
-// provider picker -> method -> prompts -> authorize -> code/auto -> dispose.
+// provider picker -> method -> prompts -> authorize -> code/auto -> catalog refresh.
 // The SDK calls and waits mirror V1 DialogConnectProvider; rendering follows
 // the V2 settings layout.
 export function ProviderConnectOverlay(props: {
@@ -263,7 +263,7 @@ export function ProviderConnectOverlay(props: {
       fail(outcome.error)
       return
     }
-    await complete()
+    complete()
   }
 
   async function callback(input: { providerID: string; method: number; code?: string }): Promise<CallbackOutcome> {
@@ -277,13 +277,11 @@ export function ProviderConnectOverlay(props: {
     }
   }
 
-  async function complete() {
+  function complete() {
     if (completed) return
     completed = true
     setStore({ phase: "pending", error: undefined })
     try {
-      const result = await props.client.global.dispose()
-      if (result.error) throw result.error
       if (!alive) return
       const name = providerName()
       props.onConnected(name)
@@ -355,7 +353,7 @@ export function ProviderConnectOverlay(props: {
       setFormError(formatAuthError(outcome.error, oauthT("oauth.code.invalid")))
       return
     }
-    await complete()
+    complete()
   }
 
   async function submitApiKey(event: SubmitEvent) {
@@ -381,7 +379,7 @@ export function ProviderConnectOverlay(props: {
       )
       identityChanged()
       if (!alive || current !== flow) return
-      await complete()
+      complete()
     } catch (cause) {
       if (!alive || current !== flow) return
       setStore("busy", false)
