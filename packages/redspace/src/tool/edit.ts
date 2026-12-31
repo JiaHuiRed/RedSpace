@@ -102,7 +102,7 @@ export const EditTool = Tool.define(
           let diff = ""
           let contentOld = ""
           let contentNew = ""
-          const { notice, changed } = yield* withFileLock(
+          const { notice, receipt } = yield* withFileLock(
             filePath,
             Effect.gen(function* () {
               const version = fileVersion(filePath)
@@ -303,7 +303,7 @@ export const EditTool = Tool.define(
 
           return {
             metadata: {
-              changed,
+              ...receipt,
               diagnostics,
               diff,
               filediff,
@@ -558,7 +558,7 @@ const executeHashline = (
     let contentOld = ""
     let contentNew = ""
     let diff = ""
-    const { notice, changed } = yield* withFileLock(
+    const { notice, receipt } = yield* withFileLock(
       resolvedPath,
       Effect.gen(function* () {
         const version = fileVersion(resolvedPath)
@@ -690,7 +690,7 @@ const executeHashline = (
     if (block) output += `\n\nLSP errors detected in this file, please fix:\n${block}`
 
     return {
-      metadata: { diagnostics, diff, filediff, changed },
+      metadata: { diagnostics, diff, filediff, ...receipt },
       title: `${path.relative(instance.worktree, resolvedPath)}`,
       output: output + notice,
     }

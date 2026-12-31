@@ -81,6 +81,7 @@ export type Context<M extends Metadata = Metadata> = {
   messageID: MessageID
   agent: string
   checkpoint?: import("../session/recovery").Call
+  snapshot?: string
   codexVideo?: (input: VideoClip) => ReturnType<VideoRead>
   abort: AbortSignal
   callID?: string

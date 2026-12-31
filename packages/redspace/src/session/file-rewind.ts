@@ -2,6 +2,7 @@ import { Effect } from "effect"
 import path from "node:path"
 import type { MessageV2 } from "./message-v2"
 import { Snapshot } from "../snapshot"
+import type { Blobs } from "../snapshot/rewind"
 import { createKeyedLock } from "@/util/keyed-lock"
 import type { SessionID } from "./schema"
 import { writes } from "./latest-edits"
@@ -12,10 +13,43 @@ export const lock = createKeyedLock<SessionID>()
 
 // The processor writes step-finish before the patch. An interrupted step uses a
 // snapshot part instead: recording a second billing event would count usage twice.
-type Step = { hash: string; expected: string; files: string[]; ignoredHash?: string; recorded: Set<string> }
+type Step = {
+  hash: string
+  expected: string
+  files: string[]
+  ignoredHash?: string
+  recorded: Map<string, Blobs | undefined>
+}
+
+const isBlob = (value: unknown) => value === null || typeof value === "string"
+
+// Moves consume the source and create a previously absent destination.
+// Receipts from older sessions identify paths only.
+function versions(name: string, moved: string | undefined, blobs: unknown): [string, Blobs | undefined][] {
+  if (blobs === undefined) return moved ? [[name, undefined], [moved, undefined]] : [[name, undefined]]
+  if (!blobs || typeof blobs !== "object" || !("before" in blobs) || !("after" in blobs)) return []
+  const { before, after } = blobs
+  if (!isBlob(before) || !isBlob(after)) return []
+  if (!moved) return [[name, { before, after }]]
+  return [[name, { before, after: null }], [moved, { before: null, after }]]
+}
 
 const missing = (file: string) =>
   new Snapshot.RestoreError({ file, message: `Missing file snapshot for ${file}. Cannot restore the whole turn.` })
+
+function recordWrites(recorded: Step["recorded"] | undefined, tool: string, metadata: unknown) {
+  for (const { name, moved, blobs } of writes(tool, metadata)) {
+    const paths = versions(name, moved, blobs)
+    if (!recorded || !paths.length) return missing(name)
+    for (const [file, version] of paths) {
+      const key = path.normalize(file)
+      const previous = recorded.get(key)
+      if (previous && previous.after !== version?.before)
+        return new Snapshot.RestoreError({ file, message: `File changed between writes: ${file}` })
+      recorded.set(key, previous && version ? { before: previous.before, after: version.after } : version)
+    }
+  }
+}
 
 export const changes = Effect.fnUntraced(function* (
   snapshot: Snapshot.Interface,
@@ -34,7 +68,7 @@ export const changes = Effect.fnUntraced(function* (
     let start: MessageV2.StepStartPart | undefined
     let step: Step | undefined
     let ranTool = false
-    let recorded = new Set<string>()
+    let recorded = new Map<string, Blobs | undefined>()
     if (row.info.id === point?.messageID && !point.partID) active = true
     for (const part of row.parts) {
       if (part.id === point?.partID) active = true
@@ -42,15 +76,12 @@ export const changes = Effect.fnUntraced(function* (
         if (ranTool && active && (yield* snapshot.enabled())) return yield* Snapshot.incomplete()
         start = part
         step = undefined
-        recorded = new Set()
+        recorded = new Map()
       }
       if (part.type === "tool" && active) {
-        if (filesOnly && part.state.status === "completed") {
-          for (const { name, moved } of writes(part.tool, part.state.metadata)) {
-            if (!start) return yield* missing(name)
-            recorded.add(path.normalize(name))
-            if (moved) recorded.add(path.normalize(moved))
-          }
+        if ((start || filesOnly) && part.state.status === "completed") {
+          const error = recordWrites(start ? recorded : undefined, part.tool, part.state.metadata)
+          if (error) return yield* error
         }
         if (!start) continue
         if (part.state.status === "error" && part.state.metadata?.notStarted === true) continue
@@ -61,8 +92,8 @@ export const changes = Effect.fnUntraced(function* (
           step = { hash: start.snapshot, expected: part.snapshot, files: [], recorded }
           // Keep even an empty list: a dropped patch must not turn into a successful partial undo.
           if (active) steps.push(step)
-        } else if (start && recorded.size) {
-          return yield* missing(recorded.values().next().value!)
+        } else if (filesOnly && start && recorded.size) {
+          return yield* missing(recorded.keys().next().value!)
         } else if (ranTool && (!start?.snapshot || !part.snapshot) && (yield* snapshot.enabled())) {
           return yield* Snapshot.incomplete()
         }
@@ -91,7 +122,7 @@ export const turnChanges = Effect.fnUntraced(function* (snapshot: Snapshot.Inter
   const steps = yield* changes(snapshot, rows, undefined, true)
   for (const { files, recorded } of steps) {
     const captured = new Set(files.map((file) => path.normalize(file)))
-    for (const file of recorded) {
+    for (const file of recorded.keys()) {
       if (!captured.has(file)) return yield* missing(file)
     }
     if (recorded.size !== captured.size) return yield* Snapshot.incomplete()
@@ -105,6 +136,9 @@ export const turnChanges = Effect.fnUntraced(function* (snapshot: Snapshot.Inter
 export function forward(steps: Step[], tip?: string): Snapshot.RewindPatch[] {
   return [
     ...(tip === undefined ? [] : [{ hash: tip, files: steps.flatMap((step) => step.files), checkpoint: true }]),
-    ...steps.toReversed().map((step) => ({ ...step, hash: step.expected, expected: step.hash })),
+    ...steps.toReversed().map((step) => ({
+      ...step, hash: step.expected, expected: step.hash,
+      recorded: new Map([...step.recorded].map(([file, v]) => [file, v && { before: v.after, after: v.before }] as const)),
+    })),
   ]
 }

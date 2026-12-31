@@ -161,7 +161,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   session: Session.Info
   processor: Pick<
     SessionProcessor.Handle,
-    "message" | "nested" | "updateToolCall" | "completeToolCall" | "guardToolCall" | "trackBackgroundShell" | "beginTool"
+    "message" | "snapshot" | "nested" | "updateToolCall" | "completeToolCall" | "guardToolCall" | "trackBackgroundShell" | "beginTool"
   >
   bypassAgentCheck: boolean
   messages: MessageV2.WithParts[]
@@ -242,6 +242,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     sessionID: input.session.id,
     abort: options.abortSignal!,
     checkpoint: records.get(options),
+    snapshot: input.processor.snapshot,
     messageID: input.processor.message.id,
     callID: options.toolCallId,
     extra: {

@@ -12,6 +12,7 @@ import { SessionSummary } from "../../src/session/summary"
 import { SessionRunState } from "../../src/session/run-state"
 import { MessageV2 } from "../../src/session/message-v2"
 import { Snapshot } from "../../src/snapshot"
+import { writeReceipt } from "../../src/tool/file-lock"
 import * as Log from "@redcode-ai/core/util/log"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { ModelID, ProviderID } from "../../src/provider/schema"
@@ -67,6 +68,7 @@ const edit = Effect.fn("test.edit")(function* (
   file: string,
   content: string,
   preHash: string,
+  receipt?: ReturnType<typeof writeReceipt>,
 ) {
   const ssn = yield* Session.Service
   const snapshot = yield* Snapshot.Service
@@ -74,7 +76,7 @@ const edit = Effect.fn("test.edit")(function* (
   yield* Effect.promise(() => fs.writeFile(file, content))
   yield* ssn.updatePart({
     sessionID, messageID, id: PartID.ascending(), type: "tool", tool: "write", callID: "write",
-    state: { status: "completed", title: path.basename(file), input: {}, metadata: { filepath: file }, output: "ok", time: { start: 0, end: 1 } },
+    state: { status: "completed", title: path.basename(file), input: {}, metadata: { filepath: file, ...receipt }, output: "ok", time: { start: 0, end: 1 } },
   })
   const after = yield* snapshot.track()
   if (!after) throw new Error("missing end snapshot")
@@ -238,6 +240,27 @@ describe("session.revise", () => {
     yield* service.unrevert({ sessionID })
     expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
   }, { git: true }))
+
+  for (const phase of ["before", "after"]) {
+    it.live(`keeps an editor save ${phase} a tool write inside the same snapshot pair`, inDirectory(function* (dir) {
+      const sessionID = (yield* Session.Service.use((s) => s.create({}))).id
+      const turn = yield* user(sessionID, "change the status")
+      const reply = yield* assistant(sessionID, turn.id, dir)
+      const file = path.join(dir, "plan.txt")
+      yield* Effect.promise(() => fs.writeFile(file, "10 draft"))
+      const base = yield* Snapshot.Service.use((s) => s.track())
+      if (!base) throw new Error("missing snapshot")
+      const budget = phase === "before" ? 20 : 10
+      const receipt = writeReceipt(base, `${budget} draft`, `${budget} ready`)
+      yield* edit(sessionID, reply.id, file, "20 ready", base, receipt)
+      const service = yield* SessionRevert.Service
+      const input = { sessionID, messageID: turn.id }
+      const error = yield* Effect.flip(service.revise({ ...input, action: "undo-files" }))
+      expect(error).toMatchObject({ _tag: "SnapshotRestoreError", file: "plan.txt" })
+      expect((yield* Effect.flip(service.revert(input)))._tag).toBe("SnapshotRestoreError")
+      expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe("20 ready")
+    }, { git: true }))
+  }
 
   it.live("a foreign edit during the same step cannot be undone as an agent file", inDirectory(function* (dir) {
     const sessions = yield* Session.Service

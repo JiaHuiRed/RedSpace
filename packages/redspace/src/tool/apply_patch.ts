@@ -17,7 +17,7 @@ import { Format } from "../format"
 import * as Bom from "@/util/bom"
 import { Instruction } from "@/session/instruction"
 import { FileTime } from "@/file/time"
-import { fileSnapshot, verifyFile, withFileLocks } from "./file-lock"
+import { fileSnapshot, verifyFile, withFileLocks, writeReceipt } from "./file-lock"
 import { checkDiary, save } from "@/session/partner-guard"
 
 type Progress = Map<string, { label: string; state: string }>
@@ -87,6 +87,7 @@ export const ApplyPatchTool = Tool.define(
         newContent: string
         type: "add" | "update" | "delete" | "move"
         movePath?: string
+        deleted?: ReturnType<typeof writeReceipt>
         diff: string
         overwrite?: true
         additions: number
@@ -227,7 +228,7 @@ export const ApplyPatchTool = Tool.define(
           case "delete": {
             // 删除同样要求本会话读过且未被外部改动——删错版本比写错更不可逆
             yield* FileTime.assert(ctx.sessionID, filePath)
-            const source = yield* Bom.readFile(afs, filePath).pipe(
+            const bytes = yield* afs.readFile(filePath).pipe(
               Effect.catch((error) =>
                 Effect.fail(
                   new Error(
@@ -236,6 +237,7 @@ export const ApplyPatchTool = Tool.define(
                 ),
               ),
             )
+            const source = Bom.decode(bytes)
             inputs.set(filePath, { version, source })
             const contentToDelete = source.text
             const deleteDiff = createTwoFilesPatch(filePath, filePath, contentToDelete, "")
@@ -247,6 +249,8 @@ export const ApplyPatchTool = Tool.define(
               oldContent: source.bom ? "\uFEFF" + contentToDelete : contentToDelete,
               newContent: "",
               type: "delete",
+              // Deletions, unlike edits, also accept legacy encodings.
+              deleted: writeReceipt(ctx.snapshot, bytes),
               diff: deleteDiff,
               additions: 0,
               deletions,
@@ -401,7 +405,8 @@ export const ApplyPatchTool = Tool.define(
 
       const receipts = files.map((file, i) => {
         const change = fileChanges[i]!
-        return { ...file, changed: change.type !== "update" || change.oldContent !== change.newContent }
+        const receipt = change.deleted ?? writeReceipt(ctx.snapshot, change.oldContent, change.newContent, change.type === "move")
+        return { ...file, ...receipt }
       })
       return {
         title: output,

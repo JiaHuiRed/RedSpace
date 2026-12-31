@@ -11,7 +11,12 @@ export class RestoreError extends Schema.TaggedError<RestoreError>()("SnapshotRe
   partial: Schema.optional(Schema.Boolean),
 }) {}
 
-export type RewindPatch = Patch & { expected?: string; checkpoint?: boolean }
+export type Blobs = { before: string | null; after: string | null }
+export type RewindPatch = Patch & {
+  expected?: string
+  checkpoint?: boolean
+  recorded?: ReadonlyMap<string, Blobs | undefined>
+}
 type Entry = { mode: string; oid: string }
 type Change = { file: string; tree: string; before?: Entry; after?: Entry }
 const same = (a?: Entry, b?: Entry) => a?.oid === b?.oid && a?.mode === b?.mode
@@ -118,6 +123,11 @@ export const applyRewind = Effect.fn("Snapshot.applyRewind")(function* (
       const before = entries.get(current)?.get(file)
       const previous = changes.get(file)
       const after = entries.get(step.hash)?.get(file)
+      const blobs = step.recorded?.get(path.resolve(cwd, file))
+      if (blobs && step.expected && (
+        (after?.oid ?? null) !== blobs.before ||
+        (entries.get(step.expected)?.get(file)?.oid ?? null) !== blobs.after
+      )) return yield* conflict(file)
       if (step.checkpoint && (!previous || !same(previous.after, after))) return yield* incomplete()
       if (
         step.expected !== undefined &&

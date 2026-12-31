@@ -142,7 +142,7 @@ export const WriteTool = Tool.define(
               diagnostics,
               filepath,
               exists: exists,
-              changed: result.changed,
+              ...result.receipt,
               diff: Buffer.byteLength(diff) <= 256 * 1024 ? diff : "",
             },
             output: output + result.notice,
