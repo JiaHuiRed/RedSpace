@@ -341,7 +341,8 @@ function makePrompt(input?: {
     Layer.provideMerge(trunc),
     Layer.provide(Instruction.defaultLayer),
     Layer.provide(Snippet.defaultLayer),
-    Layer.provide(SystemPrompt.defaultLayer),
+    // Use the fixture's client flags, not REDCODE_CLIENT inherited from the desktop host.
+    Layer.provide(SystemPrompt.layer.pipe(Layer.provide(Skill.defaultLayer))),
     Layer.provide(RuntimeFlags.layer({})),
     Layer.provideMerge(deps),
     Layer.provide(SessionVerification.defaultLayer),
@@ -1422,6 +1423,7 @@ it.instance("sends the pinned workspace opening through each active model route"
       expect(prefix.content).toContain("You operate through RedSpace")
       expect(prefix.content).toContain("Client: RedSpace Terminal TUI")
       expect(prefix.content.split("Commit attribution:")).toHaveLength(2)
+      expect(prefix.content.split("Leave the opening intact when pruning handoffs")).toHaveLength(2)
       expectSystemOrder(prefix.content, opening, CONVERSATION, "First turn date:")
       expect(prefix.content).not.toContain("release-only-sentinel")
       expect(prefix.content).toContain("prefer your Latin alias, preserve case")
@@ -7234,7 +7236,7 @@ it.instance("a failed notebook binding stays explicit after the file recovers, u
   yield* writeText(book, "repaired-opening")
   const missing = yield* ask(session)
   expect(missing).toContain("No workspace notebook bound (notebook exceeds 48 KiB)")
-  expect(missing).not.toMatch(/oversize-secret|repaired-opening|maintain the whole|docs\/diary\/YYYY/)
+  expect(missing).not.toMatch(/oversize-secret|repaired-opening|reread and merge|docs\/diary\/YYYY/)
   const fresh = yield* sessions.create({ title: "Fresh notebook" })
   const next = yield* ask(fresh)
   expect(next).toContain("repaired-opening")
@@ -7306,9 +7308,10 @@ it.instance("workspace partner starts blank, keeps legacy data in place and carr
   expect(prefix).toContain("project-rule-sentinel")
   expect(prefix).not.toContain("# RedSpace\n\n## 我是谁")
   expect(prefix).toContain("Commit attribution: Red.")
-  expect(prefix).toContain("maintain the whole .redcode/RedSpace.md")
-  expect(prefix).toContain("reread and merge only what changes how you work together next time")
-  expect(prefix).toContain("updating existing docs in place")
+  expect(prefix).toContain("Maintain .redcode/RedSpace.md with the user")
+  expect(prefix).toContain("reread and merge only what changes next time")
+  expect(prefix).toContain("Under ## 技术交接 use one ### per problem")
+  expect(prefix).toContain("Update and link existing docs; omit Git history")
   expect(prefix).toContain(".redcode/docs/diary/YYYY-MM.md")
   const requests = yield* llm.inputs
   expect(requests).toHaveLength(3)

@@ -38,7 +38,9 @@ test("the diary location follows the bound notebook, never a legacy or unavailab
     expect(WorkspacePartner.reminder({ ...blank, file, draft: "name" }, omitted)).toContain("Opening omitted")
     expect(text).toContain("New sessions read the opening")
     expect(text).toContain("我是谁")
-    expect(text).toContain("voice, names, examples and shared expectations, not a progress log")
+    expect(text).toContain("voice, names, examples and agreements from real interactions")
+    expect(text).toContain("Never invent a persona")
+    expect(text).toContain("Leave the opening intact when pruning handoffs")
     expect(text).toContain(file.replace("RedSpace.md", "docs/diary/YYYY-MM.md"))
   }
 })

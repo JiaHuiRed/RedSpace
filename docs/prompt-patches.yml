@@ -232,12 +232,12 @@ patches:
 
   - id: memory-handoff
     file: seed/skill/memory/SKILL.md
-    anchor: '什么改变了今后的我？'
-    intent: 让搭档按需记录，把长期变化融进原段，故事按月保存，技术经验按题交接
+    anchor: '少了这句话，下次会做错什么？'
+    intent: 技术交接按问题整理，保留易误判的原因、唯一证据和验收缺口，保护原有口吻
     review_after: 2027-03-01
     status: >-
-      261228 同行 V2：技能正文按需加载。复核真实任务是否保留用户手写的口吻，能否按关键词翻回故事，
-      是否把一次性细节或每日日记目录又写进常驻开头。见 2026-12-28-workspace-partner-v2.md。
+      261231 技能目录只放用途（描述 141 → 97 B），剪枝示例按需加载。复核技术整理前后开头是否一致、
+      旧说法能否找到现行依据、原问题是否能召回答案。日常伙伴的 retain 仍只收当前用户原话。
 
   - id: workspace-commit-attribution
     file: packages/redspace/src/session/prompt.ts
@@ -250,12 +250,12 @@ patches:
 
   - id: workspace-diary
     file: packages/redspace/src/session/workspace-partner.ts
-    anchor: 'Put personal stories worth keeping'
-    intent: 让主 Code 即使没加载技能也知道具体经历写在哪里、何时再读
+    anchor: 'Leave the opening intact when pruning handoffs'
+    intent: 让主 Code 不依赖技能也能区分开头、月记与按题召回的交接，剪枝不改开头
     review_after: 2027-03-01
     status: >-
-      261228 工作区 MEMORY 提醒用绑定路径和固定月份模板，源码版从 299 B 到 431 B。
-      复核跨月开窗、重启与宽泛指令匹配时的实际请求；技术交接仍从笔记快照按题召回。
+      261231 正常绑定可写时，源码版 MEMORY 提醒 698 → 595 B，安装版 700 → 597 B。
+      复核未绑定、只读、预算省略、跨月和重启时的请求。月记仍用固定路径模板，旧窗沿用快照。
 
   - id: memory-flush-verbatim
     file: packages/redspace/src/agent/prompt/memory-flush.md
