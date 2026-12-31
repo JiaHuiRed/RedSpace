@@ -250,6 +250,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       promptOps: input.promptOps,
       goal: input.goal,
       ...(editTarget !== undefined && { editTarget }),
+      ...(options.context?.programmatic === true && { programmatic: true }),
       ...(options.context?.programmaticRead === true && { programmaticRead: true }),
       ...(name === "search_tools" && { mcpCatalog: catalog }),
       ...((name === "code_refs" || name === "code_symbol") && {

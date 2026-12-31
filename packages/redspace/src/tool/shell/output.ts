@@ -4,6 +4,7 @@ import { appendFile, stat } from "node:fs/promises"
 import type { Truncate } from "../truncate"
 import type { Limits } from "./prompt"
 import { bunTest } from "./bun-test"
+import { JSON_LIMIT, jsonPreview } from "./json-preview"
 
 export const PREVIEW_BYTES = 8 * 1024
 const APPEND_BYTES = 64 * 1024
@@ -50,8 +51,10 @@ export function capture(
   truncate: Pick<Truncate.Interface, "write">,
   progress: (preview: string) => Effect.Effect<void>,
   command = "",
+  consumer: "model" | "program" = "model",
 ) {
   const tests = bunTest(command, Math.min(PREVIEW_BYTES, limits.maxBytes))
+  let json: boolean | undefined = tests || consumer === "program" || !command ? false : undefined
   let recent = ""
   let size = 0
   let total = 0
@@ -116,8 +119,12 @@ export function capture(
       pendingBytes += bytes
       if (pendingBytes >= APPEND_BYTES) yield* flush()
     }
-    // Amortize trimming over a whole window, even for one-byte writes.
-    if (size > limits.maxBytes * 2) {
+    // Keep a bounded JSON candidate in the existing window. Never reopen a spill to build a preview.
+    if (total > JSON_LIMIT || failed) json = false
+    // Inspect the prefix once, after small writes have coalesced. Ordinary [INFO] logs keep the short window.
+    if (json === undefined && total >= 2048) json = /^\s*(?:\{\s*"|\[\s*(?:[{"\[\d-]|true|false|null))/.test(recent)
+    if (!json && size > limits.maxBytes * 2) {
+      json = false
       recent = suffix(recent, limits.maxBytes)
       size = Buffer.byteLength(recent)
     }
@@ -165,10 +172,6 @@ export function capture(
         failed = true
       }
     }
-    if (hard || worthSaving) {
-      // Logical payload counts, not physical disk I/O. Never log command contents.
-      log.info("shell.output", { outputBytes: total, savedBytes, progressBytes, updates, failed, incomplete })
-    }
     const summary = hard && file && !incomplete ? tests?.summary(exit) : undefined
     const compact =
       summary &&
@@ -182,18 +185,39 @@ export function capture(
         ? "Partial output saved to: " + file
         : "Full output saved to: " + file
     const bun = "Bun test (passing cases omitted). "
-    const optional = file && worthSaving ? (tests ? bun : "") + notice + "\n\n" + candidate : undefined
+    const sample = hard && json && file && !incomplete && exit === 0 ? jsonPreview(recent) : undefined
+    const optional = sample
+      ? `JSON sample (first, last and up to 3 error-like rows per array, not exhaustive). ${notice}\n${sample}`
+      : file && worthSaving
+        ? (tests ? bun : "") + notice + "\n\n" + candidate
+        : undefined
+    // A JSON sample competes with the tail the model would otherwise see, not the full file.
+    const previewLimit = sample ? Math.min(4096, Buffer.byteLength(text) * 0.75) : target
     const shortened =
-      optional && Buffer.byteLength(optional) <= target && optional.split("\n").length <= limits.maxLines
+      optional && Buffer.byteLength(optional) <= previewLimit && optional.split("\n").length <= limits.maxLines
         ? optional
         : undefined
+    if (hard || worthSaving) {
+      // Logical payload counts, not physical disk I/O. Never log command contents.
+      log.info("shell.output", {
+        outputBytes: total,
+        savedBytes,
+        progressBytes,
+        updates,
+        failed,
+        incomplete,
+        ...(sample && shortened && { jsonPreviewBytes: Buffer.byteLength(shortened) }),
+      })
+    }
     const truncated = hard || !!shortened
     return {
-      output: compact
-        ? bun + notice + "\n\n" + compact
-        : hard
-          ? "...output truncated...\n\n" + notice + "\n\n" + text
-          : (shortened ?? text),
+      output:
+        shortened ??
+        (compact
+          ? bun + notice + "\n\n" + compact
+          : hard
+            ? "...output truncated...\n\n" + notice + "\n\n" + text
+            : text),
       metadata: {
         output: preview(),
         truncated,
