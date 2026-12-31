@@ -1024,6 +1024,29 @@ export function markEvictedMedia(
   return evicted
 }
 
+function wireToolName(part: ToolPart) {
+  return part.metadata?.viaCallTool?.name === part.tool ? "call_tool" : part.tool
+}
+
+// A completed part may have been filtered out, shortened or redacted for this request.
+// Only look back over the recent assistant/result pairs, without copying the prompt.
+export function toolOutputMatcher(messages: readonly ModelMessage[]) {
+  const start = Math.max(0, messages.length - 128)
+  return (part: ToolPart) => {
+    if (part.state.status !== "completed") return false
+    for (let i = messages.length - 1; i >= start; i--) {
+      const message = messages[i]
+      if (message.role !== "tool") continue
+      for (const result of message.content) {
+        if (result.type !== "tool-result" || result.toolCallId !== part.callID) continue
+        return result.toolName === wireToolName(part) &&
+          result.output.type === "text" && result.output.value === part.state.output
+      }
+    }
+    return false
+  }
+}
+
 export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
   input: WithParts[],
   model: Provider.Model,
@@ -1311,7 +1334,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
           })
         if (part.type === "tool") {
           if (differentModel && part.tool === "redspace_tool_search" && part.metadata?.providerExecuted) continue
-          const wireName = part.metadata?.viaCallTool?.name === part.tool ? "call_tool" : part.tool
+          const wireName = wireToolName(part)
           toolNames.add(wireName)
           // Keep the protocol's tool-call/result pair, not a substitute set of executable arguments.
           const typing = ComputerPrivacy.isTyping(part.tool)

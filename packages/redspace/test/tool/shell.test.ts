@@ -46,8 +46,6 @@ const initShell = Effect.fn("ShellToolTest.init")(function* () {
   return yield* info.init()
 })
 
-const initBash = initShell
-
 const run = Effect.fn("ShellToolTest.run")(function* (
   args: Tool.InferParameters<typeof ShellTool>,
   next: Tool.Context = ctx,
@@ -142,22 +140,63 @@ const withShell = <A, E, R>(item: { label: string; shell: string }, self: Effect
       }),
   )
 
-const each = (
-  name: string,
-  fn: (item: { label: string; shell: string }) => Effect.Effect<void, unknown, ShellTestServices>,
-) => {
-  for (const item of shells) {
-    it.live(`${name} [${item.label}]`, () => withShell(item, fn(item)))
+function forShells(targets: typeof shells) {
+  return (
+    name: string,
+    body: (
+      item: (typeof shells)[number],
+    ) => Generator<Effect.Effect<unknown, unknown, ShellTestServices | TestInstance>, void, never>,
+    options?: { git: boolean } | number,
+  ) => {
+    for (const item of targets) {
+      const scenario = Effect.gen(() => body(item))
+      it.instance(`${name} [${item.label}]`, () => withShell(item, scenario), options)
+    }
   }
 }
 
-const capture = (requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">>, stop?: Error) => ({
+const each = forShells(shells)
+const powerShell = forShells(ps)
+type PermissionRequest = Parameters<Tool.Context["ask"]>[0]
+const capture = (requests: PermissionRequest[], stop?: Error): Tool.Context => ({
   ...ctx,
-  ask: (req: Omit<Permission.Request, "id" | "sessionID" | "tool">) =>
+  ask: (request) =>
     Effect.sync(() => {
-      requests.push(req)
+      requests.push(request)
       if (stop) throw stop
     }),
+})
+
+// Stop at the first prompt. A parser failure or a command failing after launch cannot substitute for authorization.
+const inspect = Effect.fn("ShellToolTest.inspect")(function* (
+  command: string,
+  { agent = ctx.agent, ...options }: { agent?: string; workdir?: string; timeout?: number } = {},
+) {
+  const stop = new Error("inspection only")
+  const requests: PermissionRequest[] = []
+  const error = yield* fail(
+    { command, description: "Inspect permissions", ...options },
+    { ...capture(requests, stop), agent },
+  )
+  if (error !== stop || !requests[0]) throw new Error(`Expected a permission request for ${command}`, { cause: error })
+  return requests[0]
+})
+
+// Only benign commands run to completion when we need to inspect multiple prompts or the absence of a prompt.
+const permissions = Effect.fn("ShellToolTest.permissions")(function* (command: string) {
+  const requests: PermissionRequest[] = []
+  yield* run({ command, description: "Collect permissions" }, capture(requests))
+  return requests
+})
+
+const blockedBeforePrompt = Effect.fn("ShellToolTest.blockedBeforePrompt")(function* (command: string, reason: string) {
+  const requests: PermissionRequest[] = []
+  const error = yield* fail(
+    { command, description: "Check command guard", timeout: 500 },
+    capture(requests, new Error("unexpected prompt")),
+  )
+  expect(requests).toHaveLength(0)
+  expect(error.message).toContain(reason)
 })
 
 const exploreContext = Effect.fn("ShellToolTest.exploreContext")(function* () {
@@ -166,7 +205,7 @@ const exploreContext = Effect.fn("ShellToolTest.exploreContext")(function* () {
   return {
     ...ctx,
     agent: "explore",
-    ask: (request: Omit<Permission.Request, "id" | "sessionID" | "tool">) =>
+    ask: (request: PermissionRequest) =>
       Effect.sync(() => {
         if (
           request.patterns.some(
@@ -184,7 +223,9 @@ const mustTruncate = (result: {
 }) => {
   if (!result.metadata.truncated)
     throw new Error(
-      [`shell: ${process.env.SHELL || ""}`, `exit: ${String(result.metadata.exit)}`, "output:", result.output].join("\n"),
+      [`shell: ${process.env.SHELL || ""}`, `exit: ${String(result.metadata.exit)}`, "output:", result.output].join(
+        "\n",
+      ),
     )
   const file = result.metadata.outputPath
   if (typeof file !== "string" || !file) throw new Error("missing shell output file")
@@ -194,1086 +235,516 @@ const mustTruncate = (result: {
 }
 
 describe("tool.shell", () => {
-  for (const item of shells.filter((item) => item.label !== "cmd")) {
-    it.live(`explore scoped Git queries use literal paths [${item.label}]`, () =>
-      withShell(
-        item,
-        Effect.gen(function* () {
-          const tmp = yield* tmpdirScoped({ git: true })
-          const directory = path.join(tmp, "仓库 space")
-          yield* Effect.promise(() => fs.mkdir(directory))
-          yield* runIn(
-            tmp,
-            Effect.gen(function* () {
-              const context = yield* exploreContext()
-              const repo = quote(directory.replaceAll("\\", "/"))
-              for (const command of [
-                `git -C ${repo} rev-parse --show-toplevel`,
-                `git -C ${repo} rev-parse HEAD`,
-                `git -C ${repo} rev-list --count HEAD`,
-                `git -C ${repo} rev-list --count --all`,
-                "git rev-list --count HEAD",
-                "git rev-list --count --all",
-              ]) {
-                const result = yield* run({ command, description: "Inspect Git identity or count" }, context)
-                expect(result.metadata.exit).toBe(0)
-                expect(result.output.trim()).not.toBe("")
-                if (command.includes("--count")) expect(result.output.trim()).toBe("1")
-              }
-              for (const command of [
-                "git log --oneline -1",
-                "git show --stat HEAD",
-                "git diff HEAD~0 HEAD",
-                "git branch -a",
-                "git ls-files --stage",
-                // 261024 Red -C 并入同一条只读清单：跨工程派发的自然查询（RedMon 实证 3 连拒）
-                `git -C ${repo} log --oneline -20`,
-                `git -C ${repo} log --oneline -1`,
-                `git -C ${repo} diff HEAD~0 HEAD`,
-                `git -C ${repo} show --stat HEAD`,
-                `git -C ${repo} rev-parse HEAD --git-dir`,
-                // 261025 Red status 放行（写 .git/index stat cache 属 git 内部缓存，裁定接受）
-                "git status --short",
-                `git -C ${repo} status --short`,
-                `git -C ${repo} status`,
-              ]) {
-                expect(
-                  (yield* run({ command, description: "Preserve existing Git queries" }, context)).metadata.exit,
-                ).toBe(0)
-              }
-            }),
-          )
-        }),
-      ),
-    )
+  const explore = forShells(shells.filter((item) => item.label !== "cmd"))
 
-    it.live(`explore rejects Git writes and shell composition [${item.label}]`, () =>
-      withShell(
-        item,
-        Effect.gen(function* () {
-          const tmp = yield* tmpdirScoped({ git: true })
-          yield* runIn(
-            tmp,
-            Effect.gen(function* () {
-              const context = yield* exploreContext()
-              const repo = quote(tmp.replaceAll("\\", "/"))
-              for (const command of [
-                "git log --output=forbidden.txt",
-                "git diff --output forbidden.txt",
-                "git diff --out=forbidden.txt",
-                "git show --out=forbidden.txt",
-                "git log > forbidden.txt",
-                "git rev-parse HEAD > forbidden.txt",
-                "git log --oneline; git show HEAD",
-                "git log --oneline && git show HEAD",
-                "git log --oneline | git show HEAD",
-                "git log $(git rev-parse HEAD)",
-                "git log `git rev-parse HEAD`",
-                `git -C ${repo} -c alias.inspect=status rev-parse HEAD`,
-                `git -C ${repo} --work-tree=. rev-parse HEAD`,
-                `git -C ${repo} -C . rev-parse HEAD`,
-                `git -C ${repo} rev-list --count HEAD --all`,
-                // 261025 Red --no-index 让 diff 读仓库外任意文件对，越 external_directory 边界
-                `git -C ${repo} diff --no-index`,
-                `git -C ${repo} log --oneline -20 > forbidden.txt`,
-                `git -C ${repo} rev-list --count HEAD --output=forbidden.txt`,
-                `git -C ${repo} branch --delete forbidden`,
-                `git -C ${repo} config core.pager forbidden`,
-                `git -C ${repo} commit -m forbidden`,
-                `git -C ${repo} push`,
-                `git -C "$(git rev-parse --show-toplevel)" rev-parse HEAD`,
-                "git -C * rev-parse HEAD",
-                "git -C --git-dir rev-parse HEAD",
-                ...(process.platform === "win32"
-                  ? ['git -C "C:relative" rev-parse HEAD', 'git -C "C:" rev-parse HEAD']
-                  : []),
-                "git rev-list --count HEAD --output forbidden.txt",
-                "git diff --ext-diff",
-                "git diff --textconv",
-                "git branch forbidden",
-                "git branch -Dforbidden",
-                "echo forbidden",
-              ]) {
-                const error = yield* fail({ command, description: "Reject unsafe Explore command" }, context)
-                expect(error.message).toContain("Explore")
-              }
-              expect(yield* Effect.promise(() => Bun.file(path.join(tmp, "forbidden.txt")).exists())).toBe(false)
-            }),
-          )
-        }),
-      ),
-    )
-
-    it.live(`explore checks the real Git directory before execution [${item.label}]`, () =>
-      withShell(
-        item,
-        Effect.gen(function* () {
-          const tmp = yield* tmpdirScoped()
-          const outside = yield* tmpdirScoped({ git: true })
-          const linked = path.join(tmp, "linked repo")
-          yield* Effect.promise(() => fs.symlink(outside, linked, process.platform === "win32" ? "junction" : "dir"))
-          yield* runIn(
-            tmp,
-            Effect.gen(function* () {
-              for (const directory of [outside, linked]) {
-                const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-                const error = yield* fail(
-                  {
-                    command: `git -C ${quote(directory.replaceAll("\\", "/"))} rev-parse HEAD`,
-                    description: "Inspect external Git repository",
-                  },
-                  { ...capture(requests, new Error("stop at path permission")), agent: "explore" },
-                )
-                expect(error.message).toBe("stop at path permission")
-                expect(requests[0]?.permission).toBe("external_directory")
-                expect(requests[0]?.patterns).toContain(glob(path.join(outside, "*")))
-              }
-            }),
-          )
-        }),
-      ),
-    )
-  }
-
-  if (cmdShell) {
-    it.live("explore rejects cmd rather than applying Bash parsing semantics", () =>
-      withShell(
-        cmdShell,
-        Effect.gen(function* () {
-          const tmp = yield* tmpdirScoped({ git: true })
-          yield* runIn(
-            tmp,
-            Effect.gen(function* () {
-              const error = yield* fail(
-                { command: "git rev-parse HEAD", description: "Reject unsupported Explore shell" },
-                yield* exploreContext(),
-              )
-              expect(error.message).toContain("require bash or PowerShell")
-            }),
-          )
-        }),
-      ),
-    )
-  }
-
-  each("basic", () =>
-    runIn(
-      projectRoot,
-      Effect.gen(function* () {
-        const result = yield* run({ command: "echo test", description: "Echo test message" })
+  explore(
+    "explore scoped Git queries use literal paths",
+    function* () {
+      const tmp = (yield* TestInstance).directory
+      const directory = path.join(tmp, "仓库 space")
+      yield* Effect.promise(() => fs.mkdir(directory))
+      const context = yield* exploreContext()
+      const repo = quote(directory.replaceAll("\\", "/"))
+      for (const command of [
+        `git -C ${repo} rev-parse --show-toplevel`,
+        `git -C ${repo} rev-parse HEAD`,
+        `git -C ${repo} rev-list --count HEAD`,
+        `git -C ${repo} rev-list --count --all`,
+        "git rev-list --count HEAD",
+        "git rev-list --count --all",
+      ]) {
+        const result = yield* run({ command, description: "Inspect Git identity or count" }, context)
         expect(result.metadata.exit).toBe(0)
-        expect(result.metadata.output).toContain("test")
-      }),
-    ),
+        expect(result.output.trim()).not.toBe("")
+        if (command.includes("--count")) expect(result.output.trim()).toBe("1")
+      }
+      for (const command of [
+        "git log --oneline -1",
+        "git show --stat HEAD",
+        "git diff HEAD~0 HEAD",
+        "git branch -a",
+        "git ls-files --stage",
+        // 261024 Red -C 并入同一条只读清单：跨工程派发的自然查询（RedMon 实证 3 连拒）
+        `git -C ${repo} log --oneline -20`,
+        `git -C ${repo} log --oneline -1`,
+        `git -C ${repo} diff HEAD~0 HEAD`,
+        `git -C ${repo} show --stat HEAD`,
+        `git -C ${repo} rev-parse HEAD --git-dir`,
+        // 261025 Red status 放行（写 .git/index stat cache 属 git 内部缓存，裁定接受）
+        "git status --short",
+        `git -C ${repo} status --short`,
+        `git -C ${repo} status`,
+      ]) {
+        expect((yield* run({ command, description: "Preserve existing Git queries" }, context)).metadata.exit).toBe(0)
+      }
+    },
+    { git: true },
   )
 
-  it.live("falls back from terminal-only configured shell", function* () {
-    const tmp = yield* tmpdirScoped({ config: { shell: "fish" } })
-    yield* runIn(
-      tmp,
-      Effect.gen(function* () {
-        const bash = yield* initBash()
-        const fallback = Shell.name(Shell.acceptable("fish"))
-        expect(fallback).not.toBe("fish")
-        expect(bash.description).toContain(fallback)
+  explore(
+    "explore rejects Git writes and shell composition",
+    function* () {
+      const tmp = (yield* TestInstance).directory
+      const context = yield* exploreContext()
+      const repo = quote(tmp.replaceAll("\\", "/"))
+      for (const command of [
+        "git log --output=forbidden.txt",
+        "git diff --output forbidden.txt",
+        "git diff --out=forbidden.txt",
+        "git show --out=forbidden.txt",
+        "git log > forbidden.txt",
+        "git rev-parse HEAD > forbidden.txt",
+        "git log --oneline; git show HEAD",
+        "git log --oneline && git show HEAD",
+        "git log --oneline | git show HEAD",
+        "git log $(git rev-parse HEAD)",
+        "git log `git rev-parse HEAD`",
+        `git -C ${repo} -c alias.inspect=status rev-parse HEAD`,
+        `git -C ${repo} --work-tree=. rev-parse HEAD`,
+        `git -C ${repo} -C . rev-parse HEAD`,
+        `git -C ${repo} rev-list --count HEAD --all`,
+        // 261025 Red --no-index 让 diff 读仓库外任意文件对，越 external_directory 边界
+        `git -C ${repo} diff --no-index`,
+        `git -C ${repo} log --oneline -20 > forbidden.txt`,
+        `git -C ${repo} rev-list --count HEAD --output=forbidden.txt`,
+        `git -C ${repo} branch --delete forbidden`,
+        `git -C ${repo} config core.pager forbidden`,
+        `git -C ${repo} commit -m forbidden`,
+        `git -C ${repo} push`,
+        `git -C "$(git rev-parse --show-toplevel)" rev-parse HEAD`,
+        "git -C * rev-parse HEAD",
+        "git -C --git-dir rev-parse HEAD",
+        ...(process.platform === "win32" ? ['git -C "C:relative" rev-parse HEAD', 'git -C "C:" rev-parse HEAD'] : []),
+        "git rev-list --count HEAD --output forbidden.txt",
+        "git diff --ext-diff",
+        "git diff --textconv",
+        "git branch forbidden",
+        "git branch -Dforbidden",
+        "echo forbidden",
+      ]) {
+        const error = yield* fail({ command, description: "Reject unsafe Explore command" }, context)
+        expect(error.message).toContain("Explore")
+      }
+      expect(yield* Effect.promise(() => Bun.file(path.join(tmp, "forbidden.txt")).exists())).toBe(false)
+    },
+    { git: true },
+  )
 
-        const result = yield* bash.execute({ command: "echo fallback", description: "Echo fallback text" }, ctx)
-        expect(result.metadata.exit).toBe(0)
-        expect(result.output).toContain("fallback")
-      }),
-    )
+  explore("explore checks the real Git directory before execution", function* () {
+    const tmp = (yield* TestInstance).directory
+    const outside = yield* tmpdirScoped({ git: true })
+    const linked = path.join(tmp, "linked repo")
+    yield* Effect.promise(() => fs.symlink(outside, linked, process.platform === "win32" ? "junction" : "dir"))
+    for (const directory of [outside, linked]) {
+      const command = `git -C ${quote(directory.replaceAll("\\", "/"))} rev-parse HEAD`
+      const request = yield* inspect(command, { agent: "explore" })
+      expect(request.permission).toBe("external_directory")
+      expect(request.patterns).toContain(glob(path.join(outside, "*")))
+    }
   })
+
+  if (cmdShell) {
+    const cmd = forShells([cmdShell])
+    cmd(
+      "explore rejects cmd rather than applying Bash parsing semantics",
+      function* () {
+        const error = yield* fail(
+          { command: "git rev-parse HEAD", description: "Reject unsupported Explore shell" },
+          yield* exploreContext(),
+        )
+        expect(error.message).toContain("require bash or PowerShell")
+      },
+      { git: true },
+    )
+  }
+
+  each("basic", function* () {
+    const result = yield* run({ command: "echo test", description: "Echo test message" })
+    expect(result.metadata.exit).toBe(0)
+    expect(result.metadata.output).toContain("test")
+  })
+
+  it.instance(
+    "falls back from terminal-only configured shell",
+    function* () {
+      const bash = yield* initShell()
+      const fallback = Shell.name(Shell.acceptable("fish"))
+      expect(fallback).not.toBe("fish")
+      expect(bash.description).toContain(fallback)
+
+      const result = yield* bash.execute({ command: "echo fallback", description: "Echo fallback text" }, ctx)
+      expect(result.metadata.exit).toBe(0)
+      expect(result.output).toContain("fallback")
+    },
+    { config: { shell: "fish" } },
+  )
 })
 
 describe("tool.shell permissions", () => {
-  each("asks for bash permission with correct pattern", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run({ command: "echo hello", description: "Echo hello" }, capture(requests))
-          expect(requests.length).toBe(1)
-          expect(requests[0].permission).toBe("bash")
-          expect(requests[0].patterns).toContain("echo hello")
-        }),
-      )
-    }),
-  )
-
-  each("asks for bash permission with multiple commands", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run({ command: "echo foo && echo bar", description: "Echo twice" }, capture(requests))
-          expect(requests.length).toBe(1)
-          expect(requests[0].permission).toBe("bash")
-          expect(requests[0].patterns).toContain("echo foo")
-          expect(requests[0].patterns).toContain("echo bar")
-        }),
-      )
-    }),
-  )
-
-  for (const item of ps) {
-    it.live(`parses PowerShell conditionals for permission prompts [${item.label}]`, () =>
-      withShell(
-        item,
-        runIn(
-          projectRoot,
-          Effect.gen(function* () {
-            const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-            yield* run(
-              { command: "Write-Host foo; if ($?) { Write-Host bar }", description: "Check PowerShell conditional" },
-              capture(requests),
-            )
-            const bashReq = requests.find((r) => r.permission === "bash")
-            expect(bashReq?.patterns).toContain("Write-Host foo")
-            expect(bashReq!.patterns).toContain("Write-Host bar")
-            expect(bashReq!.always).toContain("Write-Host *")
-          }),
-        ),
-      ),
-    )
+  for (const [title, command, patterns] of [
+    ["asks for bash permission with correct pattern", "echo hello", ["echo hello"]],
+    ["asks for bash permission with multiple commands", "echo foo && echo bar", ["echo foo", "echo bar"]],
+  ] as const) {
+    each(title, function* () {
+      const requests = yield* permissions(command)
+      expect(requests).toHaveLength(1)
+      expect(requests[0].permission).toBe("bash")
+      for (const pattern of patterns) expect(requests[0].patterns).toContain(pattern)
+    })
   }
 
-  each("redline: check commands, not examples or search terms", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped({ git: true })
-      yield* runIn(tmp, Effect.gen(function* () {
-        const stop = new Error("inspection only")
-        const inspect = Effect.fnUntraced(function* (command: string) {
-          const requests: Parameters<Tool.Context["ask"]>[0][] = []
-          const error = yield* fail({ command, description: "policy test" }, capture(requests, stop))
-          expect({ command, error: error.message }).toEqual({ command, error: stop.message })
-          return requests.at(-1)
-        })
-        for (const command of [
-          "git reset --hard HEAD", "git -C . clean -fd", "git checkout -- src/main.ts", "git push --force origin topic",
-          "git branch -D topic", "git stash drop", "git add -A", "git add .", "git add --all", "git commit -an",
-          "git -c core.hooksPath=tmp commit", "git commit -m message --no-verify", "git.exe push -f origin topic",
-          "taskkill.exe /IM sample.exe /F", "killall sample", "rm -rf build", "Remove-Item build -Force -Recurse",
-          'sqlite3 sample.db "ALTER TABLE example ADD COLUMN value"', 'sqlite3 sample.db "DELETE FROM examples"',
-          'psql -c "TRUNCATE examples"', 'sqlite3 sample.db "DROP TABLE example"',
-          'sh -c "git stash clear"', "git status; git add .", "git add -- .",
-          'cmd.exe /c git stash drop', 'pwsh -Command "git clean -fd"',
-        ]) {
-          const request = yield* inspect(command)
-          expect({ command, redline: request?.metadata.redline }).toEqual({ command, redline: true })
-          expect(request?.always).toEqual([])
-        }
-        for (const command of [
-          "git status", "git add src/main.ts", "git push origin topic", "git commit -mn", "git branch -d merged",
-          "taskkill /PID 1234 /F", 'sqlite3 sample.db "DELETE FROM examples WHERE id=1"',
-          'rg "git stash drop"', 'git log --grep="rm -rf build"', 'echo "Set-Content 中文 > example"',
-          'python -c "print(123)"', 'git commit -m "提到 git add . 和 echo > out"', 'git log --grep="--no-verify"',
-          'git commit -m "--no-verify"', 'echo "git add ."',
-        ]) {
-          expect({ command, guarded: !!(yield* inspect(command))?.metadata.redline }).toEqual({ command, guarded: false })
-        }
-      }))
-    }),
-  )
+  powerShell("parses PowerShell conditionals for permission prompts", function* () {
+    const request = yield* inspect("Write-Host foo; if ($?) { Write-Host bar }")
+    expect(request.permission).toBe("bash")
+    expect(request.patterns).toContain("Write-Host foo")
+    expect(request.patterns).toContain("Write-Host bar")
+    expect(request.always).toContain("Write-Host *")
+  })
 
-  for (const item of ps) {
-    it.live(`redline: encoded pipelines and .NET writes [${item.label}]`, () => withShell(item, Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped({ git: true })
-      yield* runIn(tmp, Effect.gen(function* () {
-        const stop = new Error("inspection only")
-        for (const command of ['"中文" | Out-File log.txt', '[System.IO.File]::WriteAllText("out.txt", "中文")', "echo 中文 > out.txt"]) {
-          const err = yield* fail({ command, description: "guard only" }, capture([], stop))
-          expect({ command, unsafe: err.message.includes("UTF-8") }).toEqual({ command, unsafe: true })
-        }
-        for (const command of ['"中文" | Out-File log.txt -Encoding utf8', 'Write-Output "[System.IO.File]::WriteAllText 中文"']) {
-          const err = yield* fail({ command, description: "guard only" }, capture([], stop))
-          expect(err.message).toBe(stop.message)
-        }
-      }))
-    })))
-  }
-
-  it.instance("redline: only actual unencoded writes are blocked; encoding is local to the command", function* () {
-    const stop = new Error("inspection only")
-    for (const command of ['Set-Content log.txt "中文"', 'echo 中文 > log.txt',
-      'Set-Content a.txt x -Encoding UTF8; Add-Content b.txt 中文']) {
-      const err = yield* fail({ command, description: "encoding" }, capture([], stop))
-      expect({ command, unsafe: err.message.includes("UTF-8") }).toEqual({ command, unsafe: true })
+  each("redline: check commands, not examples or search terms", function* () {
+    for (const command of [
+      "git reset --hard HEAD",
+      "git -C . clean -fd",
+      "git checkout -- src/main.ts",
+      "git push --force origin topic",
+      "git branch -D topic",
+      "git stash drop",
+      "git add -A",
+      "git add .",
+      "git add --all",
+      "git commit -an",
+      "git -c core.hooksPath=tmp commit",
+      "git commit -m message --no-verify",
+      "git.exe push -f origin topic",
+      "taskkill.exe /IM sample.exe /F",
+      "killall sample",
+      "rm -rf build",
+      "Remove-Item build -Force -Recurse",
+      'sqlite3 sample.db "ALTER TABLE example ADD COLUMN value"',
+      'sqlite3 sample.db "DELETE FROM examples"',
+      'psql -c "TRUNCATE examples"',
+      'sqlite3 sample.db "DROP TABLE example"',
+      'sh -c "git stash clear"',
+      "git status; git add .",
+      "git add -- .",
+      "cmd.exe /c git stash drop",
+      'pwsh -Command "git clean -fd"',
+    ]) {
+      const request = yield* inspect(command)
+      expect({ command, redline: request.metadata.redline }).toEqual({ command, redline: true })
+      expect(request.always).toEqual([])
     }
-    for (const command of ['Set-Content log.txt "中文" -Encoding utf8', 'rg "中文 Set-Content"', 'echo 中文 2>&1']) {
-      const err = yield* fail({ command, description: "encoding" }, capture([], stop))
-      expect(err.message).toBe(stop.message)
+    for (const command of [
+      "git status",
+      "git add src/main.ts",
+      "git push origin topic",
+      "git commit -mn",
+      "git branch -d merged",
+      "taskkill /PID 1234 /F",
+      'sqlite3 sample.db "DELETE FROM examples WHERE id=1"',
+      'rg "git stash drop"',
+      'git log --grep="rm -rf build"',
+      'echo "Set-Content 中文 > example"',
+      'python -c "print(123)"',
+      'git commit -m "提到 git add . 和 echo > out"',
+      'git log --grep="--no-verify"',
+      'git commit -m "--no-verify"',
+      'echo "git add ."',
+    ]) {
+      expect({ command, guarded: !!(yield* inspect(command)).metadata.redline }).toEqual({ command, guarded: false })
     }
   })
 
-  // 260730 Karina git 写操作纳入 destructive 授权门。此前 DESTRUCTIVE 只收文件操作命令，
-  // git 一个字都没有 —— `cp` 会弹授权，`git push --force` / `git reset --hard` / `git commit`
-  // 反而静默执行。白名单反向判定：只读子命令放行，其余进门（黑名单漏一个就是静默执行，
-  // 白名单漏一个只是多问一次）。
-  each("git 只读子命令不进 destructive 门", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          for (const command of [
-            "git status",
-            "git log --oneline -5",
-            "git diff HEAD",
-            "git rev-parse HEAD",
-            "git branch",
-            "git branch --show-current",
-            "git fetch",
-          ]) {
-            const err = new Error("stop after permission")
-            const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-            yield* fail({ command, description: "read-only git" }, capture(requests, err))
-            expect(requests.some((r) => r.permission === "destructive")).toBe(false)
-          }
-        }),
-      )
-    }),
-  )
+  powerShell("redline: encoded pipelines and .NET writes", function* () {
+    for (const command of [
+      '"中文" | Out-File log.txt',
+      '[System.IO.File]::WriteAllText("out.txt", "中文")',
+      "echo 中文 > out.txt",
+    ]) {
+      yield* blockedBeforePrompt(command, "UTF-8")
+    }
+    for (const command of [
+      '"中文" | Out-File log.txt -Encoding utf8',
+      'Write-Output "[System.IO.File]::WriteAllText 中文"',
+    ]) {
+      yield* inspect(command)
+    }
+  })
 
-  each("git 写操作进 destructive 门", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          for (const command of [
-            "git commit -m x",
-            "git push",
-            "git push --force",
-            "git reset --hard HEAD~1",
-            "git clean -fd",
-            "git checkout -- .",
-            "git restore .",
-            "git rebase main",
-            "git branch -D feature",
-            "git tag v1",
-            "git stash drop",
-            "git -C /somewhere push",
-          ]) {
-            const err = new Error("stop after permission")
-            const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-            yield* fail({ command, description: "write git" }, capture(requests, err))
-            expect({ command, gated: requests.some((r) => r.permission === "destructive") }).toEqual({
-              command, gated: true,
-            })
-          }
-        }),
-      )
-    }),
-  )
+  it.instance("redline: only actual unencoded writes are blocked; encoding is local to the command", function* () {
+    for (const command of [
+      'Set-Content log.txt "中文"',
+      "echo 中文 > log.txt",
+      "Set-Content a.txt x -Encoding UTF8; Add-Content b.txt 中文",
+    ]) {
+      yield* blockedBeforePrompt(command, "UTF-8")
+    }
+    for (const command of ['Set-Content log.txt "中文" -Encoding utf8', 'rg "中文 Set-Content"', "echo 中文 2>&1"]) {
+      yield* inspect(command)
+    }
+  })
 
-  // 260913 Karina Windows 可执行文件后缀绕过：`git.exe` / `taskkill.exe` 带后缀时
-  // 分类逻辑 stripped 成裸命令名后再匹配，避免 `.exe` 让 destructive / CWD 判定失效。
-  each("Windows 可执行后缀不绕过 destructive 门", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const err = new Error("stop after permission")
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          for (const command of ["git.exe reset --hard HEAD~1", "taskkill.exe /F /IM python.exe"]) {
-            yield* fail({ command, description: "windows exe suffix" }, capture(requests, err))
-          }
-          expect(requests.some((r) => r.permission === "destructive")).toBe(true)
-        }),
-      )
-    }),
-  )
-
-  each("Windows 可执行后缀的 cd 不被当 builtin 豁免", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const err = new Error("stop after permission")
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          // `cd.exe` 带 `.exe` 后缀时应被视为外部命令，不应享受 shell builtin `cd` 的
-          // CWD 豁免。这里用裸命令（不带路径参数），避免 `external_directory` 抢先，
-          // 直接验证至少弹一次 `bash` 授权。
-          yield* fail({ command: "cd.exe", description: "cd.exe as external" }, capture(requests, err))
-          const bashReq = requests.find((r) => r.permission === "bash")
-          expect(bashReq).toBeDefined()
-        }),
-      )
-    }),
-  )
-
-  // 260730 Karina 回归测试：Windows PowerShell 5.1 的 Get-Content 默认按系统 ANSI 代码页
-  // 解码，中文 Windows 上读 UTF-8 文件直接读成乱码（"中文测试" → "涓枃娴嬭瘯"），
-  // 之后写回去就把原文毁了。shell.ts 里的 PS_READ_UTF8 把读侧默认编码钉成 UTF-8。
-  for (const item of ps) {
-    it.live(
-      `Get-Content 按 UTF-8 读中文文件而不是系统代码页 [${item.label}]`,
-      () =>
-        withShell(
-          item,
-          Effect.gen(function* () {
-            const tmp = yield* tmpdirScoped()
-            yield* runIn(
-              tmp,
-              Effect.gen(function* () {
-                const target = path.join(tmp, "chinese.txt")
-                yield* Effect.promise(() => fs.writeFile(target, "中文测试 UTF-8 内容\n", "utf8"))
-                const result = yield* run({
-                  command: `Get-Content '${target.replaceAll("'", "''")}'`,
-                  description: "Read a UTF-8 Chinese file",
-                })
-                expect(result.output).toContain("中文测试")
-                expect(result.output).not.toContain("�")
-              }),
-            )
-          }),
-        ),
-      // 这条要真的把 powershell.exe 拉起来，冷启动就要 5s 上下，默认超时不够
-      30_000,
-    )
+  // Only allowlisted Git subcommands skip destructive approval. Each command must reach its own prompt.
+  for (const [title, permission, commands] of [
+    [
+      "git 只读子命令不进 destructive 门",
+      "bash",
+      [
+        "git status",
+        "git log --oneline -5",
+        "git diff HEAD",
+        "git rev-parse HEAD",
+        "git branch",
+        "git branch --show-current",
+        "git fetch",
+      ],
+    ],
+    [
+      "git 写操作进 destructive 门",
+      "destructive",
+      [
+        "git commit -m x",
+        "git push",
+        "git push --force",
+        "git reset --hard HEAD~1",
+        "git clean -fd",
+        "git checkout -- .",
+        "git restore .",
+        "git rebase main",
+        "git branch -D feature",
+        "git tag v1",
+        "git stash drop",
+        "git -C /somewhere push",
+      ],
+    ],
+    [
+      "Windows 可执行后缀不绕过 destructive 门",
+      "destructive",
+      ["git.exe reset --hard HEAD~1", "taskkill.exe /F /IM python.exe"],
+    ],
+    // cd.exe is an external program even with no path argument.
+    ["Windows 可执行后缀的 cd 不被当 builtin 豁免", "bash", ["cd.exe"]],
+  ] as const) {
+    each(title, function* () {
+      for (const command of commands) {
+        const request = yield* inspect(command)
+        expect({ command, permission: request.permission }).toEqual({ command, permission })
+      }
+    })
   }
 
-  for (const item of ps) {
-    it.live(`uses PowerShell cmdlet prefixes for always-allow prompts [${item.label}]`, () =>
-      withShell(
-        item,
-        Effect.gen(function* () {
-          const tmp = yield* tmpdirScoped()
-          yield* runIn(
-            tmp,
-            Effect.gen(function* () {
-              const err = new Error("stop after permission")
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              expect(
-                yield* fail(
-                  { command: "Remove-Item -Recurse tmp", description: "Remove a temp directory" },
-                  capture(requests, err),
-                ),
-              ).toMatchObject({ message: err.message })
-              // 260728 Karina Remove-Item 属于破坏性命令，权限走的是 "destructive"（62f7c76 起）。
-              // 这个用例要验的是 always 模式取 cmdlet 前缀、不带开关，和标签本身无关。
-              const req = requests.find((r) => r.permission === "destructive")
-              expect(req?.always).toContain("Remove-Item *")
-              expect(req!.always).not.toContain("Remove-Item -Recurse *")
-            }),
-          )
-        }),
-      ),
-    )
-  }
-
-  each("asks for external_directory permission for wildcard external paths", () =>
-    runIn(
-      projectRoot,
-      Effect.gen(function* () {
-        const err = new Error("stop after permission")
-        const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-        const file = process.platform === "win32" ? `${process.env.WINDIR!.replaceAll("\\", "/")}/*` : "/etc/*"
-        const want = process.platform === "win32" ? glob(path.join(process.env.WINDIR!, "*")) : "/etc/*"
-        expect(
-          yield* fail({ command: `cat ${file}`, description: "Read wildcard path" }, capture(requests, err)),
-        ).toMatchObject({ message: err.message })
-        const extDirReq = requests.find((r) => r.permission === "external_directory")
-        expect(extDirReq?.patterns).toContain(want)
-      }),
-    ),
+  // PowerShell 5.1 defaults to the system code page. Launch the real shell to verify UTF-8 decoding.
+  powerShell(
+    "Get-Content 按 UTF-8 读中文文件而不是系统代码页",
+    function* () {
+      const tmp = (yield* TestInstance).directory
+      const target = path.join(tmp, "chinese.txt")
+      yield* Effect.promise(() => fs.writeFile(target, "中文测试 UTF-8 内容\n", "utf8"))
+      const result = yield* run({
+        command: `Get-Content '${target.replaceAll("'", "''")}'`,
+        description: "Read a UTF-8 Chinese file",
+      })
+      expect(result.output).toContain("中文测试")
+      expect(result.output).not.toContain("�")
+    },
+    30_000,
   )
+
+  powerShell("uses PowerShell cmdlet prefixes for always-allow prompts", function* () {
+    const request = yield* inspect("Remove-Item -Recurse tmp")
+    expect(request.permission).toBe("destructive")
+    expect(request.always).toContain("Remove-Item *")
+    expect(request.always).not.toContain("Remove-Item -Recurse *")
+  })
+
+  const external = Effect.fn("ShellToolTest.external")(function* (
+    command: string,
+    directory: string,
+    workdir?: string,
+  ) {
+    const request = yield* inspect(command, { workdir })
+    const pattern = glob(path.join(directory, "*"))
+    expect(request.permission).toBe("external_directory")
+    expect(request.patterns).toContain(pattern)
+    expect(request.always).toContain(pattern)
+  })
+
+  each("asks for external_directory permission for wildcard external paths", function* () {
+    const dir = process.platform === "win32" ? process.env.WINDIR! : "/etc"
+    yield* external(`cat ${dir.replaceAll("\\", "/")}/*`, dir)
+  })
 
   if (process.platform === "win32") {
+    const windows = process.env.WINDIR!
+    const ini = `${windows.replaceAll("\\", "/")}/win.ini`
+    const pattern = glob(path.join(windows, "*"))
+
     if (bash) {
-      it.live("asks for nested bash command permissions [bash]", () =>
-        withShell(
-          { label: "bash", shell: bash },
-          Effect.gen(function* () {
-            const outerTmp = yield* tmpdirScoped()
-            yield* Effect.promise(() => Bun.write(path.join(outerTmp, "outside.txt"), "x"))
-            yield* runIn(
-              projectRoot,
-              Effect.gen(function* () {
-                const file = path.join(outerTmp, "outside.txt").replaceAll("\\", "/")
-                const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-                yield* run(
-                  { command: `echo $(cat "${file}")`, description: "Read nested bash file" },
-                  capture(requests),
-                )
-                const extDirReq = requests.find((r) => r.permission === "external_directory")
-                const bashReq = requests.find((r) => r.permission === "bash")
-                expect(extDirReq?.patterns).toContain(glob(path.join(outerTmp, "*")))
-                expect(bashReq?.patterns).toContain(`cat "${file}"`)
-              }),
-            )
-          }),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for external_directory permission for PowerShell paths after switches [${item.label}]`, () =>
-        withShell(
-          item,
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const err = new Error("stop after permission")
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              expect(
-                yield* fail(
-                  {
-                    command: `Copy-Item -PassThru "${process.env.WINDIR!.replaceAll("\\", "/")}/win.ini" ./out`,
-                    description: "Copy Windows ini",
-                  },
-                  capture(requests, err),
-                ),
-              ).toMatchObject({ message: err.message })
-              const extDirReq = requests.find((r) => r.permission === "external_directory")
-              expect(extDirReq?.patterns).toContain(glob(path.join(process.env.WINDIR!, "*")))
-            }),
-          ),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for nested PowerShell command permissions [${item.label}]`, () =>
-        withShell(
-          item,
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              const file = `${process.env.WINDIR!.replaceAll("\\", "/")}/win.ini`
-              yield* run(
-                { command: `Write-Output $(Get-Content ${file})`, description: "Read nested PowerShell file" },
-                capture(requests),
-              )
-              const extDirReq = requests.find((r) => r.permission === "external_directory")
-              const bashReq = requests.find((r) => r.permission === "bash")
-              expect(extDirReq?.patterns).toContain(glob(path.join(process.env.WINDIR!, "*")))
-              expect(bashReq?.patterns).toContain(`Get-Content ${file}`)
-            }),
-          ),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for external_directory permission for drive-relative PowerShell paths [${item.label}]`, () =>
-        withShell(
-          item,
-          Effect.gen(function* () {
-            const tmp = yield* tmpdirScoped()
-            yield* runIn(
-              tmp,
-              Effect.gen(function* () {
-                const err = new Error("stop after permission")
-                const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-                expect(
-                  yield* fail(
-                    { command: 'Get-Content "C:../outside.txt"', description: "Read drive-relative file" },
-                    capture(requests, err),
-                  ),
-                ).toMatchObject({ message: err.message })
-                expect(requests[0]?.permission).toBe("external_directory")
-                if (requests[0]?.permission !== "external_directory") return
-                expect(requests[0].patterns).toContain(glob(path.join(path.dirname(tmp), "*")))
-              }),
-            )
-          }),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for external_directory permission for $HOME PowerShell paths [${item.label}]`, () =>
-        withShell(
-          item,
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const err = new Error("stop after permission")
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              expect(
-                yield* fail(
-                  { command: 'Get-Content "$HOME/.ssh/config"', description: "Read home config" },
-                  capture(requests, err),
-                ),
-              ).toMatchObject({ message: err.message })
-              expect(requests[0]?.permission).toBe("external_directory")
-              if (requests[0]?.permission !== "external_directory") return
-              expect(requests[0].patterns).toContain(glob(path.join(os.homedir(), ".ssh", "*")))
-            }),
-          ),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for external_directory permission for $PWD PowerShell paths [${item.label}]`, () =>
-        withShell(
-          item,
-          Effect.gen(function* () {
-            const tmp = yield* tmpdirScoped()
-            yield* runIn(
-              tmp,
-              Effect.gen(function* () {
-                const err = new Error("stop after permission")
-                const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-                expect(
-                  yield* fail(
-                    { command: 'Get-Content "$PWD/../outside.txt"', description: "Read pwd-relative file" },
-                    capture(requests, err),
-                  ),
-                ).toMatchObject({ message: err.message })
-                expect(requests[0]?.permission).toBe("external_directory")
-                if (requests[0]?.permission !== "external_directory") return
-                expect(requests[0].patterns).toContain(glob(path.join(path.dirname(tmp), "*")))
-              }),
-            )
-          }),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for external_directory permission for $PSHOME PowerShell paths [${item.label}]`, () =>
-        withShell(
-          item,
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const err = new Error("stop after permission")
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              expect(
-                yield* fail(
-                  { command: 'Get-Content "$PSHOME/outside.txt"', description: "Read pshome file" },
-                  capture(requests, err),
-                ),
-              ).toMatchObject({ message: err.message })
-              expect(requests[0]?.permission).toBe("external_directory")
-              if (requests[0]?.permission !== "external_directory") return
-              expect(requests[0].patterns).toContain(glob(path.join(path.dirname(item.shell), "*")))
-            }),
-          ),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for external_directory permission for missing PowerShell env paths [${item.label}]`, () =>
-        withShell(
-          item,
-          Effect.acquireUseRelease(
-            Effect.sync(() => {
-              const key = "REDCODE_TEST_MISSING"
-              const prev = process.env[key]
-              delete process.env[key]
-              return { key, prev }
-            }),
-            ({ key }) =>
-              runIn(
-                projectRoot,
-                Effect.gen(function* () {
-                  const err = new Error("stop after permission")
-                  const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-                  const root = path.parse(process.env.WINDIR!).root.replace(/[\\/]+$/, "")
-                  expect(
-                    yield* fail(
-                      {
-                        command: `Get-Content -Path "${root}$env:${key}\\Windows\\win.ini"`,
-                        description: "Read Windows ini with missing env",
-                      },
-                      capture(requests, err),
-                    ),
-                  ).toMatchObject({ message: err.message })
-                  const extDirReq = requests.find((r) => r.permission === "external_directory")
-                  expect(extDirReq?.patterns).toContain(glob(path.join(process.env.WINDIR!, "*")))
-                }),
-              ),
-            ({ key, prev }) =>
-              Effect.sync(() => {
-                if (prev === undefined) delete process.env[key]
-                else process.env[key] = prev
-              }),
-          ),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for external_directory permission for PowerShell env paths [${item.label}]`, () =>
-        withShell(
-          item,
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              yield* run(
-                { command: "Get-Content $env:WINDIR/win.ini", description: "Read Windows ini from env" },
-                capture(requests),
-              )
-              const extDirReq = requests.find((r) => r.permission === "external_directory")
-              expect(extDirReq?.patterns).toContain(
-                Filesystem.normalizePathPattern(path.join(process.env.WINDIR!, "*")),
-              )
-            }),
-          ),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for external_directory permission for PowerShell FileSystem paths [${item.label}]`, () =>
-        withShell(
-          item,
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const err = new Error("stop after permission")
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              expect(
-                yield* fail(
-                  {
-                    command: `Get-Content -Path FileSystem::${process.env.WINDIR!.replaceAll("\\", "/")}/win.ini`,
-                    description: "Read Windows ini from FileSystem provider",
-                  },
-                  capture(requests, err),
-                ),
-              ).toMatchObject({ message: err.message })
-              expect(requests[0]?.permission).toBe("external_directory")
-              if (requests[0]?.permission !== "external_directory") return
-              expect(requests[0].patterns).toContain(
-                Filesystem.normalizePathPattern(path.join(process.env.WINDIR!, "*")),
-              )
-            }),
-          ),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`asks for external_directory permission for braced PowerShell env paths [${item.label}]`, () =>
-        withShell(
-          item,
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const err = new Error("stop after permission")
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              expect(
-                yield* fail(
-                  { command: "Get-Content ${env:WINDIR}/win.ini", description: "Read Windows ini from braced env" },
-                  capture(requests, err),
-                ),
-              ).toMatchObject({ message: err.message })
-              expect(requests[0]?.permission).toBe("external_directory")
-              if (requests[0]?.permission !== "external_directory") return
-              expect(requests[0].patterns).toContain(
-                Filesystem.normalizePathPattern(path.join(process.env.WINDIR!, "*")),
-              )
-            }),
-          ),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`treats Set-Location like cd for permissions [${item.label}]`, () =>
-        withShell(
-          item,
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              yield* run({ command: "Set-Location C:/Windows", description: "Change location" }, capture(requests))
-              const extDirReq = requests.find((r) => r.permission === "external_directory")
-              const bashReq = requests.find((r) => r.permission === "bash")
-              expect(extDirReq?.patterns).toContain(
-                Filesystem.normalizePathPattern(path.join(process.env.WINDIR!, "*")),
-              )
-              expect(bashReq).toBeUndefined()
-            }),
-          ),
-        ),
-      )
-    }
-
-    for (const item of ps) {
-      it.live(`does not add nested PowerShell expressions to permission prompts [${item.label}]`, () =>
-        withShell(
-          item,
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              yield* run({ command: "Write-Output ('a' * 3)", description: "Write repeated text" }, capture(requests))
-              const bashReq = requests.find((r) => r.permission === "bash")
-              expect(bashReq).toBeDefined()
-              expect(bashReq!.patterns).not.toContain("a * 3")
-              expect(bashReq!.always).not.toContain("a *")
-            }),
-          ),
-        ),
-      )
-    }
-  }
-
-  if (process.platform === "win32" && cmdShell) {
-    it.live("asks for external_directory permission for cmd file commands [cmd]", () =>
-      withShell(
-        cmdShell,
-        runIn(
-          projectRoot,
-          Effect.gen(function* () {
-            const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-            yield* run(
-              {
-                command: `TYPE "${path.join(process.env.WINDIR!, "win.ini")}"`,
-                description: "Read Windows ini with cmd",
-              },
-              capture(requests),
-            )
-            const extDirReq = requests.find((r) => r.permission === "external_directory")
-            expect(extDirReq?.patterns).toContain(Filesystem.normalizePathPattern(path.join(process.env.WINDIR!, "*")))
-          }),
-        ),
-      ),
-    )
-  }
-
-  each("asks for external_directory permission when cd to parent", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const err = new Error("stop after permission")
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          expect(
-            yield* fail({ command: "cd ../", description: "Change to parent directory" }, capture(requests, err)),
-          ).toMatchObject({ message: err.message })
-          const extDirReq = requests.find((r) => r.permission === "external_directory")
-          expect(extDirReq).toBeDefined()
-        }),
-      )
-    }),
-  )
-
-  each("asks for external_directory permission when workdir is outside project", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const err = new Error("stop after permission")
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          expect(
-            yield* fail(
-              { command: "echo ok", workdir: os.tmpdir(), description: "Echo from temp dir" },
-              capture(requests, err),
-            ),
-          ).toMatchObject({ message: err.message })
-          const extDirReq = requests.find((r) => r.permission === "external_directory")
-          expect(extDirReq?.patterns).toContain(glob(path.join(os.tmpdir(), "*")))
-        }),
-      )
-    }),
-  )
-
-  if (process.platform === "win32") {
-    each("normalizes external_directory workdir variants on Windows", (item) =>
-      Effect.gen(function* () {
-        const err = new Error("stop after permission")
-        // 目标在工作树外；当前目录需隔离上层配置，避免个人 Shell 路由覆盖测试选项。
-        const outerTmp = yield* tmpdirScoped({ bare: true })
-        const tmp = yield* tmpdirScoped()
-        yield* runIn(
-          tmp,
-          Effect.gen(function* () {
-            const want = Filesystem.normalizePathPattern(path.join(outerTmp, "*"))
-
-            for (const dir of forms(outerTmp, item.shell)) {
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              expect(
-                yield* fail(
-                  { command: "echo ok", workdir: dir, description: "Echo from external dir" },
-                  capture(requests, err),
-                ),
-              ).toMatchObject({ message: err.message })
-
-              const extDirReq = requests.find((r) => r.permission === "external_directory")
-              expect({ dir, patterns: extDirReq?.patterns, always: extDirReq?.always }).toEqual({
-                dir, patterns: [want], always: [want],
-              })
-            }
-          }),
+      const gitBash = forShells([{ label: "bash", shell: bash }])
+      gitBash("asks for nested bash command permissions", function* () {
+        const outside = yield* tmpdirScoped()
+        const file = path.join(outside, "outside.txt").replaceAll("\\", "/")
+        yield* Effect.promise(() => Bun.write(file, "x"))
+        const requests = yield* permissions(`echo $(cat "${file}")`)
+        expect(requests.find((r) => r.permission === "external_directory")?.patterns).toContain(
+          glob(path.join(outside, "*")),
         )
-      }),
-    )
+        expect(requests.find((r) => r.permission === "bash")?.patterns).toContain(`cat "${file}"`)
+      })
 
-    if (bash) {
-      it.live("uses Git Bash /tmp semantics for external workdir", () =>
-        withShell(
-          { label: "bash", shell: bash },
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const err = new Error("stop after permission")
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              const want = glob(path.join(os.tmpdir(), "*"))
-              expect(
-                yield* fail(
-                  { command: "echo ok", workdir: "/tmp", description: "Echo from Git Bash tmp" },
-                  capture(requests, err),
-                ),
-              ).toMatchObject({ message: err.message })
-              expect(requests[0]).toMatchObject({ permission: "external_directory", patterns: [want], always: [want] })
-            }),
-          ),
-        ),
-      )
-
-      it.live("uses Git Bash /tmp semantics for external file paths", () =>
-        withShell(
-          { label: "bash", shell: bash },
-          runIn(
-            projectRoot,
-            Effect.gen(function* () {
-              const err = new Error("stop after permission")
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              const want = glob(path.join(os.tmpdir(), "*"))
-              expect(
-                yield* fail(
-                  { command: "cat /tmp/redcode-does-not-exist", description: "Read Git Bash tmp file" },
-                  capture(requests, err),
-                ),
-              ).toMatchObject({ message: err.message })
-              expect(requests[0]).toMatchObject({ permission: "external_directory", patterns: [want], always: [want] })
-            }),
-          ),
-        ),
-      )
+      for (const [subject, command, workdir] of [
+        ["workdir", "echo ok", "/tmp"],
+        ["file paths", "cat /tmp/redcode-does-not-exist", undefined],
+      ] as const) {
+        gitBash(`uses Git Bash /tmp semantics for external ${subject}`, function* () {
+          const want = glob(path.join(os.tmpdir(), "*"))
+          expect(yield* inspect(command, { workdir })).toMatchObject({
+            permission: "external_directory",
+            patterns: [want],
+            always: [want],
+          })
+        })
+      }
     }
+
+    for (const [title, command] of [
+      ["PowerShell paths after switches", `Copy-Item -PassThru "${ini}" ./out`],
+      ["PowerShell FileSystem paths", `Get-Content -Path FileSystem::${ini}`],
+      ["braced PowerShell env paths", "Get-Content ${env:WINDIR}/win.ini"],
+    ] as const) {
+      powerShell(`asks for external_directory permission for ${title}`, function* () {
+        yield* external(command, windows)
+      })
+    }
+
+    powerShell("asks for nested PowerShell command permissions", function* () {
+      const requests = yield* permissions(`Write-Output $(Get-Content ${ini})`)
+      expect(requests.find((r) => r.permission === "external_directory")?.patterns).toContain(pattern)
+      expect(requests.find((r) => r.permission === "bash")?.patterns).toContain(`Get-Content ${ini}`)
+    })
+
+    for (const [label, target] of [
+      ["drive-relative", "C:../outside.txt"],
+      ["$PWD", "$PWD/../outside.txt"],
+    ] as const) {
+      powerShell(`asks for external_directory permission for ${label} PowerShell paths`, function* () {
+        const { directory } = yield* TestInstance
+        yield* external(`Get-Content "${target}"`, path.dirname(directory))
+      })
+    }
+
+    powerShell("asks for external_directory permission for $HOME PowerShell paths", function* () {
+      yield* external('Get-Content "$HOME/.ssh/config"', path.join(os.homedir(), ".ssh"))
+    })
+
+    powerShell("asks for external_directory permission for $PSHOME PowerShell paths", function* (item) {
+      yield* external('Get-Content "$PSHOME/outside.txt"', path.dirname(item.shell))
+    })
+
+    powerShell("asks for external_directory permission for missing PowerShell env paths", function* () {
+      const key = "REDCODE_TEST_MISSING"
+      const previous = process.env[key]
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previous === undefined) delete process.env[key]
+          else process.env[key] = previous
+        }),
+      )
+      delete process.env[key]
+      const root = path.parse(windows).root.replace(/[\\/]+$/, "")
+      yield* external(`Get-Content -Path "${root}$env:${key}\\Windows\\win.ini"`, windows)
+    })
+
+    powerShell("asks for external_directory permission for PowerShell env paths", function* () {
+      const requests = yield* permissions("Get-Content $env:WINDIR/win.ini")
+      expect(requests.find((r) => r.permission === "external_directory")?.patterns).toContain(pattern)
+    })
+
+    powerShell("treats Set-Location like cd for permissions", function* () {
+      const requests = yield* permissions(`Set-Location "${windows}"`)
+      expect(requests.find((r) => r.permission === "external_directory")?.patterns).toContain(pattern)
+      expect(requests.some((r) => r.permission === "bash")).toBe(false)
+    })
+
+    powerShell("does not add nested PowerShell expressions to permission prompts", function* () {
+      const request = yield* inspect("Write-Output ('a' * 3)")
+      expect(request.permission).toBe("bash")
+      expect(request.patterns).not.toContain("a * 3")
+      expect(request.always).not.toContain("a *")
+    })
+
+    if (cmdShell) {
+      const cmd = forShells([cmdShell])
+      cmd("asks for external_directory permission for cmd file commands", function* () {
+        const requests = yield* permissions(`TYPE "${path.join(windows, "win.ini")}"`)
+        expect(requests.find((r) => r.permission === "external_directory")?.patterns).toContain(pattern)
+      })
+    }
+
+    each("normalizes external_directory workdir variants on Windows", function* (item) {
+      const outside = yield* tmpdirScoped({ bare: true })
+      const want = glob(path.join(outside, "*"))
+      for (const workdir of forms(outside, item.shell)) {
+        const request = yield* inspect("echo ok", { workdir })
+        expect({ workdir, ...request }).toMatchObject({
+          workdir,
+          permission: "external_directory",
+          patterns: [want],
+          always: [want],
+        })
+      }
+    })
   }
 
-  each("asks for external_directory permission when file arg is outside project", () =>
-    Effect.gen(function* () {
-      const outerTmp = yield* tmpdirScoped()
-      yield* Effect.promise(() => Bun.write(path.join(outerTmp, "outside.txt"), "x"))
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const err = new Error("stop after permission")
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          const filepath = path.join(outerTmp, "outside.txt")
-          expect(
-            yield* fail({ command: `cat ${filepath}`, description: "Read external file" }, capture(requests, err)),
-          ).toMatchObject({ message: err.message })
-          const extDirReq = requests.find((r) => r.permission === "external_directory")
-          const expected = glob(path.join(outerTmp, "*"))
-          expect(extDirReq?.patterns).toContain(expected)
-          expect(extDirReq!.always).toContain(expected)
-        }),
-      )
-    }),
-  )
+  each("asks for external_directory permission when cd to parent", function* () {
+    const { directory } = yield* TestInstance
+    yield* external("cd ../", path.dirname(directory))
+  })
 
-  each("does not ask for external_directory permission when rm inside project", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* Effect.promise(() => Bun.write(path.join(tmp, "tmpfile"), "x"))
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run(
-            { command: `rm -rf ${path.join(tmp, "nested")}`, description: "Remove nested dir" },
-            capture(requests),
-          )
-          const extDirReq = requests.find((r) => r.permission === "external_directory")
-          expect(extDirReq).toBeUndefined()
-        }),
-      )
-    }),
-  )
+  each("asks for external_directory permission when workdir is outside project", function* () {
+    yield* external("echo ok", os.tmpdir(), os.tmpdir())
+  })
 
-  each("includes always patterns for auto-approval", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run({ command: "git log --oneline -5", description: "Git log" }, capture(requests))
-          expect(requests.length).toBe(1)
-          expect(requests[0].always.length).toBeGreaterThan(0)
-          expect(requests[0].always.some((item) => item.endsWith("*"))).toBe(true)
-        }),
-      )
-    }),
-  )
+  each("asks for external_directory permission when file arg is outside project", function* () {
+    const outside = yield* tmpdirScoped()
+    const file = path.join(outside, "outside.txt")
+    yield* Effect.promise(() => Bun.write(file, "x"))
+    yield* external(`cat "${file}"`, outside)
+  })
 
-  each("does not ask for bash permission when command is cd only", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run({ command: "cd .", description: "Stay in current directory" }, capture(requests))
-          const bashReq = requests.find((r) => r.permission === "bash")
-          expect(bashReq).toBeUndefined()
-        }),
-      )
-    }),
-  )
+  each("does not ask for external_directory permission when rm inside project", function* () {
+    const { directory } = yield* TestInstance
+    const request = yield* inspect(`rm -rf "${path.join(directory, "nested")}"`)
+    expect(request.permission).toBe("destructive")
+  })
 
-  each("matches redirects in permission pattern", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const err = new Error("stop after permission")
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          expect(
-            yield* fail(
-              { command: "echo test > output.txt", description: "Redirect test output" },
-              capture(requests, err),
-            ),
-          ).toMatchObject({ message: err.message })
-          const bashReq = requests.find((r) => r.permission === "bash")
-          expect(bashReq?.patterns).toContain("echo test > output.txt")
-        }),
-      )
-    }),
-  )
+  each("includes always patterns for auto-approval", function* () {
+    const requests = yield* permissions("git log --oneline -5")
+    expect(requests).toHaveLength(1)
+    expect(requests[0].always).toContain("git log *")
+  })
 
-  each("always pattern has space before wildcard to not include different commands", () =>
-    Effect.gen(function* () {
-      const tmp = yield* tmpdirScoped()
-      yield* runIn(
-        tmp,
-        Effect.gen(function* () {
-          const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-          yield* run({ command: "ls -la", description: "List" }, capture(requests))
-          const bashReq = requests.find((r) => r.permission === "bash")
-          expect(bashReq?.always[0]).toBe("ls *")
-        }),
-      )
-    }),
-  )
+  each("does not ask for bash permission when command is cd only", function* () {
+    expect(yield* permissions("cd .")).toEqual([])
+  })
+
+  each("matches redirects in permission pattern", function* () {
+    const command = "echo test > output.txt"
+    const request = yield* inspect(command)
+    expect(request.permission).toBe("bash")
+    expect(request.patterns).toContain(command)
+  })
+
+  each("always pattern has space before wildcard to not include different commands", function* () {
+    const request = yield* inspect("ls -la")
+    expect(request.permission).toBe("bash")
+    expect(request.always[0]).toBe("ls *")
+  })
 })
 
 describe("tool.shell foreground waits", () => {
-  for (const item of shells) {
-    if (!Shell.ps(item.shell) && !Shell.posix(item.shell)) continue
+  const supported = forShells(shells.filter((item) => Shell.ps(item.shell) || Shell.posix(item.shell)))
+  supported("rejects a long foreground wait before permission", function* (item) {
     const cases = Shell.ps(item.shell)
       ? ["Start-Sleep -Seconds 25; echo done", "start-sleep -MILLISECONDS 25000", "sleep 25"]
       : ["sleep 25", "sleep 25.5 && echo done"]
@@ -1281,38 +752,9 @@ describe("tool.shell foreground waits", () => {
       ? ["Start-Sleep -Seconds 24", "Start-Sleep -Milliseconds 24999", "echo 'Start-Sleep 25'"]
       : ["sleep 24", "sleep 25 &", "echo 'sleep 25'"]
 
-    it.live(`rejects a long foreground wait before permission [${item.label}]`, () =>
-      withShell(
-        item,
-        Effect.gen(function* () {
-          const tmp = yield* tmpdirScoped()
-          yield* runIn(
-            tmp,
-            Effect.gen(function* () {
-              const requests: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
-              const stop = new Error("stop after permission")
-              for (const command of cases) {
-                const error = yield* fail(
-                  { command, description: "Wait before checking the result", timeout: 500 },
-                  capture(requests, stop),
-                )
-                expect(error.message).toContain("Foreground sleep of 25 seconds or more")
-              }
-              expect(requests).toHaveLength(0)
-
-              for (const command of allowed) {
-                const error = yield* fail(
-                  { command, description: "Run an allowed shell command", timeout: 500 },
-                  capture(requests, stop),
-                )
-                expect(error.message).toBe(stop.message)
-              }
-            }),
-          )
-        }),
-      ),
-    )
-  }
+    for (const command of cases) yield* blockedBeforePrompt(command, "Foreground sleep of 25 seconds or more")
+    for (const command of allowed) yield* inspect(command, { timeout: 500 })
+  })
 })
 
 describe("tool.shell abort", () => {

@@ -5,161 +5,75 @@ import { Filesystem } from "@/util/filesystem"
 import { tmpdir } from "../fixture/fixture"
 
 describe("filesystem", () => {
-  describe("exists()", () => {
-    test("returns true for existing file", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "test.txt")
-      await fs.writeFile(filepath, "content", "utf-8")
+  test("file metadata distinguishes files, directories and missing paths", async () => {
+    await using tmp = await tmpdir()
+    const file = path.join(tmp.path, "test.txt")
+    const missing = path.join(tmp.path, "missing")
+    const content = "Hello 世界"
+    await fs.writeFile(file, content)
 
-      expect(await Filesystem.exists(filepath)).toBe(true)
-    })
-
-    test("returns false for non-existent file", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "does-not-exist.txt")
-
-      expect(await Filesystem.exists(filepath)).toBe(false)
-    })
-
-    test("returns true for existing directory", async () => {
-      await using tmp = await tmpdir()
-      const dirpath = path.join(tmp.path, "subdir")
-      await fs.mkdir(dirpath)
-
-      expect(await Filesystem.exists(dirpath)).toBe(true)
-    })
-  })
-
-  describe("isDir()", () => {
-    test("returns true for directory", async () => {
-      await using tmp = await tmpdir()
-      const dirpath = path.join(tmp.path, "testdir")
-      await fs.mkdir(dirpath)
-
-      expect(await Filesystem.isDir(dirpath)).toBe(true)
-    })
-
-    test("returns false for file", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "test.txt")
-      await fs.writeFile(filepath, "content", "utf-8")
-
-      expect(await Filesystem.isDir(filepath)).toBe(false)
-    })
-
-    test("returns false for non-existent path", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "does-not-exist")
-
-      expect(await Filesystem.isDir(filepath)).toBe(false)
-    })
-  })
-
-  describe("size()", () => {
-    test("returns file size", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "test.txt")
-      const content = "Hello, World!"
-      await fs.writeFile(filepath, content, "utf-8")
-
-      expect(await Filesystem.size(filepath)).toBe(content.length)
-    })
-
-    test("returns 0 for non-existent file", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "does-not-exist.txt")
-
-      expect(await Filesystem.size(filepath)).toBe(0)
-    })
-
+    expect(await Filesystem.exists(tmp.path)).toBe(true)
+    expect(await Filesystem.isDir(tmp.path)).toBe(true)
+    expect(await Filesystem.exists(file)).toBe(true)
+    expect(await Filesystem.isDir(file)).toBe(false)
+    expect(await Filesystem.exists(missing)).toBe(false)
+    expect(await Filesystem.isDir(missing)).toBe(false)
+    expect(await Filesystem.size(file)).toBe(Buffer.byteLength(content))
+    expect(await Filesystem.size(missing)).toBe(0)
   })
 
   describe("findUp()", () => {
-    test("keeps previous nearest-first behavior for single target", async () => {
+    test("searches nearest first, including the stop directory", async () => {
       await using tmp = await tmpdir()
       const parent = path.join(tmp.path, "parent")
       const child = path.join(parent, "child")
       await fs.mkdir(child, { recursive: true })
-      await fs.writeFile(path.join(tmp.path, "marker"), "root", "utf-8")
-      await fs.writeFile(path.join(parent, "marker"), "parent", "utf-8")
+      const rootMarker = path.join(tmp.path, "marker")
+      const parentMarker = path.join(parent, "marker")
+      await fs.writeFile(rootMarker, "root")
+      await fs.writeFile(parentMarker, "parent")
 
-      const result = await Filesystem.findUp("marker", child, tmp.path)
-
-      expect(result).toEqual([path.join(parent, "marker"), path.join(tmp.path, "marker")])
+      expect(await Filesystem.findUp("marker", child, tmp.path)).toEqual([parentMarker, rootMarker])
+      expect(await Filesystem.findUp("marker", child, parent)).toEqual([parentMarker])
     })
 
-    test("respects stop boundary", async () => {
+    test("rootFirst reverses directories without reversing the target order", async () => {
       await using tmp = await tmpdir()
       const parent = path.join(tmp.path, "parent")
       const child = path.join(parent, "child")
       await fs.mkdir(child, { recursive: true })
-      await fs.writeFile(path.join(tmp.path, "marker"), "root", "utf-8")
-      await fs.writeFile(path.join(parent, "marker"), "parent", "utf-8")
+      const names = ["redcode.json", "redcode.jsonc"]
+      const rootFiles = names.map((name) => path.join(tmp.path, name))
+      const parentFiles = names.map((name) => path.join(parent, name))
+      for (const file of [...rootFiles, parentFiles[1]]) await fs.writeFile(file, "{}")
 
-      const result = await Filesystem.findUp("marker", child, parent)
+      expect(await Filesystem.findUp(names, child, tmp.path)).toEqual([parentFiles[1], ...rootFiles])
 
-      expect(result).toEqual([path.join(parent, "marker")])
-    })
-
-    test("supports multiple targets with nearest-first default ordering", async () => {
-      await using tmp = await tmpdir()
-      const parent = path.join(tmp.path, "parent")
-      const child = path.join(parent, "child")
-      await fs.mkdir(child, { recursive: true })
-
-      await fs.writeFile(path.join(parent, "cfg.jsonc"), "{}", "utf-8")
-      await fs.writeFile(path.join(tmp.path, "cfg.json"), "{}", "utf-8")
-      await fs.writeFile(path.join(tmp.path, "cfg.jsonc"), "{}", "utf-8")
-
-      const result = await Filesystem.findUp(["cfg.json", "cfg.jsonc"], child, tmp.path)
-
-      expect(result).toEqual([
-        path.join(parent, "cfg.jsonc"),
-        path.join(tmp.path, "cfg.json"),
-        path.join(tmp.path, "cfg.jsonc"),
-      ])
-    })
-
-    test("rootFirst preserves json then jsonc order per directory", async () => {
-      await using tmp = await tmpdir()
-      const project = path.join(tmp.path, "project")
-      const nested = path.join(project, "nested")
-      await fs.mkdir(nested, { recursive: true })
-
-      await fs.writeFile(path.join(tmp.path, "redcode.json"), "{}", "utf-8")
-      await fs.writeFile(path.join(tmp.path, "redcode.jsonc"), "{}", "utf-8")
-      await fs.writeFile(path.join(project, "redcode.json"), "{}", "utf-8")
-      await fs.writeFile(path.join(project, "redcode.jsonc"), "{}", "utf-8")
-
-      const result = await Filesystem.findUp(["redcode.json", "redcode.jsonc"], nested, tmp.path, {
-        rootFirst: true,
-      })
-
-      expect(result).toEqual([
-        path.join(tmp.path, "redcode.json"),
-        path.join(tmp.path, "redcode.jsonc"),
-        path.join(project, "redcode.json"),
-        path.join(project, "redcode.jsonc"),
+      await fs.writeFile(parentFiles[0], "{}")
+      expect(await Filesystem.findUp(names, child, tmp.path, { rootFirst: true })).toEqual([
+        ...rootFiles,
+        ...parentFiles,
       ])
     })
   })
 
-  describe("readText()", () => {
-    test("throws for non-existent file", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "does-not-exist.txt")
+  test("readers report ENOENT for a missing file", async () => {
+    await using tmp = await tmpdir()
+    const missing = path.join(tmp.path, "missing")
+    for (const read of [Filesystem.readText, Filesystem.readJson, Filesystem.readBytes]) {
+      await expect(read(missing), read.name).rejects.toMatchObject({ code: "ENOENT" })
+    }
+  })
 
-      await expect(Filesystem.readText(filepath)).rejects.toThrow()
-    })
-
-    test("reads UTF-8 content correctly", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "unicode.txt")
-      const content = "Hello 世界 🌍"
-      await fs.writeFile(filepath, content, "utf-8")
-
-      expect(await Filesystem.readText(filepath)).toBe(content)
-    })
+  test("readText and readBytes preserve UTF-8 content", async () => {
+    await using tmp = await tmpdir()
+    const filepath = path.join(tmp.path, "unicode.txt")
+    const content = "Hello 世界 🌍"
+    await fs.writeFile(filepath, content)
+    expect(await Filesystem.readText(filepath)).toBe(content)
+    const bytes = await Filesystem.readBytes(filepath)
+    expect(bytes).toBeInstanceOf(Buffer)
+    expect(bytes).toEqual(Buffer.from(content))
   })
 
   describe("readJson()", () => {
@@ -179,34 +93,6 @@ describe("filesystem", () => {
       await fs.writeFile(filepath, "{ invalid json", "utf-8")
 
       await expect(Filesystem.readJson(filepath)).rejects.toThrow()
-    })
-
-    test("throws for non-existent file", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "does-not-exist.json")
-
-      await expect(Filesystem.readJson(filepath)).rejects.toThrow()
-    })
-
-  })
-
-  describe("readBytes()", () => {
-    test("reads file as buffer", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "test.txt")
-      const content = "Hello, World!"
-      await fs.writeFile(filepath, content, "utf-8")
-
-      const buffer = await Filesystem.readBytes(filepath)
-      expect(buffer).toBeInstanceOf(Buffer)
-      expect(buffer.toString("utf-8")).toBe(content)
-    })
-
-    test("throws for non-existent file", async () => {
-      await using tmp = await tmpdir()
-      const filepath = path.join(tmp.path, "does-not-exist.bin")
-
-      await expect(Filesystem.readBytes(filepath)).rejects.toThrow()
     })
   })
 
@@ -291,41 +177,21 @@ describe("filesystem", () => {
     test("returns default for unknown extension", async () => {
       expect(await Filesystem.mimeType("test.unknown")).toBe("application/octet-stream")
     })
-
   })
 
-  describe("windowsPath()", () => {
-    test("converts Git Bash paths", () => {
-      if (process.platform === "win32") {
-        expect(Filesystem.windowsPath("/c/Users/test")).toBe("C:/Users/test")
-        expect(Filesystem.windowsPath("/d/dev/project")).toBe("D:/dev/project")
-      } else {
-        expect(Filesystem.windowsPath("/c/Users/test")).toBe("/c/Users/test")
-      }
-    })
-
-    test("converts Cygwin paths", () => {
-      if (process.platform === "win32") {
-        expect(Filesystem.windowsPath("/cygdrive/c/Users/test")).toBe("C:/Users/test")
-        expect(Filesystem.windowsPath("/cygdrive/x/dev/project")).toBe("X:/dev/project")
-      } else {
-        expect(Filesystem.windowsPath("/cygdrive/c/Users/test")).toBe("/cygdrive/c/Users/test")
-      }
-    })
-
-    test("converts WSL paths", () => {
-      if (process.platform === "win32") {
-        expect(Filesystem.windowsPath("/mnt/c/Users/test")).toBe("C:/Users/test")
-        expect(Filesystem.windowsPath("/mnt/z/dev/project")).toBe("Z:/dev/project")
-      } else {
-        expect(Filesystem.windowsPath("/mnt/c/Users/test")).toBe("/mnt/c/Users/test")
-      }
-    })
-
-    test("ignores normal Windows paths", () => {
-      expect(Filesystem.windowsPath("C:/Users/test")).toBe("C:/Users/test")
-      expect(Filesystem.windowsPath("D:\\dev\\project")).toBe("D:\\dev\\project")
-    })
+  test("windowsPath converts shell drive paths only on Windows", () => {
+    for (const [input, windows] of [
+      ["/c/Users/test", "C:/Users/test"],
+      ["/d/dev/project", "D:/dev/project"],
+      ["/cygdrive/c/Users/test", "C:/Users/test"],
+      ["/cygdrive/x/dev/project", "X:/dev/project"],
+      ["/mnt/c/Users/test", "C:/Users/test"],
+      ["/mnt/z/dev/project", "Z:/dev/project"],
+    ]) {
+      expect(Filesystem.windowsPath(input), input).toBe(process.platform === "win32" ? windows : input)
+    }
+    expect(Filesystem.windowsPath("C:/Users/test")).toBe("C:/Users/test")
+    expect(Filesystem.windowsPath("D:\\dev\\project")).toBe("D:\\dev\\project")
   })
 
   describe("writeStream()", () => {
@@ -380,57 +246,16 @@ describe("filesystem", () => {
   })
 
   describe("resolve()", () => {
-    test.skipIf(process.platform !== "win32")("resolves slash-prefixed drive paths on Windows", async () => {
-      await using tmp = await tmpdir()
-      const forward = tmp.path.replaceAll("\\", "/")
-      expect(Filesystem.resolve(`/${forward}`)).toBe(Filesystem.normalizePath(tmp.path))
-    })
-
-    test.skipIf(process.platform !== "win32")("resolves slash-prefixed drive roots on Windows", async () => {
-      await using tmp = await tmpdir()
-      const drive = tmp.path[0].toUpperCase()
-      expect(Filesystem.resolve(`/${drive}:`)).toBe(Filesystem.resolve(`${drive}:/`))
-    })
-
-    test.skipIf(process.platform !== "win32")("resolves Git Bash and MSYS2 paths on Windows", async () => {
-      // Git Bash and MSYS2 both use /<drive>/... paths on Windows.
+    test.skipIf(process.platform !== "win32")("resolves Windows shell paths and bare drive roots", async () => {
       await using tmp = await tmpdir()
       const drive = tmp.path[0].toLowerCase()
       const rest = tmp.path.slice(2).replaceAll("\\", "/")
-      expect(Filesystem.resolve(`/${drive}${rest}`)).toBe(Filesystem.normalizePath(tmp.path))
-    })
-
-    test.skipIf(process.platform !== "win32")("resolves Git Bash and MSYS2 drive roots on Windows", async () => {
-      // Git Bash and MSYS2 both use /<drive> paths on Windows.
-      await using tmp = await tmpdir()
-      const drive = tmp.path[0].toLowerCase()
-      expect(Filesystem.resolve(`/${drive}`)).toBe(Filesystem.resolve(`${drive.toUpperCase()}:/`))
-    })
-
-    test.skipIf(process.platform !== "win32")("resolves Cygwin paths on Windows", async () => {
-      await using tmp = await tmpdir()
-      const drive = tmp.path[0].toLowerCase()
-      const rest = tmp.path.slice(2).replaceAll("\\", "/")
-      expect(Filesystem.resolve(`/cygdrive/${drive}${rest}`)).toBe(Filesystem.normalizePath(tmp.path))
-    })
-
-    test.skipIf(process.platform !== "win32")("resolves Cygwin drive roots on Windows", async () => {
-      await using tmp = await tmpdir()
-      const drive = tmp.path[0].toLowerCase()
-      expect(Filesystem.resolve(`/cygdrive/${drive}`)).toBe(Filesystem.resolve(`${drive.toUpperCase()}:/`))
-    })
-
-    test.skipIf(process.platform !== "win32")("resolves WSL mount paths on Windows", async () => {
-      await using tmp = await tmpdir()
-      const drive = tmp.path[0].toLowerCase()
-      const rest = tmp.path.slice(2).replaceAll("\\", "/")
-      expect(Filesystem.resolve(`/mnt/${drive}${rest}`)).toBe(Filesystem.normalizePath(tmp.path))
-    })
-
-    test.skipIf(process.platform !== "win32")("resolves WSL mount roots on Windows", async () => {
-      await using tmp = await tmpdir()
-      const drive = tmp.path[0].toLowerCase()
-      expect(Filesystem.resolve(`/mnt/${drive}`)).toBe(Filesystem.resolve(`${drive.toUpperCase()}:/`))
+      const directory = Filesystem.normalizePath(tmp.path)
+      const root = Filesystem.resolve(`${drive.toUpperCase()}:/`)
+      for (const prefix of [`/${tmp.path.slice(0, 2)}`, `/${drive}`, `/cygdrive/${drive}`, `/mnt/${drive}`]) {
+        expect(Filesystem.resolve(prefix + rest), prefix + rest).toBe(directory)
+        expect(Filesystem.resolve(prefix), prefix).toBe(root)
+      }
     })
 
     test("resolves symlinked directory to canonical path", async () => {
@@ -458,19 +283,22 @@ describe("filesystem", () => {
     })
 
     // Windows: chmod(0o000) is a no-op, so EACCES cannot be triggered
-    test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("throws EACCES on permission-denied symlink target", async () => {
-      await using tmp = await tmpdir()
-      const dir = path.join(tmp.path, "restricted")
-      await fs.mkdir(dir)
-      const link = path.join(tmp.path, "link")
-      await fs.symlink(dir, link)
-      await fs.chmod(dir, 0o000)
-      try {
-        expect(() => Filesystem.resolve(path.join(link, "child"))).toThrow()
-      } finally {
-        await fs.chmod(dir, 0o755)
-      }
-    })
+    test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "throws EACCES on permission-denied symlink target",
+      async () => {
+        await using tmp = await tmpdir()
+        const dir = path.join(tmp.path, "restricted")
+        await fs.mkdir(dir)
+        const link = path.join(tmp.path, "link")
+        await fs.symlink(dir, link)
+        await fs.chmod(dir, 0o000)
+        try {
+          expect(() => Filesystem.resolve(path.join(link, "child"))).toThrow()
+        } finally {
+          await fs.chmod(dir, 0o755)
+        }
+      },
+    )
 
     // Windows: traversing through a file throws ENOENT (not ENOTDIR),
     // which resolve() catches as a fallback instead of rethrowing

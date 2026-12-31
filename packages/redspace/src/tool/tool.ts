@@ -86,6 +86,7 @@ export type Context<M extends Metadata = Metadata> = {
   callID?: string
   extra?: { [key: string]: unknown }
   messages: MessageV2.WithParts[]
+  hasToolOutput?(part: MessageV2.ToolPart): boolean
   metadata(input: { title?: string; metadata?: M }): Effect.Effect<void>
   trackBackgroundShell?(receipt: Promise<BackgroundShellReceipt>): void
   ask(input: Omit<Permission.Request, "id" | "sessionID" | "tool">): Effect.Effect<void>

@@ -1,11 +1,14 @@
 /** @jsxImportSource @opentui/solid */
 import { testRender } from "@opentui/solid"
 import { onMount } from "solid-js"
+import { Global } from "@redcode-ai/core/global"
+import { tmpdir } from "../../../fixture/fixture"
+import { withTimeout } from "@/util/timeout"
 import { ArgsProvider } from "../../../../src/cli/cmd/tui/context/args"
 import { ExitProvider } from "../../../../src/cli/cmd/tui/context/exit"
 import { KVProvider, useKV } from "../../../../src/cli/cmd/tui/context/kv"
 import { ProjectProvider, useProject } from "../../../../src/cli/cmd/tui/context/project"
-import { SDKProvider, type EventSource } from "../../../../src/cli/cmd/tui/context/sdk"
+import { SDKProvider, useSDK, type EventSource } from "../../../../src/cli/cmd/tui/context/sdk"
 import { SyncProvider, useSync } from "../../../../src/cli/cmd/tui/context/sync"
 import type { GlobalEvent } from "@redcode-ai/sdk/v2"
 
@@ -71,6 +74,9 @@ export function createFetch(override?: FetchHandler) {
       case "/experimental/workspace/status":
       case "/formatter":
       case "/lsp":
+      case "/permission":
+      case "/question":
+      case "/provider/quota":
         return json([])
       case "/config":
       case "/experimental/resource":
@@ -102,65 +108,86 @@ export function createFetch(override?: FetchHandler) {
 
 type Ctx = { kv: ReturnType<typeof useKV>; project: ReturnType<typeof useProject>; sync: ReturnType<typeof useSync> }
 
-export async function mount(
-  override?: FetchHandler,
-  hooks?: { afterReady?: (ctx: { emit: (event: GlobalEvent) => void }) => void },
-  // 261113 Red 悬挂类用例要在 complete 之前拿到句柄（断言 first screen / 部分状态），
-  // 默认仍等 complete，保持既有用例行为。
-  options?: { waitFor?: "complete" | "partial" | "none" },
-) {
+export async function mount(override?: FetchHandler, options?: { waitFor?: "complete" | "partial" | "none" }) {
+  // Keep cleanup local even if rendering or waiting for bootstrap fails.
+  await using resources = new AsyncDisposableStack()
+  const tmp = resources.use(await tmpdir())
+  const previous = Global.Path.state
+  resources.defer(() => {
+    Global.Path.state = previous
+  })
+  Global.Path.state = tmp.path
+  await Bun.write(`${tmp.path}/kv.json`, "{}")
+
   const calls = createFetch(override)
   const events = createEventSource()
+  let sdk!: ReturnType<typeof useSDK>
   let sync!: ReturnType<typeof useSync>
   let project!: ReturnType<typeof useProject>
   let kv!: ReturnType<typeof useKV>
-  let done!: () => void
-  const ready = new Promise<void>((resolve) => {
-    done = resolve
-  })
+  const ready = Promise.withResolvers<void>()
 
   function Probe() {
+    sdk = useSDK()
     const ctx: Ctx = { kv: useKV(), project: useProject(), sync: useSync() }
     onMount(() => {
       sync = ctx.sync
       project = ctx.project
       kv = ctx.kv
-      done()
+      ready.resolve()
     })
     return <box />
   }
 
   const fastBoot = process.env.REDCODE_FAST_BOOT
   if (options?.waitFor === "none") process.env.REDCODE_FAST_BOOT = "1"
-  const app = await (async () => {
-    try {
-      const rendered = await testRender(() => (
-        <ArgsProvider>
-          <ExitProvider>
-            <KVProvider>
-              <SDKProvider url="http://test" directory={directory} fetch={calls.fetch} events={events.source}>
-                <ProjectProvider>
-                  <SyncProvider>
-                    <Probe />
-                  </SyncProvider>
-                </ProjectProvider>
-              </SDKProvider>
-            </KVProvider>
-          </ExitProvider>
-        </ArgsProvider>
-      ))
-      await ready
-      return rendered
-    } finally {
-      if (fastBoot === undefined) delete process.env.REDCODE_FAST_BOOT
-      else process.env.REDCODE_FAST_BOOT = fastBoot
-    }
-  })()
-  // 261114 Red 竞态用例需要在 bootstrap 可选阶段进行中拿到 emit；此时 Probe 已挂载、
-  // bootstrap 刚要启动，事件还没开始飞。
-  if (hooks?.afterReady) hooks.afterReady({ emit: events.emit })
+  try {
+    const rendered = await testRender(() => (
+      <ArgsProvider>
+        <ExitProvider>
+          <KVProvider>
+            <SDKProvider url="http://test" directory={directory} fetch={calls.fetch} events={events.source}>
+              <ProjectProvider>
+                <SyncProvider>
+                  <Probe />
+                </SyncProvider>
+              </ProjectProvider>
+            </SDKProvider>
+          </KVProvider>
+        </ExitProvider>
+      </ArgsProvider>
+    ))
+    resources.defer(() => rendered.renderer.destroy())
+    await withTimeout(ready.promise, 2000, "sync provider did not mount")
+  } finally {
+    if (fastBoot === undefined) delete process.env.REDCODE_FAST_BOOT
+    else process.env.REDCODE_FAST_BOOT = fastBoot
+  }
+
   const waitFor = options?.waitFor ?? "complete"
   if (waitFor !== "none")
     await wait(() => (waitFor === "complete" ? sync.status === "complete" : sync.status !== "loading"))
-  return { app, emit: events.emit, kv, project, sync, session: calls.session, urls: calls.urls }
+
+  // Events can be batched. Let tests observe a rejected event after the SDK dispatched it.
+  async function emit(event: GlobalEvent) {
+    const delivered = Promise.withResolvers<void>()
+    using listener = {
+      [Symbol.dispose]: sdk.event.on("event", (e) => {
+        if (e === event) delivered.resolve()
+      }),
+    }
+    events.emit(event)
+    await withTimeout(delivered.promise, 2000, "SDK did not dispatch the event")
+  }
+
+  const cleanup = resources.move()
+  return {
+    emit,
+    kv,
+    project,
+    sync,
+    session: calls.session,
+    urls: calls.urls,
+    [Symbol.asyncDispose]: () => cleanup.disposeAsync(),
+  }
 }

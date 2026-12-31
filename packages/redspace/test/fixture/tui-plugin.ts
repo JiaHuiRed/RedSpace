@@ -1,3 +1,7 @@
+import { spyOn } from "bun:test"
+import path from "path"
+import type { ConfigPlugin } from "@/config/plugin"
+import { TuiConfig } from "../../src/cli/cmd/tui/config/tui"
 import { createOpencodeClient } from "@redcode-ai/sdk/v2"
 import { RGBA, type CliRenderer } from "@opentui/core"
 import type { HostPluginApi } from "../../src/cli/cmd/tui/plugin/slots"
@@ -356,4 +360,32 @@ export function createTuiPluginApi(opts: Opts = {}): HostPluginApi {
       },
     },
   }
+}
+
+export async function startTuiPlugins(
+  directory: string,
+  plugins: ConfigPlugin.Spec[] | TuiConfig.Resolved,
+  { disposeTimeoutMs, ...api }: Opts & { disposeTimeoutMs?: number } = {},
+) {
+  const { TuiPluginRuntime } = await import("../../src/cli/cmd/tui/plugin/runtime")
+  const config = Array.isArray(plugins)
+    ? createTuiResolvedConfig({
+        plugin: plugins,
+        plugin_origins: plugins.map((spec) => ({ spec, scope: "local", source: path.join(directory, "tui.json") })),
+      })
+    : plugins
+  await using resources = new AsyncDisposableStack()
+  const wait = resources.use(spyOn(TuiConfig, "waitForDependencies").mockResolvedValue())
+  const previous = process.env.REDCODE_PLUGIN_META_FILE
+  const meta = path.join(directory, "plugin-meta.json")
+  process.env.REDCODE_PLUGIN_META_FILE = meta
+  resources.defer(() => {
+    if (previous === undefined) delete process.env.REDCODE_PLUGIN_META_FILE
+    else process.env.REDCODE_PLUGIN_META_FILE = previous
+  })
+  resources.defer(() => TuiPluginRuntime.dispose())
+  await TuiPluginRuntime.init({ directory, config, api: createTuiPluginApi(api), disposeTimeoutMs })
+
+  const cleanup = resources.move()
+  return { config, wait, meta, [Symbol.asyncDispose]: () => cleanup.disposeAsync() }
 }

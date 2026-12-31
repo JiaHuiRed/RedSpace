@@ -791,6 +791,7 @@ export const ShellTool = Tool.define(
         trunc,
         (output) => ctx.metadata({ metadata: { output, description: input.description } }),
         input.command,
+        ctx.extra?.programmatic ? "program" : "model",
       )
       yield* ctx.metadata({
         metadata: {

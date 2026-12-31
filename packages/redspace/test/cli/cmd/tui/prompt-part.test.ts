@@ -1,47 +1,16 @@
-import { describe, expect, test } from "bun:test"
-import type { PromptInfo } from "../../../../src/cli/cmd/tui/component/prompt/history"
+import { expect, test } from "bun:test"
 import { assign, strip } from "../../../../src/cli/cmd/tui/component/prompt/part"
 
-describe("prompt part", () => {
-  test("strip removes persisted ids from reused file parts", () => {
-    const part = {
-      id: "prt_old",
-      sessionID: "ses_old",
-      messageID: "msg_old",
-      type: "file" as const,
-      mime: "image/png",
-      filename: "tiny.png",
-      url: "data:image/png;base64,abc",
-    }
+const file = { type: "file", mime: "image/png", filename: "tiny.png", url: "data:image/png;base64,abc" } as const
+const ids = { id: "prt_old", sessionID: "ses_old", messageID: "msg_old" }
 
-    expect(strip(part)).toEqual({
-      type: "file",
-      mime: "image/png",
-      filename: "tiny.png",
-      url: "data:image/png;base64,abc",
-    })
-  })
+test("strip removes persisted ids from reused file parts", () => {
+  expect(strip({ ...file, ...ids })).toEqual(file)
+})
 
-  test("assign overwrites stale runtime ids", () => {
-    const part = {
-      id: "prt_old",
-      sessionID: "ses_old",
-      messageID: "msg_old",
-      type: "file" as const,
-      mime: "image/png",
-      filename: "tiny.png",
-      url: "data:image/png;base64,abc",
-    } as PromptInfo["parts"][number]
-
-    const next = assign(part)
-
-    expect(next.id).not.toBe("prt_old")
-    expect(next.id.startsWith("prt_")).toBe(true)
-    expect(next).toMatchObject({
-      type: "file",
-      mime: "image/png",
-      filename: "tiny.png",
-      url: "data:image/png;base64,abc",
-    })
-  })
+test("assign replaces the stale part id and keeps the attachment", () => {
+  const next = assign({ ...file, ...ids })
+  expect(next.id).not.toBe(ids.id)
+  expect(next.id.startsWith("prt_")).toBe(true)
+  expect(next).toMatchObject(file)
 })

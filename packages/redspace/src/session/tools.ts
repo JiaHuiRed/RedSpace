@@ -250,6 +250,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       promptOps: input.promptOps,
       goal: input.goal,
       ...(editTarget !== undefined && { editTarget }),
+      ...(options.context?.programmatic === true && { programmatic: true }),
       ...(options.context?.programmaticRead === true && { programmaticRead: true }),
       ...(name === "search_tools" && { mcpCatalog: catalog }),
       ...((name === "code_refs" || name === "code_symbol") && {
@@ -266,6 +267,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     },
     agent: input.agent.name,
     messages: input.messages,
+    ...((name === "read" || name === "code_symbol") && !options.context?.toolResultsOmitted && {
+      hasToolOutput: MessageV2.toolOutputMatcher(options.messages),
+    }),
     trackBackgroundShell: (exit) => {
       records.get(options)?.trackBackgroundShell(exit)
       input.processor.trackBackgroundShell?.(options.toolCallId, exit)

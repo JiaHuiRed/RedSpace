@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { APICallError, jsonSchema, streamText, tool } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
 import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
@@ -22,17 +22,12 @@ import { Token } from "@/util/token"
 import * as Log from "@redcode-ai/core/util/log"
 import { Permission } from "../../src/permission"
 import { Plugin } from "../../src/plugin"
-import {
-  provideTmpdirInstance,
-  TestInstance,
-  inDirectory,
-  withServer,
-} from "../fixture/fixture"
+import { TestInstance, inDirectory, withServer } from "../fixture/fixture"
 import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { SessionStatus } from "../../src/session/status"
-import { ModelID, ProviderID } from "../../src/provider/schema"
+import { ModelID } from "../../src/provider/schema"
 import type { Provider } from "@/provider/provider"
 import * as SessionProcessorModule from "../../src/session/processor"
 import { SessionPrompt } from "../../src/session/prompt"
@@ -52,7 +47,7 @@ import { Snippet } from "@/session/snippet"
 import * as ContextCompaction from "../../src/session/context-compaction"
 import { Database } from "../../src/storage/db"
 import { dropSession, PromptCaches, recordRequest } from "../../src/session/prompt-caches"
-import { noSessionSummary, ref, textPart } from "../fixture/session"
+import { noSessionSummary, providerCfg, ref, textPart } from "../fixture/session"
 
 void Log.init({ print: false })
 
@@ -60,17 +55,13 @@ const usage = (input: ConstructorParameters<typeof Usage>[0]) => new Usage(input
 
 const basicUsage = () => usage({ inputTokens: 1, outputTokens: 1, totalTokens: 2 })
 
-afterEach(() => {
-  mock.restore()
-})
-
 function createModel(opts: {
   context: number
   output: number
   input?: number
   cost?: Provider.Model["cost"]
   npm?: string
-}): Provider.Model {
+} = { context: 100_000, output: 32_000 }): Provider.Model {
   return {
     id: "test-model", providerID: "test", name: "Test",
     limit: { context: opts.context, input: opts.input, output: opts.output },
@@ -84,25 +75,17 @@ function createModel(opts: {
   } as Provider.Model
 }
 
-const wide = () => ProviderTest.fake({ model: createModel({ context: 100_000, output: 32_000 }) })
+const wide = () => ProviderTest.fake({ model: createModel() })
 
-// 261113 Red 真实 SessionPrompt.loop 回归用 provider：模型指向 TestLLMServer。
-function breakerProviderCfg(url: string) {
-  return {
-    provider: {
-      test: {
-        name: "Test", id: "test", env: [], npm: "@ai-sdk/openai-compatible",
-        models: {
-          "test-model": {
-            id: "test-model", name: "Test Model", attachment: false, reasoning: false,
-            temperature: false, tool_call: true, release_date: "2025-01-01",
-            limit: { context: 100_000, output: 10_000 }, cost: { input: 0, output: 0 }, options: {},
-          },
-        },
-        options: { apiKey: "test-key", baseURL: url },
-      },
-    },
-  }
+function nativeSettings(enabled = true) {
+  return { enabled, trigger_tokens: 60_000, target_tokens: 40_000, reminder_tokens: 54_000, summary_max_tokens: 1_000 }
+}
+
+function captureLog(level: "warn" | "error") {
+  return Effect.acquireRelease(
+    Effect.sync(() => spyOn(Log.create({ service: "session.compaction" }), level)),
+    (spy) => Effect.sync(() => spy.mockRestore()),
+  )
 }
 
 function compactionInput(
@@ -128,32 +111,19 @@ function createUserMessage(sessionID: SessionID, text: string, model: MessageV2.
   })
 }
 
-function createAssistantMessage(sessionID: SessionID, parentID: MessageID, root: string) {
-  return SessionNs.Service.use((ssn) =>
-    ssn.appendMessage({
-      id: MessageID.ascending(), role: "assistant", sessionID, mode: "build",
-      agent: "build", path: { cwd: root, root }, cost: 0,
+function createAssistantMessage(sessionID: SessionID, parentID: MessageID, root: string, summary?: string) {
+  return Effect.gen(function* () {
+    const ssn = yield* SessionNs.Service
+    const agent = summary === undefined ? "build" : "compaction"
+    const msg = yield* ssn.appendMessage({
+      id: MessageID.ascending(), role: "assistant", sessionID, parentID, mode: agent, agent,
+      path: { cwd: root, root }, cost: 0, modelID: ref.modelID, providerID: ref.providerID,
       tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
-      modelID: ref.modelID, providerID: ref.providerID, parentID, time: { created: Date.now() },
-      finish: "end_turn",
-    }),
-  )
-}
-
-function createSummaryAssistantMessage(sessionID: SessionID, parentID: MessageID, root: string, text: string) {
-  return SessionNs.Service.use((ssn) =>
-    Effect.gen(function* () {
-      const msg = yield* ssn.appendMessage({
-        id: MessageID.ascending(), role: "assistant", sessionID, mode: "compaction",
-        agent: "compaction", path: { cwd: root, root }, cost: 0,
-        tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } },
-        modelID: ref.modelID, providerID: ref.providerID, parentID, summary: true,
-        time: { created: Date.now() }, finish: "end_turn",
-      })
-      yield* ssn.updatePart(textPart(sessionID, msg.id, text))
-      return msg
-    }),
-  )
+      time: { created: Date.now() }, finish: "end_turn", ...(summary !== undefined && { summary: true }),
+    })
+    if (summary !== undefined) yield* ssn.updatePart(textPart(sessionID, msg.id, summary))
+    return msg
+  })
 }
 
 function createCompactionMarker(sessionID: SessionID) {
@@ -167,6 +137,7 @@ function createCompactionMarker(sessionID: SessionID) {
         id: PartID.ascending(), messageID: msg.id, sessionID: msg.sessionID, type: "compaction",
         auto: false,
       })
+      return msg.id
     }),
   )
 }
@@ -222,9 +193,9 @@ function cfg(
 }
 
 function providerWithCompactionOverride() {
-  const model = createModel({ context: 100_000, output: 32_000 })
+  const model = createModel()
   const configuredCompactionModel = {
-    ...createModel({ context: 100_000, output: 32_000 }),
+    ...createModel(),
     id: ModelID.make("compaction-model"),
   }
   return ProviderTest.fake({
@@ -331,53 +302,76 @@ function createSummaryCompaction(sessionID: SessionID) {
   return SessionCompaction.use.create({ sessionID, agent: "build", model: ref, auto: false })
 }
 
-function readCompactionPart(sessionID: SessionID) {
-  return SessionNs.use
-    .messages({ sessionID })
-    .pipe(
-      Effect.map((messages) =>
-        messages.at(-2)?.parts.find((item): item is MessageV2.CompactionPart => item.type === "compaction"),
-      ),
-    )
+function compactionPart(messages: MessageV2.WithParts[], parentID: MessageID) {
+  const marker = messages.find((m) => m.info.id === parentID)
+  const part = marker?.parts.find((item) => item.type === "compaction")
+  if (!part) throw new Error(`Missing compaction marker on ${parentID}`)
+  return part
 }
 
-function llm() {
-  const queue: Array<
-    Stream.Stream<LLMEvent, unknown> | ((input: LLM.StreamInput) => Stream.Stream<LLMEvent, unknown>)
-  > = []
-
-  return {
-    push(stream: Stream.Stream<LLMEvent, unknown> | ((input: LLM.StreamInput) => Stream.Stream<LLMEvent, unknown>)) {
-      queue.push(stream)
-    },
-    layer: Layer.succeed(
-      LLM.Service,
-      LLM.Service.of({
-        prefixRoute: () => Effect.succeed({}),
-        stream: (input) => {
-          const item = queue.shift() ?? Stream.empty
-          const stream = typeof item === "function" ? item(input) : item
-          return stream.pipe(Stream.mapEffect((event) => Effect.succeed(event)))
-        },
-      }),
-    ),
-  }
+function summaryFor(messages: MessageV2.WithParts[], parentID: MessageID) {
+  const message = messages.find((m) => m.info.role === "assistant" && m.info.summary && m.info.parentID === parentID)
+  if (!message || message.info.role !== "assistant") throw new Error(`Missing summary for ${parentID}`)
+  return { info: message.info, parts: message.parts }
 }
 
-function reply(
+const compactHistory = Effect.fn("Test.compactHistory")(function* (sessionID: SessionID, history?: MessageV2.WithParts[]) {
+  const messages = history ?? (yield* SessionNs.use.messages({ sessionID }))
+  const input = compactionInput(sessionID, messages, "manual")
+  expect(yield* SessionCompaction.use.process(input)).toBe("continue")
+  const after = yield* SessionNs.use.messages({ sessionID })
+  return compactionPart(after, input.parentID)
+})
+
+const compactTurn = Effect.fn("Test.compactTurn")(function* (
+  sessionID: SessionID,
   text: string,
-  capture?: (input: LLM.StreamInput) => void,
-): (input: LLM.StreamInput) => Stream.Stream<LLMEvent, unknown> {
-  return (input) => {
-    capture?.(input)
-    return Stream.make(
-      LLMEvent.textStart({ id: "txt-0" }),
-      LLMEvent.textDelta({ id: "txt-0", text }),
-      LLMEvent.textEnd({ id: "txt-0" }),
-      LLMEvent.stepFinish({ index: 0, reason: "stop", usage: basicUsage() }),
-      LLMEvent.finish({ reason: "stop", usage: basicUsage() }),
-    )
+  mode: "auto" | "manual",
+  expected: "continue" | "stop" = "continue",
+) {
+  const turn = yield* createUserMessage(sessionID, text)
+  const messages = yield* SessionNs.use.messages({ sessionID })
+  expect(yield* SessionCompaction.use.process(compactionInput(sessionID, messages, mode, turn.id))).toBe(expected)
+  return turn
+})
+
+const tripBreaker = Effect.fn("Test.tripBreaker")(function* (sessionID: SessionID) {
+  yield* SessionCompaction.use.create({ sessionID, agent: "build", model: ref, auto: true })
+  const messages = yield* SessionNs.use.messages({ sessionID })
+  const pending = messages.at(-1)
+  if (!pending || pending.info.role !== "user") throw new Error("expected a pending compaction message")
+  expect(compactionPart(messages, pending.info.id).auto).toBe(true)
+  expect(yield* SessionCompaction.use.process(compactionInput(sessionID, messages, "auto"))).toBe("stop")
+  return pending.info.id
+})
+
+type SummaryStream = Stream.Stream<LLMEvent, unknown>
+
+function llm(...queue: Array<string | SummaryStream | ((input: LLM.StreamInput) => SummaryStream)>) {
+  // Count requests even after the last scripted reply, so unexpected retries stay visible.
+  const inputs: LLM.StreamInput[] = []
+  return {
+    inputs,
+    layer: Layer.succeed(LLM.Service, LLM.Service.of({
+      prefixRoute: () => Effect.succeed({}),
+      stream: (input) => {
+        inputs.push(input)
+        const next = queue.shift() ?? Stream.empty
+        if (typeof next === "string") return reply(next)
+        return typeof next === "function" ? next(input) : next
+      },
+    })),
   }
+}
+
+function reply(text: string) {
+  return Stream.make(
+    LLMEvent.textStart({ id: "txt-0" }),
+    LLMEvent.textDelta({ id: "txt-0", text }),
+    LLMEvent.textEnd({ id: "txt-0" }),
+    LLMEvent.stepFinish({ index: 0, reason: "stop", usage: basicUsage() }),
+    LLMEvent.finish({ reason: "stop", usage: basicUsage() }),
+  )
 }
 
 function plugin(ready: Deferred.Deferred<void>) {
@@ -425,85 +419,43 @@ function collectBreakerErrors(sessionID: SessionID) {
 
 describe("session.compaction.isOverflow", () => {
   for (const auto of [true, false]) {
-    it.live(
-      auto ? "checks the usable context by default" : "respects compaction.auto=false above the limit",
-      provideTmpdirInstance(
-        () =>
-          Effect.gen(function* () {
-            const compact = yield* SessionCompaction.Service
-            const model = createModel({ context: 100_000, output: 32_000 })
-            const tokens = { input: 75_000, output: 5_000, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } }
-            expect(yield* compact.isOverflow({ tokens: { ...tokens, input: 50_000 }, model })).toBe(false)
-            expect(yield* compact.isOverflow({ tokens, model })).toBe(auto)
-          }),
-        auto ? {} : { config: { compaction: { auto: false } } },
-      ),
-    )
+    const title = auto ? "checks the usable context by default" : "respects compaction.auto=false above the limit"
+    it.instance(title, function* () {
+      const model = createModel()
+      const tokens = { input: 75_000, output: 5_000, reasoning: 0, cache: { read: 0, write: 0, miss: 0 } }
+      expect(yield* SessionCompaction.use.isOverflow({ tokens: { ...tokens, input: 50_000 }, model })).toBe(false)
+      expect(yield* SessionCompaction.use.isOverflow({ tokens, model })).toBe(auto)
+    }, { config: auto ? {} : { compaction: { auto: false } } })
   }
 })
 
 describe("session.compaction.create", () => {
-  it.live("creates a compaction user message and part", inDirectory(function* () {
-    const compact = yield* SessionCompaction.Service
-    const ssn = yield* SessionNs.Service
+  it.instance("creates a compaction user message and part", function* () {
+    const { id: sessionID } = yield* SessionNs.use.create({})
+    yield* SessionCompaction.use.create({ sessionID, agent: "build", model: ref, auto: true, overflow: true })
+    const messages = yield* SessionNs.use.messages({ sessionID })
+    expect(messages).toHaveLength(1)
+    expect(messages[0].info.role).toBe("user")
+    expect(messages[0].parts).toHaveLength(1)
+    expect(messages[0].parts[0]).toMatchObject({ type: "compaction", auto: true, overflow: true })
+  })
 
-    const info = yield* ssn.create({})
-
-    yield* compact.create({ sessionID: info.id, agent: "build", model: ref, auto: true, overflow: true })
-
-    const msgs = yield* ssn.messages({ sessionID: info.id })
-    expect(msgs).toHaveLength(1)
-    expect(msgs[0].info.role).toBe("user")
-    expect(msgs[0].parts).toHaveLength(1)
-    expect(msgs[0].parts[0]).toMatchObject({ type: "compaction", auto: true, overflow: true })
-
-    // 260819 cc 原本这里还有一段对 SessionV2.messages 的断言（compaction 记录出现在
-    // session_message 表）。那是 experimentalEventSystem 双写路径的产物——引擎侧发布
-    // SessionEvent.Compaction.Started，经 EventV2Bridge 桥回 SyncEvent 投影入表。双写
-    // 已摘（生产从未开启，/v2 路由组不在 openapi 里、客户端无法调用），断言随之退役。
-  }))
-
-  // 261104 Red 回归：caller 传来的 model 丢 variant 时（2026-11-03 ses_ffe5e5… 事故形态），
-  // 压缩父消息以会话当前选择兜底，父→SUM→followup→续跑全链 variant 不再掉档。
-  it.live("compaction parent inherits session variant when caller model lacks one", inDirectory(function* () {
-    const compact = yield* SessionCompaction.Service
-    const ssn = yield* SessionNs.Service
-
-    const info = yield* ssn.create({
-      model: { id: ModelID.make("test-model"), providerID: ProviderID.make("test"), variant: "max" },
+  // The parent supplies the variant for the summary and continuation. Only inherit for the same model.
+  for (const [title, modelID, variant] of [
+    ["compaction parent inherits session variant when caller model lacks one", ref.modelID, "max"],
+    ["compaction parent does not inherit session variant across models", ModelID.make("other-model"), undefined],
+  ] as const) {
+    it.instance(title, function* () {
+      const { id: sessionID } = yield* SessionNs.use.create({
+        model: { id: ref.modelID, providerID: ref.providerID, variant: "max" },
+      })
+      const model = { ...ref, modelID }
+      yield* SessionCompaction.use.create({ sessionID, agent: "build", model, auto: true })
+      const parent = (yield* SessionNs.use.messages({ sessionID }))[0].info
+      expect(parent).toMatchObject({ role: "user", model })
+      if (parent.role === "user") expect(parent.model.variant).toBe(variant)
     })
-
-    yield* compact.create({
-      sessionID: info.id, agent: "build",
-      model: { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") },
-      auto: true,
-    })
-
-    const parent = (yield* ssn.messages({ sessionID: info.id }))[0].info
-    expect(parent).toMatchObject({ role: "user" })
-    const model = parent.role === "user" ? parent.model : undefined
-    expect(model).toMatchObject({ providerID: "test", modelID: "test-model", variant: "max" })
-  }))
-
-  it.live("compaction parent does not inherit session variant across models", inDirectory(function* () {
-    const compact = yield* SessionCompaction.Service
-    const ssn = yield* SessionNs.Service
-
-    const info = yield* ssn.create({
-      model: { id: ModelID.make("test-model"), providerID: ProviderID.make("test"), variant: "max" },
-    })
-
-    yield* compact.create({
-      sessionID: info.id, agent: "build",
-      model: { providerID: ProviderID.make("test"), modelID: ModelID.make("other-model") },
-      auto: true,
-    })
-
-    const parent = (yield* ssn.messages({ sessionID: info.id }))[0].info
-    expect(parent).toMatchObject({ role: "user" })
-    const model = parent.role === "user" ? parent.model : undefined
-    expect(model?.variant).toBeUndefined()
-  }))
+  }
 })
 
 describe("session.compaction.prune", () => {
@@ -542,10 +494,8 @@ describe("session.compaction.prune", () => {
 describe("session.compaction.process", () => {
   for (const native of [false, true]) {
     itCompaction.instance(`${native ? "native" : "legacy"} compaction carries conversation continuity with the task`, () => {
-      const responses = llm()
-      let captured = ""
       const checkpoint = "## Conversation Continuity\n- The user named our lantern Aurora; return to its blue ribbon after the parser fix."
-      responses.push(reply(checkpoint, (input) => { captured = JSON.stringify(input.messages) }))
+      const responses = llm(checkpoint)
       return Effect.gen(function* () {
         const ssn = yield* SessionNs.Service
         const ctx = yield* TestInstance
@@ -558,25 +508,22 @@ describe("session.compaction.process", () => {
           text: "Parser investigation evidence. ".repeat(500),
         })
         yield* createUserMessage(chat.id, "Keep fixing the parser.")
-        yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+        yield* createSummaryCompaction(chat.id)
         const messages = yield* ssn.messages({ sessionID: chat.id })
-        yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))
+        const input = compactionInput(chat.id, messages, "manual")
+        expect(yield* SessionCompaction.use.process(input)).toBe("continue")
+        const captured = JSON.stringify(responses.inputs[0].messages)
         expect(captured).toContain("We named our lantern Aurora")
         expect(captured).toContain("## Conversation Continuity")
         expect(captured).toContain("who said or experienced what")
         expect(captured).toContain("not permission to write a personal archive")
         expect(captured).toContain("## Progress")
-        const after = yield* ssn.messages({ sessionID: chat.id })
-        const summary = after.find((message) => message.info.role === "assistant" && message.info.summary)
-        if (!summary || summary.info.role !== "assistant") throw new Error("Missing compaction summary")
+        const summary = summaryFor(yield* ssn.messages({ sessionID: chat.id }), input.parentID)
         expect(summary.info.error).toBeUndefined()
         expect(MessageV2.summaryText(summary)).toBe(checkpoint)
       }).pipe(withCompaction({
-        llm: responses.layer, provider: wide(),
-        config: cfg({ tail_turns: 1, native: {
-          enabled: native, trigger_tokens: 60000, target_tokens: 40000,
-          reminder_tokens: 54000, summary_max_tokens: 1000,
-        } }),
+        llm: responses.layer,
+        config: cfg({ tail_turns: 1, native: nativeSettings(native) }),
       }))
     })
   }
@@ -585,14 +532,11 @@ describe("session.compaction.process", () => {
     itCompaction.instance(
       `native summary ${reuse ? "keeps tool schemas without executable callbacks" : "falls back when the cached prefix exceeds the input budget"}`,
       () => {
-        const responses = llm()
         let executed = 0
-        let captured: LLM.StreamInput | undefined
-        responses.push((input) =>
+        const responses = llm((input) =>
           Stream.fromEffect(Effect.promise(async () => {
-            captured = input
             await input.tools.write?.execute?.({}, { toolCallId: "summary-write", messages: input.messages, context: {} })
-          })).pipe(Stream.flatMap(() => reply("Completed work retained.")(input))),
+          })).pipe(Stream.flatMap(() => reply("Completed work retained."))),
         )
         return Effect.gen(function* () {
           const ssn = yield* SessionNs.Service
@@ -628,34 +572,36 @@ describe("session.compaction.process", () => {
             agent: { name: "build", mode: "primary", permission: [], options: {}, prompt: "SENT_AGENT_PROMPT" },
             system: [reuse ? "sent-system" : "oversized-prefix ".repeat(100000)], tools: { write, apply_patch: patch },
           })
-          yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+          yield* createSummaryCompaction(chat.id)
           const messages = yield* ssn.messages({ sessionID: chat.id })
           expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("continue")
           expect(executed).toBe(0)
+          expect(responses.inputs).toHaveLength(1)
+          const [captured] = responses.inputs
           // A matching snapshot can move the replacement without moving the summary request.
-          expect(JSON.stringify(captured?.messages)).toContain(opening)
+          expect(JSON.stringify(captured.messages)).toContain(opening)
           expect(ContextCompaction.list(chat.id)[0]?.anchorID).toBe(reuse ? done.id : first.id)
-          expect(captured?.toolChoice).toBe("none")
-          expect(JSON.stringify(captured?.messages)).toContain("## Conversation Continuity")
-          expect(captured?.agent.name).toBe(reuse ? "build" : "compaction")
-          if (reuse) expect(captured?.agent.prompt).toBe("SENT_AGENT_PROMPT")
-          expect(captured?.system).toEqual(reuse ? ["sent-system"] : [])
-          expect(captured?.tools.write?.inputSchema).toBe(reuse ? write.inputSchema : undefined)
-          expect(captured?.tools.write?.execute).toBeUndefined()
-          expect(captured?.tools.write?.onInputStart).toBeUndefined()
-          expect(captured?.tools.write?.onInputDelta).toBeUndefined()
-          expect(captured?.tools.write?.onInputAvailable).toBeUndefined()
+          expect(captured.toolChoice).toBe("none")
+          expect(JSON.stringify(captured.messages)).toContain("## Conversation Continuity")
+          expect(captured.agent.name).toBe(reuse ? "build" : "compaction")
+          expect(captured.system).toEqual(reuse ? ["sent-system"] : [])
           expect(write.execute).toBeDefined()
           if (reuse) {
-            expect(captured?.tools.apply_patch).toMatchObject({
+            expect(captured.agent.prompt).toBe("SENT_AGENT_PROMPT")
+            expect(captured.tools.write?.inputSchema).toBe(write.inputSchema)
+            expect(captured.tools.write?.execute).toBeUndefined()
+            expect(captured.tools.write?.onInputStart).toBeUndefined()
+            expect(captured.tools.write?.onInputDelta).toBeUndefined()
+            expect(captured.tools.write?.onInputAvailable).toBeUndefined()
+            expect(captured.tools.apply_patch).toMatchObject({
               type: "provider", id: "openai.custom",
               args: {
                 name: "apply_patch", description: "Apply a patch",
                 format: { type: "grammar", syntax: "lark", definition: "start: /.+/" },
               },
             })
-            expect(captured?.tools.apply_patch?.inputSchema).toBe(patch.inputSchema)
-            expect(captured?.tools.apply_patch?.execute).toBeUndefined()
+            expect(captured.tools.apply_patch?.inputSchema).toBe(patch.inputSchema)
+            expect(captured.tools.apply_patch?.execute).toBeUndefined()
             yield* Effect.promise(async () => {
               let wire: { tools?: unknown[]; tool_choice?: unknown } | undefined
               const fetch = Object.assign(
@@ -671,7 +617,7 @@ describe("session.compaction.process", () => {
               const openai = createOpenAI({ apiKey: "test-key", fetch })
               const result = streamText({
                 model: openai.responses("gpt-6-luna-fast"), messages: [{ role: "user", content: "summarize" }],
-                tools: captured!.tools, toolChoice: captured!.toolChoice,
+                tools: captured.tools, toolChoice: captured.toolChoice,
               })
               for await (const _part of result.fullStream) {}
               expect(wire?.tool_choice).toBe("none")
@@ -681,19 +627,18 @@ describe("session.compaction.process", () => {
               })
             })
           } else {
-            expect(captured?.tools.apply_patch).toBeUndefined()
+            expect(captured.tools).toEqual({})
           }
         }).pipe(withCompaction({
-          llm: responses.layer, provider: wide(),
-          config: cfg({ native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 } }),
+          llm: responses.layer,
+          config: cfg({ native: nativeSettings() }),
         }))
       },
     )
   }
 
   itCompaction.instance("native continuation after a steer linked to the marker still accepts the next message", () => {
-    const responses = llm()
-    responses.push(reply("Earlier work completed."))
+    const responses = llm("Earlier work completed.")
     return Effect.gen(function* () {
       const ssn = yield* SessionNs.Service
       const ctx = yield* TestInstance
@@ -726,16 +671,13 @@ describe("session.compaction.process", () => {
       ])
       expect(after.at(-2)?.parts[0]).toMatchObject({ synthetic: true, metadata: { compaction_continue: true } })
     }).pipe(withCompaction({
-      llm: responses.layer, provider: wide(),
-      config: cfg({ native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 } }),
+      llm: responses.layer,
+      config: cfg({ native: nativeSettings() }),
     }))
   })
 
   itCompaction.instance("native summary excludes pinned media and history outside its incremental window", () => {
-    const responses = llm()
-    const inputs: LLM.StreamInput[] = []
-    responses.push(reply("First window completed."))
-    responses.push(reply("Second window completed.", (input) => inputs.push(input)))
+    const responses = llm("First window completed.", "Second window completed.")
     return Effect.gen(function* () {
       const ssn = yield* SessionNs.Service
       const ctx = yield* TestInstance
@@ -748,7 +690,7 @@ describe("session.compaction.process", () => {
         text: "FIRST_WINDOW_RAW_EVIDENCE ".repeat(1000),
       })
       const next = yield* createUserMessage(chat.id, "Second task")
-      yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      yield* createSummaryCompaction(chat.id)
       const before = yield* ssn.messages({ sessionID: chat.id })
       expect(yield* SessionCompaction.use.process(compactionInput(chat.id, before, "manual"))).toBe("continue")
       const second = yield* createAssistantMessage(chat.id, next.id, ctx.directory)
@@ -766,10 +708,11 @@ describe("session.compaction.process", () => {
       PromptCaches.modelMsgs.set(chat.id, new Map([["test/test-model", {
         sessionID: chat.id, modelKey: "test/test-model", messages: pinned,
       }]]))
-      yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      yield* createSummaryCompaction(chat.id)
       const messages = yield* ssn.messages({ sessionID: chat.id })
       expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("continue")
-      const wire = JSON.stringify(inputs[0]?.messages)
+      expect(responses.inputs).toHaveLength(2)
+      const wire = JSON.stringify(responses.inputs[1].messages)
       expect(wire).toContain("First window completed.")
       expect(wire).toContain("still visible after compaction")
       expect(wire).toContain("SECOND_WINDOW_EVIDENCE")
@@ -782,163 +725,99 @@ describe("session.compaction.process", () => {
       expect(blocks[1]?.sourceMessageIDs).not.toContain(latest.id)
       expect(blocks[1]?.sourceMessageIDs).not.toContain(done.id)
     }).pipe(withCompaction({
-      llm: responses.layer, provider: wide(),
-      config: cfg({ native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 } }),
+      llm: responses.layer,
+      config: cfg({ native: nativeSettings() }),
     }))
   })
 
- itCompaction.instance("native summary reuses the main request's placeholder for evicted images", () => {
-   const responses = llm()
-   let captured: LLM.StreamInput | undefined
-   responses.push(
-     reply("Completed work retained.", (input) => {
-       captured = input
-     }),
-   )
-   return Effect.gen(function* () {
-     const ssn = yield* SessionNs.Service
-     const ctx = yield* TestInstance
-     const chat = yield* ssn.create({ title: "Summary evicted image placeholder" })
-     yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
-     // 首条用户消息带图；窗口 1，它早被当前请求的新图挤出保留窗口
-     const first = yield* createUserMessage(chat.id, "Earlier task with a screenshot")
-     yield* ssn.updatePart({
-       id: PartID.ascending(), messageID: first.id, sessionID: chat.id, type: "file",
-       mime: "image/png", filename: "old.png", url: "data:image/png;base64,Zm9v",
-     })
-     const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-     yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
-     const current = yield* createUserMessage(chat.id, "Current task with a fresh screenshot")
-     yield* ssn.updatePart({
-       id: PartID.ascending(), messageID: current.id, sessionID: chat.id, type: "file",
-       mime: "image/png", filename: "new.png", url: "data:image/png;base64,YmFy",
-     })
-     yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
-     const messages = yield* ssn.messages({ sessionID: chat.id })
-     expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("continue")
-     const wire = JSON.stringify(captured?.messages)
-     // 已驱逐的图用主请求同款占位符，不再是 strip 占位符
-     expect(wire).toContain("[Historical image removed: old.png]")
-     expect(wire).not.toContain("[Attached image/png: old.png]")
-     // 261104 边界不动：摘要请求仍不带图
-     expect(wire).not.toContain("Zm9v")
-     expect(wire).not.toContain("YmFy")
-   }).pipe(
-     withCompaction({
-       llm: responses.layer, provider: wide(),
-       config: cfg(
-         {
-           native: {
-             enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000,
-             summary_max_tokens: 1000,
-           },
-         },
-         undefined,
-         { mediaEviction: { keepRecent: 1 } },
-       ),
-     }),
-   )
- })
-  for (const native of [false, true]) {
-    for (const unfinished of [false, true]) {
-      itCompaction.instance(`${native ? "native" : "legacy"} manual compaction ${unfinished ? "resumes unfinished work" : "leaves finished work idle"}`, () => {
-        const responses = llm()
-        responses.push(reply("Earlier completed work retained."))
-        return Effect.gen(function* () {
-          const ssn = yield* SessionNs.Service
-          const ctx = yield* TestInstance
-          const chat = yield* ssn.create({ title: "Manual compaction continuation" })
-          const first = yield* createUserMessage(chat.id, "Earlier work.")
-          const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-          yield* ssn.updatePart({
-            id: PartID.ascending(), messageID: done.id, sessionID: chat.id, type: "text",
-            text: "Earlier completed implementation. ".repeat(500),
-          })
-          const current = yield* createUserMessage(chat.id, "Keep implementing the active task.")
-          const latest = yield* createAssistantMessage(chat.id, current.id, ctx.directory)
-          yield* ssn.updateMessage({ ...latest, finish: unfinished ? "tool-calls" : "stop" })
-          yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
-          const messages = yield* ssn.messages({ sessionID: chat.id })
-          const marker = messages.at(-1)!
-          expect(yield* SessionCompaction.use.process({
-            parentID: marker.info.id, messages, sessionID: chat.id, auto: false,
-          })).toBe("continue")
-          const after = yield* ssn.messages({ sessionID: chat.id })
-          const followup = after.flatMap((message) => message.parts).filter(
-            (part) => part.type === "text" && part.synthetic && part.metadata?.compaction_continue,
-          )
-          expect(followup).toHaveLength(unfinished ? 1 : 0)
-        }).pipe(withCompaction({
-          llm: responses.layer, provider: wide(),
-          config: cfg({ native: {
-            enabled: native, trigger_tokens: 60000, target_tokens: 40000,
-            reminder_tokens: 54000, summary_max_tokens: 1000,
-          } }),
-        }))
+  itCompaction.instance("native summary reuses the main request's placeholder for evicted images", () => {
+    const responses = llm("Completed work retained.")
+    return Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const ctx = yield* TestInstance
+      const chat = yield* ssn.create({ title: "Summary evicted image placeholder" })
+      yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
+      // 首条用户消息带图；窗口 1，它早被当前请求的新图挤出保留窗口
+      const first = yield* createUserMessage(chat.id, "Earlier task with a screenshot")
+      yield* ssn.updatePart({
+        id: PartID.ascending(), messageID: first.id, sessionID: chat.id, type: "file",
+        mime: "image/png", filename: "old.png", url: "data:image/png;base64,Zm9v",
       })
-    }
-  }
+      const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
+      yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
+      const current = yield* createUserMessage(chat.id, "Current task with a fresh screenshot")
+      yield* ssn.updatePart({
+        id: PartID.ascending(), messageID: current.id, sessionID: chat.id, type: "file",
+        mime: "image/png", filename: "new.png", url: "data:image/png;base64,YmFy",
+      })
+      yield* createSummaryCompaction(chat.id)
+      const messages = yield* ssn.messages({ sessionID: chat.id })
+      expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("continue")
+      const wire = JSON.stringify(responses.inputs[0].messages)
+      // 已驱逐的图用主请求同款占位符，不再是 strip 占位符
+      expect(wire).toContain("[Historical image removed: old.png]")
+      expect(wire).not.toContain("[Attached image/png: old.png]")
+      // 261104 边界不动：摘要请求仍不带图
+      expect(wire).not.toContain("Zm9v")
+      expect(wire).not.toContain("YmFy")
+    }).pipe(
+      withCompaction({
+        llm: responses.layer,
+        config: cfg({ native: nativeSettings() }, undefined, { mediaEviction: { keepRecent: 1 } }),
+      }),
+    )
+  })
 
-  // 261014 Red stop 分支的真值表：待回传（pending/running）续跑，已回传（completed/error）
-  // 不续跑。此前判据只查「有没有本地工具记录」，已完成的工具也判成未完成。
+  // A stopped turn only needs continuation while a tool result is outstanding.
   for (const native of [false, true]) {
-    for (const status of ["completed", "running"] as const) {
-      itCompaction.instance(`${native ? "native" : "legacy"} manual compaction ${status === "running" ? "resumes a stopped turn awaiting a tool result" : "leaves a stopped turn with a returned tool idle"}`, () => {
-        const responses = llm()
-        responses.push(reply("Earlier completed work retained."))
+    for (const [title, finish, toolStatus, resume] of [
+      ["leaves finished work idle", "stop", undefined, false],
+      ["resumes unfinished work", "tool-calls", undefined, true],
+      ["leaves a stopped turn with a returned tool idle", "stop", "completed", false],
+      ["resumes a stopped turn awaiting a tool result", "stop", "running", true],
+    ] as const) {
+      itCompaction.instance(`${native ? "native" : "legacy"} manual compaction ${title}`, () => {
+        const responses = llm("Earlier completed work retained.")
         return Effect.gen(function* () {
           const ssn = yield* SessionNs.Service
-          const ctx = yield* TestInstance
-          const chat = yield* ssn.create({ title: "Stopped turn with a local tool" })
-          const first = yield* createUserMessage(chat.id, "Earlier work.")
-          const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-          yield* ssn.updatePart({
-            id: PartID.ascending(), messageID: done.id, sessionID: chat.id, type: "text",
-            text: "Earlier completed implementation. ".repeat(500),
-          })
-          const current = yield* createUserMessage(chat.id, "Keep implementing the active task.")
-          const latest = yield* createAssistantMessage(chat.id, current.id, ctx.directory)
-          yield* ssn.updateMessage({ ...latest, finish: "stop" })
-          yield* ssn.updatePart({
-            id: PartID.ascending(), messageID: latest.id, sessionID: chat.id, type: "tool",
-            callID: crypto.randomUUID(), tool: "bash",
-            state: status === "running"
-              ? { status: "running", input: { command: "sleep 60" }, time: { start: Date.now() } }
-              : {
-                  status: "completed", input: { command: "echo done" }, output: "done",
-                  title: "bash", metadata: {}, time: { start: Date.now(), end: Date.now() },
-                },
-          })
-          yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
-          const messages = yield* ssn.messages({ sessionID: chat.id })
-          const marker = messages.at(-1)!
-          expect(yield* SessionCompaction.use.process({
-            parentID: marker.info.id, messages, sessionID: chat.id, auto: false,
-          })).toBe("continue")
-          const after = yield* ssn.messages({ sessionID: chat.id })
+          const { directory } = yield* TestInstance
+          const { id: sessionID } = yield* ssn.create({})
+          const first = yield* createUserMessage(sessionID, "Earlier work.")
+          const done = yield* createAssistantMessage(sessionID, first.id, directory)
+          yield* ssn.updatePart(textPart(sessionID, done.id, "Earlier completed implementation. ".repeat(500)))
+          const current = yield* createUserMessage(sessionID, "Keep implementing the active task.")
+          const latest = yield* createAssistantMessage(sessionID, current.id, directory)
+          yield* ssn.updateMessage({ ...latest, finish })
+          if (toolStatus) {
+            yield* ssn.updatePart({
+              id: PartID.ascending(), messageID: latest.id, sessionID, type: "tool", callID: crypto.randomUUID(), tool: "bash",
+              state: toolStatus === "running"
+                ? { status: "running", input: { command: "sleep 60" }, time: { start: Date.now() } }
+                : {
+                    status: "completed", input: { command: "echo done" }, output: "done", title: "bash",
+                    metadata: {}, time: { start: Date.now(), end: Date.now() },
+                  },
+            })
+          }
+          yield* createSummaryCompaction(sessionID)
+          const messages = yield* ssn.messages({ sessionID })
+          expect(yield* SessionCompaction.use.process(compactionInput(sessionID, messages, "manual"))).toBe("continue")
+          const after = yield* ssn.messages({ sessionID })
           const followup = after.flatMap((message) => message.parts).filter(
             (part) => part.type === "text" && part.synthetic && part.metadata?.compaction_continue,
           )
-          expect(followup).toHaveLength(status === "running" ? 1 : 0)
-        }).pipe(withCompaction({
-          llm: responses.layer, provider: wide(),
-          config: cfg({ native: {
-            enabled: native, trigger_tokens: 60000, target_tokens: 40000,
-            reminder_tokens: 54000, summary_max_tokens: 1000,
-          } }),
-        }))
+          expect(followup).toHaveLength(resume ? 1 : 0)
+        }).pipe(withCompaction({ llm: responses.layer, config: cfg({ native: nativeSettings(native) }) }))
       })
     }
   }
 
   itCompaction.instance("native compaction inherits the triggering model and variant", () => {
-    const evidence = spyOn(Log.create({ service: "session.compaction" }), "warn")
-    const responses = llm()
-    const inputs: LLM.StreamInput[] = []
-    responses.push(reply("Logs checked; configuration restored; implementation remains.", (input) => inputs.push(input)))
+    const responses = llm("Logs checked; configuration restored; implementation remains.")
     const provider = providerWithCompactionOverride()
     const selectedModel = { ...ref, variant: "high" }
     return Effect.gen(function* () {
+      const evidence = yield* captureLog("warn")
       const ssn = yield* SessionNs.Service
       const ctx = yield* TestInstance
       const chat = yield* ssn.create({ title: "Native summary input" })
@@ -951,20 +830,16 @@ describe("session.compaction.process", () => {
       const latest = yield* createUserMessage(chat.id, "Continue implementation.", selectedModel)
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: selectedModel, auto: true })
       const messages = yield* ssn.messages({ sessionID: chat.id })
-      const parent = messages.at(-1)!
-      expect(yield* SessionCompaction.use.process({
-        parentID: parent.info.id, messages, sessionID: chat.id, auto: true,
-      })).toBe("continue")
-      expect(inputs).toHaveLength(1)
-      expect(inputs[0]?.model.id).toBe(ModelID.make("test-model"))
-      expect(inputs[0]?.user.model.variant).toBe("high")
-      expect(JSON.stringify(inputs[0]?.messages)).toContain("Observed pending-tool error in logs.")
-      expect(JSON.stringify(inputs[0]?.messages)).not.toContain("Continue implementation.")
-      const summary = (yield* ssn.messages({ sessionID: chat.id })).findLast(
-        (message) => message.info.role === "assistant" && message.info.summary,
-      )
-      expect(summary?.info.role === "assistant" && summary.info.modelID).toBe(ModelID.make("test-model"))
-      expect(summary?.info.role === "assistant" && summary.info.variant).toBe("high")
+      const input = compactionInput(chat.id, messages, "auto")
+      expect(yield* SessionCompaction.use.process(input)).toBe("continue")
+      expect(responses.inputs).toHaveLength(1)
+      expect(responses.inputs[0]?.model.id).toBe(ModelID.make("test-model"))
+      expect(responses.inputs[0]?.user.model.variant).toBe("high")
+      expect(JSON.stringify(responses.inputs[0]?.messages)).toContain("Observed pending-tool error in logs.")
+      expect(JSON.stringify(responses.inputs[0]?.messages)).not.toContain("Continue implementation.")
+      const summary = summaryFor(yield* ssn.messages({ sessionID: chat.id }), input.parentID)
+      expect(summary.info.modelID).toBe(ModelID.make("test-model"))
+      expect(summary.info.variant).toBe("high")
       const blocks = ContextCompaction.list(chat.id)
       expect(blocks).toHaveLength(1)
       expect(blocks[0]?.sourceMessageIDs).toContain(done.id)
@@ -995,20 +870,15 @@ describe("session.compaction.process", () => {
       expect(JSON.stringify(timing)).not.toContain("Observed pending-tool error")
     }).pipe(withCompaction({
       llm: responses.layer, provider,
-      config: cfg({ native: {
-        enabled: true, trigger_tokens: 60000, target_tokens: 40000,
-        reminder_tokens: 54000, summary_max_tokens: 1000,
-      } }, { compaction: { model: "test/compaction-model", variant: "medium" } }),
+      config: cfg({ native: nativeSettings() }, { compaction: { model: "test/compaction-model", variant: "medium" } }),
     }))
   })
 
   itCompaction.instance("native commit failure preserves the SQLite cause without repeating the model request", () => {
-    const evidence = spyOn(Log.create({ service: "session.compaction" }), "error")
-    const responses = llm()
-    const inputs: LLM.StreamInput[] = []
     const text = "PRIVATE SUMMARY: completed work retained."
-    responses.push(reply(text, (input) => inputs.push(input)))
+    const responses = llm(text)
     return Effect.gen(function* () {
+      const evidence = yield* captureLog("error")
       const ssn = yield* SessionNs.Service
       const ctx = yield* TestInstance
       const chat = yield* ssn.create({ title: "Native storage failure" })
@@ -1019,7 +889,7 @@ describe("session.compaction.process", () => {
         text: "Completed implementation and evidence. ".repeat(500),
       })
       yield* createUserMessage(chat.id, "Continue implementation.")
-      yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      yield* createSummaryCompaction(chat.id)
       const messages = yield* ssn.messages({ sessionID: chat.id })
       const marker = messages.at(-1)!
       const db = Database.Client().$client
@@ -1029,11 +899,10 @@ describe("session.compaction.process", () => {
       expect(yield* SessionCompaction.use.process({
         parentID: marker.info.id, messages, sessionID: chat.id, auto: false,
       })).toBe("stop")
-      expect(inputs).toHaveLength(1)
+      expect(responses.inputs).toHaveLength(1)
       expect(ContextCompaction.list(chat.id)).toEqual([])
       const after = yield* ssn.messages({ sessionID: chat.id })
-      const summary = after.findLast((message) => message.info.role === "assistant" && message.info.summary)
-      const error = summary?.info.role === "assistant" ? summary.info.error : undefined
+      const error = summaryFor(after, marker.info.id).info.error
       expect(error?.name).toBe("UnknownError")
       const detail = error && "message" in error.data ? error.data.message : ""
       expect(detail).toContain("SQLITE_CONSTRAINT")
@@ -1048,18 +917,13 @@ describe("session.compaction.process", () => {
       expect(after.find((message) => message.info.id === marker.info.id)?.parts).toEqual(marker.parts)
       expect(ContextCompaction.getRaw(chat.id, done.id)).toEqual(messages.find((message) => message.info.id === done.id)!)
     }).pipe(withCompaction({
-      llm: responses.layer, provider: wide(),
-      config: cfg({ native: {
-        enabled: true, trigger_tokens: 60000, target_tokens: 40000,
-        reminder_tokens: 54000, summary_max_tokens: 1000,
-      } }),
+      llm: responses.layer,
+      config: cfg({ native: nativeSettings() }),
     }))
   })
 
   itCompaction.instance("legacy compaction inherits the triggering model and variant", () => {
-    const responses = llm()
-    const inputs: LLM.StreamInput[] = []
-    responses.push(reply("Previous work retained.", (input) => inputs.push(input)))
+    const responses = llm("Previous work retained.")
     const provider = providerWithCompactionOverride()
     const selectedModel = { ...ref, variant: "high" }
     return Effect.gen(function* () {
@@ -1075,15 +939,14 @@ describe("session.compaction.process", () => {
       yield* createUserMessage(chat.id, "Continue the task.", selectedModel)
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: selectedModel, auto: false })
       const messages = yield* ssn.messages({ sessionID: chat.id })
-      expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("continue")
-      expect(inputs).toHaveLength(1)
-      expect(inputs[0]?.model.id).toBe(ModelID.make("test-model"))
-      expect(inputs[0]?.user.model.variant).toBe("high")
-      const summary = (yield* ssn.messages({ sessionID: chat.id })).findLast(
-        (message) => message.info.role === "assistant" && message.info.summary,
-      )
-      expect(summary?.info.role === "assistant" && summary.info.modelID).toBe(ModelID.make("test-model"))
-      expect(summary?.info.role === "assistant" && summary.info.variant).toBe("high")
+      const input = compactionInput(chat.id, messages, "manual")
+      expect(yield* SessionCompaction.use.process(input)).toBe("continue")
+      expect(responses.inputs).toHaveLength(1)
+      expect(responses.inputs[0]?.model.id).toBe(ModelID.make("test-model"))
+      expect(responses.inputs[0]?.user.model.variant).toBe("high")
+      const summary = summaryFor(yield* ssn.messages({ sessionID: chat.id }), input.parentID)
+      expect(summary.info.modelID).toBe(ModelID.make("test-model"))
+      expect(summary.info.variant).toBe("high")
     }).pipe(withCompaction({
       llm: responses.layer, provider,
       config: cfg(undefined, { compaction: { model: "test/compaction-model", variant: "medium" } }),
@@ -1092,9 +955,7 @@ describe("session.compaction.process", () => {
 
   // 261010 Red 现场完整请求已到 250k，历史粗估却低于 target，旧选择器只压了开头 7 条。
   itCompaction.instance("native selection budgets the complete request rather than history alone", () => {
-    const responses = llm()
-    const inputs: LLM.StreamInput[] = []
-    responses.push(reply("Completed work retained; continue the latest request.", (input) => inputs.push(input)))
+    const responses = llm("Completed work retained; continue the latest request.")
     return Effect.gen(function* () {
       const ssn = yield* SessionNs.Service
       const ctx = yield* TestInstance
@@ -1118,7 +979,7 @@ describe("session.compaction.process", () => {
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: true })
       const messages = yield* ssn.messages({ sessionID: chat.id })
       expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "auto"))).toBe("continue")
-      expect(inputs).toHaveLength(1)
+      expect(responses.inputs).toHaveLength(1)
       const blocks = ContextCompaction.list(chat.id)
       expect(blocks).toHaveLength(1)
       // 261010 Red 回收需求按完整请求算（60000-40000+1000=21000），历史粗估只有 ~45k，
@@ -1133,18 +994,13 @@ describe("session.compaction.process", () => {
       )
     }).pipe(withCompaction({
       llm: responses.layer,
-      config: cfg({ native: {
-        enabled: true, trigger_tokens: 60000, target_tokens: 40000,
-        reminder_tokens: 54000, summary_max_tokens: 1000,
-      } }),
+      config: cfg({ native: nativeSettings() }),
     }))
   })
 
   for (const kind of ["read", "bash", "text", "prefix", "zero"] as const) {
     itCompaction.instance(`native overflow preserves evidence and invokes the summary processor at most once (${kind})`, () => {
-      const responses = llm()
-      const inputs: LLM.StreamInput[] = []
-      responses.push(reply("Verified the first step. Further verification is pending.", input => inputs.push(input)))
+      const responses = llm("Verified the first step. Further verification is pending.")
       return Effect.gen(function* () {
         const ssn = yield* SessionNs.Service
         const ctx = yield* TestInstance
@@ -1173,13 +1029,13 @@ describe("session.compaction.process", () => {
         expect(ContextCompaction.content(ContextCompaction.getRaw(chat.id, done.id))).toContain(body)
         if (kind === "prefix" || kind === "zero") {
           expect(result).toBe("stop")
-          expect(inputs).toHaveLength(0)
+          expect(responses.inputs).toHaveLength(0)
           expect(blocks).toHaveLength(0)
           return
         }
         expect(result).toBe("continue")
-        expect(inputs).toHaveLength(1)
-        const request = JSON.stringify(inputs[0]!.messages)
+        expect(responses.inputs).toHaveLength(1)
+        const request = JSON.stringify(responses.inputs[0]!.messages)
         expect(request).toContain("FIRST TASK DATA")
         expect(request).not.toContain("This latest request")
         expect(request).not.toContain(body)
@@ -1196,19 +1052,15 @@ describe("session.compaction.process", () => {
       }).pipe(withCompaction({
         llm: responses.layer,
         provider: ProviderTest.fake({ model: createModel({ context: kind === "zero" ? 1000 : kind === "prefix" ? 1300 : 9000, output: 1000 }) }),
-        config: cfg({ native: {
-          enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000,
-        } }),
+        config: cfg({ native: nativeSettings() }),
       }))
     })
   }
 
   itCompaction.instance("native compaction rejects fully protected history without a model request", () => {
-    const evidence = spyOn(Log.create({ service: "session.compaction" }), "warn")
-    const responses = llm()
-    const inputs: LLM.StreamInput[] = []
-    responses.push(reply("This summary must never be requested.", (input) => inputs.push(input)))
+    const responses = llm("This summary must never be requested.")
     return Effect.gen(function* () {
+      const evidence = yield* captureLog("warn")
       const ssn = yield* SessionNs.Service
       const bus = yield* Bus.Service
       const chat = yield* ssn.create({ title: "Protected native history" })
@@ -1221,13 +1073,12 @@ describe("session.compaction.process", () => {
       yield* createUserMessage(chat.id, "Continue.")
       yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: true })
       const messages = yield* ssn.messages({ sessionID: chat.id })
-      expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "auto"))).toBe("stop")
-      expect(inputs).toHaveLength(0)
+      const input = compactionInput(chat.id, messages, "auto")
+      expect(yield* SessionCompaction.use.process(input)).toBe("stop")
+      expect(responses.inputs).toHaveLength(0)
       expect(ContextCompaction.list(chat.id)).toEqual([])
-      const summary = (yield* ssn.messages({ sessionID: chat.id })).findLast(
-        (message) => message.info.role === "assistant" && message.info.summary,
-      )
-      expect(summary?.info.role === "assistant" && summary.info.error?.name).toBe("ContextOverflowError")
+      const summary = summaryFor(yield* ssn.messages({ sessionID: chat.id }), input.parentID)
+      expect(summary.info.error?.name).toBe("ContextOverflowError")
       expect(ContextCompaction.getRaw(chat.id, messages[0]!.info.id)).toEqual(messages[0])
       const timing = evidence.mock.calls.find((call) => call[0] === "native compaction stages")?.[1]
       expect(timing).toMatchObject({
@@ -1241,9 +1092,7 @@ describe("session.compaction.process", () => {
   })
 
   itCompaction.instance("native timing does not mistake start events or empty deltas for content", () => {
-    const evidence = spyOn(Log.create({ service: "session.compaction" }), "warn")
-    const responses = llm()
-    responses.push(Stream.make(
+    const responses = llm(Stream.make(
       LLMEvent.textStart({ id: "empty" }),
       LLMEvent.textDelta({ id: "empty", text: "" }),
       LLMEvent.textEnd({ id: "empty" }),
@@ -1251,6 +1100,7 @@ describe("session.compaction.process", () => {
       LLMEvent.finish({ reason: "stop", usage: basicUsage() }),
     ))
     return Effect.gen(function* () {
+      const evidence = yield* captureLog("warn")
       const ssn = yield* SessionNs.Service
       const ctx = yield* TestInstance
       const chat = yield* ssn.create({ title: "Empty stream timing" })
@@ -1261,7 +1111,7 @@ describe("session.compaction.process", () => {
         text: "Completed work and evidence. ".repeat(500),
       })
       yield* createUserMessage(chat.id, "Continue implementation.")
-      yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
+      yield* createSummaryCompaction(chat.id)
       const messages = yield* ssn.messages({ sessionID: chat.id })
       yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))
       const timing = evidence.mock.calls.find((call) => call[0] === "native compaction stages")?.[1]
@@ -1271,10 +1121,7 @@ describe("session.compaction.process", () => {
       expect(timing?.attempts).toBe(1)
     }).pipe(withCompaction({
       llm: responses.layer,
-      config: cfg({ native: {
-        enabled: true, trigger_tokens: 60000, target_tokens: 40000,
-        reminder_tokens: 54000, summary_max_tokens: 1000,
-      } }),
+      config: cfg({ native: nativeSettings() }),
     }))
   })
 
@@ -1307,10 +1154,8 @@ describe("session.compaction.process", () => {
     const msg = yield* createUserMessage(session.id, "hello")
     const msgs = yield* ssn.messages({ sessionID: session.id })
     const done = yield* Deferred.make<void, Error>()
-    let seen = false
     const unsub = yield* bus.subscribeCallback(SessionCompaction.Event.Compacted, (evt) => {
       if (evt.properties.sessionID !== session.id) return
-      seen = true
       Deferred.doneUnsafe(done, Effect.void)
     })
     yield* Effect.addFinalizer(() => Effect.sync(unsub))
@@ -1319,7 +1164,6 @@ describe("session.compaction.process", () => {
 
     yield* Deferred.await(done).pipe(Effect.timeout("500 millis"))
     expect(result).toBe("continue")
-    expect(seen).toBe(true)
   })
 
   itCompaction.instance(
@@ -1332,16 +1176,11 @@ describe("session.compaction.process", () => {
 
       const result = yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", msg.id))
 
-      const summary = (yield* ssn.messages({ sessionID: session.id })).find(
-        (msg) => msg.info.role === "assistant" && msg.info.summary,
-      )
+      const summary = summaryFor(yield* ssn.messages({ sessionID: session.id }), msg.id)
 
       expect(result).toBe("stop")
-      expect(summary?.info.role).toBe("assistant")
-      if (summary?.info.role === "assistant") {
-        expect(summary.info.finish).toBe("error")
-        expect(JSON.stringify(summary.info.error)).toContain("Session too large to compact")
-      }
+      expect(summary.info.finish).toBe("error")
+      expect(JSON.stringify(summary.info.error)).toContain("Session too large to compact")
     }).pipe(withCompaction({ result: "compact" })),
   )
 
@@ -1370,26 +1209,20 @@ describe("session.compaction.process", () => {
     }
   })
 
-  itCompaction.instance(
-    "persists tail_start_id for retained recent turns",
-    Effect.gen(function* () {
-      const ssn = yield* SessionNs.Service
-      const session = yield* ssn.create({})
-      yield* createUserMessage(session.id, "first")
-      const keep = yield* createUserMessage(session.id, "second")
-      yield* createUserMessage(session.id, "third")
-      yield* createSummaryCompaction(session.id)
-
-      const msgs = yield* ssn.messages({ sessionID: session.id })
-      const parent = msgs.at(-1)?.info.id
-      expect(parent).toBeTruthy()
-      yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", parent!))
-
-      const part = yield* readCompactionPart(session.id)
-      expect(part?.type).toBe("compaction")
-      expect(part?.tail_start_id).toBe(keep.id)
-    }).pipe(withCompaction({ config: cfg({ tail_turns: 2, preserve_recent_tokens: 10_000 }) })),
-  )
+  for (const [title, recent, budget, keep] of [
+    ["persists tail_start_id for retained recent turns", "second", 10_000, "second"],
+    ["shrinks retained tail to fit preserve token budget", "x".repeat(2_000), 100, "third"],
+  ] as const) {
+    itCompaction.instance(title, Effect.gen(function* () {
+      const { id } = yield* SessionNs.use.create({})
+      yield* createUserMessage(id, "first")
+      const second = yield* createUserMessage(id, recent)
+      const third = yield* createUserMessage(id, "tiny")
+      yield* createSummaryCompaction(id)
+      const part = yield* compactHistory(id)
+      expect(part.tail_start_id).toBe(keep === "second" ? second.id : third.id)
+    }).pipe(withCompaction({ config: cfg({ tail_turns: 2, preserve_recent_tokens: budget }) })))
+  }
 
   // 261113 Red 摘要模型陷入重复时 processor 停流但不报供应商 usage，估算 step-finish 会把
   // 摘要停在 finish="unknown"；不在这里落失败终态，tail_start_id 会把截断摘要钉成成功边界，
@@ -1404,78 +1237,6 @@ describe("session.compaction.process", () => {
     ).pipe(Stream.concat(Stream.never))
   }
 
-  itCompaction.instance(
-    "legacy compaction marks a looping summary as failed and skips tail_start_id",
-    () => {
-      const responses = llm()
-      responses.push(loopedSummaryStream())
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        const first = yield* createUserMessage(session.id, "first")
-        yield* createUserMessage(session.id, "second")
-        yield* createUserMessage(session.id, "third")
-        yield* createSummaryCompaction(session.id)
-
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        expect(yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual"))).toBe("stop")
-
-        const all = yield* ssn.messages({ sessionID: session.id })
-        const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
-        expect(summary?.info.role).toBe("assistant")
-        if (summary?.info.role === "assistant") {
-          expect(summary.info.error?.name).toBe("TextLoopStoppedError")
-          expect(summary.info.finish).toBe("error")
-        }
-        const part = yield* readCompactionPart(session.id)
-        expect(part?.type).toBe("compaction")
-        expect(part?.tail_start_id).toBeUndefined()
-
-        // 失败摘要不构成成功边界：较早历史对模型仍可见
-        const visible = MessageV2.filterCompacted(all)
-        expect(visible.some((m) => m.info.id === first.id)).toBe(true)
-      }).pipe(withCompaction({ llm: responses.layer, config: cfg({ tail_turns: 2, preserve_recent_tokens: 10_000 }) }))
-    },
-  )
-
-  itCompaction.instance(
-    "native compaction marks a looping summary as failed without committing blocks",
-    () => {
-      const responses = llm()
-      responses.push(loopedSummaryStream())
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const ctx = yield* TestInstance
-        const chat = yield* ssn.create({})
-        const first = yield* createUserMessage(chat.id, "Earlier task")
-        const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-        yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
-        yield* createUserMessage(chat.id, "Current task")
-        yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
-
-        const messages = yield* ssn.messages({ sessionID: chat.id })
-        expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("stop")
-
-        const all = yield* ssn.messages({ sessionID: chat.id })
-        const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
-        expect(summary?.info.role).toBe("assistant")
-        if (summary?.info.role === "assistant") {
-          expect(summary.info.error?.name).toBe("TextLoopStoppedError")
-          expect(summary.info.finish).toBe("error")
-        }
-        // 不提交压缩块：失败摘要后面没有任何 checkpoint
-        expect(ContextCompaction.list(chat.id)).toHaveLength(0)
-      }).pipe(
-        withCompaction({
-          llm: responses.layer, provider: wide(),
-          config: cfg({
-            native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 },
-          }),
-        }),
-      )
-    },
-  )
-
   // 261113 Red 输出撞上长度上限（finish="length"）：摘要只是半份，压缩必须显式失败，
   // 不能让 tail_start_id / checkpoint 把它钉成成功边界。
   const truncatedSummaryStream = () =>
@@ -1487,75 +1248,6 @@ describe("session.compaction.process", () => {
       LLMEvent.finish({ reason: "length", usage: basicUsage() }),
     )
 
-  itCompaction.instance(
-    "legacy compaction rejects a length-truncated summary",
-    () => {
-      const responses = llm()
-      responses.push(truncatedSummaryStream())
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        const first = yield* createUserMessage(session.id, "first")
-        yield* createUserMessage(session.id, "second")
-        yield* createUserMessage(session.id, "third")
-        yield* createSummaryCompaction(session.id)
-
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        expect(yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual"))).toBe("stop")
-
-        const all = yield* ssn.messages({ sessionID: session.id })
-        const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
-        expect(summary?.info.role).toBe("assistant")
-        if (summary?.info.role === "assistant") {
-          expect(summary.info.error?.name).toBe("SummaryTruncatedError")
-          expect(summary.info.finish).toBe("error")
-        }
-        // 截断摘要不写边界：较早原文对模型仍可见
-        const part = yield* readCompactionPart(session.id)
-        expect(part?.tail_start_id).toBeUndefined()
-        expect(MessageV2.filterCompacted(all).some((m) => m.info.id === first.id)).toBe(true)
-      }).pipe(withCompaction({ llm: responses.layer, config: cfg({ tail_turns: 2, preserve_recent_tokens: 10_000 }) }))
-    },
-  )
-
-  itCompaction.instance(
-    "native compaction rejects a length-truncated summary without committing blocks",
-    () => {
-      const responses = llm()
-      responses.push(truncatedSummaryStream())
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const ctx = yield* TestInstance
-        const chat = yield* ssn.create({})
-        const first = yield* createUserMessage(chat.id, "Earlier task")
-        const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-        yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
-        yield* createUserMessage(chat.id, "Current task")
-        yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
-
-        const messages = yield* ssn.messages({ sessionID: chat.id })
-        expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("stop")
-
-        const all = yield* ssn.messages({ sessionID: chat.id })
-        const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
-        expect(summary?.info.role).toBe("assistant")
-        if (summary?.info.role === "assistant") {
-          expect(summary.info.error?.name).toBe("SummaryTruncatedError")
-          expect(summary.info.finish).toBe("error")
-        }
-        // 不提交压缩块：截断摘要后面没有任何 checkpoint
-        expect(ContextCompaction.list(chat.id)).toHaveLength(0)
-      }).pipe(
-        withCompaction({
-          llm: responses.layer, provider: wide(),
-          config: cfg({
-            native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 },
-          }),
-        }),
-      )
-    },
-  )
-
   // 261113 Red 供应商正常收尾（finish="stop"）但没吐出摘要正文：空摘要同样是半份
   // 结果，压缩不能把它钉成成功边界。
   const emptySummaryStream = () =>
@@ -1566,225 +1258,118 @@ describe("session.compaction.process", () => {
       LLMEvent.finish({ reason: "stop", usage: basicUsage() }),
     )
 
-  itCompaction.instance(
-    "legacy compaction rejects an empty summary",
-    () => {
-      const responses = llm()
-      responses.push(emptySummaryStream())
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        const first = yield* createUserMessage(session.id, "first")
-        yield* createUserMessage(session.id, "second")
-        yield* createUserMessage(session.id, "third")
-        yield* createSummaryCompaction(session.id)
+  for (const [title, stream, error] of [
+    ["a looping summary", loopedSummaryStream, "TextLoopStoppedError"],
+    ["a length-truncated summary", truncatedSummaryStream, "SummaryTruncatedError"],
+    ["an empty summary", emptySummaryStream, "SummaryEmptyError"],
+  ] as const) {
+    for (const native of [false, true]) {
+      const mode = native ? "native" : "legacy"
+      itCompaction.instance(`${mode} compaction rejects ${title} without hiding history`, () => {
+        const responses = llm(stream())
+        const config = native ? cfg({ native: nativeSettings() }) : cfg({ tail_turns: 2, preserve_recent_tokens: 10_000 })
+        return Effect.gen(function* () {
+          const ssn = yield* SessionNs.Service
+          const { id } = yield* ssn.create({})
+          const first = yield* createUserMessage(id, "Earlier task")
+          if (native) {
+            const done = yield* createAssistantMessage(id, first.id, (yield* TestInstance).directory)
+            yield* ssn.updatePart(textPart(id, done.id, "Completed implementation evidence. ".repeat(500)))
+          } else {
+            yield* createUserMessage(id, "second")
+          }
+          yield* createUserMessage(id, "Current task")
+          yield* createSummaryCompaction(id)
+          const input = compactionInput(id, yield* ssn.messages({ sessionID: id }), "manual")
+          expect(yield* SessionCompaction.use.process(input)).toBe("stop")
+          expect(responses.inputs).toHaveLength(1)
 
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        expect(yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual"))).toBe("stop")
-
-        const all = yield* ssn.messages({ sessionID: session.id })
-        const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
-        expect(summary?.info.role).toBe("assistant")
-        if (summary?.info.role === "assistant") {
-          expect(summary.info.error?.name).toBe("SummaryEmptyError")
+          const all = yield* ssn.messages({ sessionID: id })
+          const summary = summaryFor(all, input.parentID)
           expect(summary.info.finish).toBe("error")
-        }
-        // 空摘要不写边界：较早原文对模型仍可见
-        const part = yield* readCompactionPart(session.id)
-        expect(part?.tail_start_id).toBeUndefined()
-        expect(MessageV2.filterCompacted(all).some((m) => m.info.id === first.id)).toBe(true)
-      }).pipe(withCompaction({ llm: responses.layer, config: cfg({ tail_turns: 2, preserve_recent_tokens: 10_000 }) }))
-    },
-  )
+          expect(summary.info.error?.name).toBe(error)
+          const part = compactionPart(all, input.parentID)
+          expect(part.tail_start_id).toBeUndefined()
+          expect(part.tokens_after).toBeUndefined()
+          expect(ContextCompaction.list(id)).toHaveLength(0)
+          expect(MessageV2.filterCompacted(all).map((m) => m.info.id)).toContain(first.id)
+        }).pipe(withCompaction({ llm: responses.layer, config }))
+      })
+    }
+  }
 
-  itCompaction.instance(
-    "native compaction rejects an empty summary without committing blocks",
-    () => {
-      const responses = llm()
-      responses.push(emptySummaryStream())
+  for (const [title, text, budget, image] of [
+    ["falls back to full summary when even one recent turn exceeds preserve token budget", "y".repeat(2_000), 20, false],
+    ["falls back to full summary when retained tail media exceeds preserve token budget", "recent image turn", 100, true],
+  ] as const) {
+    itCompaction.instance(title, () => {
+      const responses = llm("summary")
       return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const ctx = yield* TestInstance
-        const chat = yield* ssn.create({})
-        const first = yield* createUserMessage(chat.id, "Earlier task")
-        const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
-        yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
-        yield* createUserMessage(chat.id, "Current task")
-        yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: ref, auto: false })
-
-        const messages = yield* ssn.messages({ sessionID: chat.id })
-        expect(yield* SessionCompaction.use.process(compactionInput(chat.id, messages, "manual"))).toBe("stop")
-
-        const all = yield* ssn.messages({ sessionID: chat.id })
-        const summary = all.find((m) => m.info.role === "assistant" && m.info.summary)
-        expect(summary?.info.role).toBe("assistant")
-        if (summary?.info.role === "assistant") {
-          expect(summary.info.error?.name).toBe("SummaryEmptyError")
-          expect(summary.info.finish).toBe("error")
+        const { id } = yield* SessionNs.use.create({})
+        yield* createUserMessage(id, "older")
+        const recent = yield* createUserMessage(id, text)
+        if (image) {
+          yield* SessionNs.use.updatePart({
+            id: PartID.ascending(), messageID: recent.id, sessionID: id, type: "file",
+            mime: "image/png", filename: "big.png", url: `data:image/png;base64,${"a".repeat(4_000)}`,
+          })
         }
-        // 不提交压缩块：空摘要后面没有任何 checkpoint
-        expect(ContextCompaction.list(chat.id)).toHaveLength(0)
-      }).pipe(
-        withCompaction({
-          llm: responses.layer, provider: wide(),
-          config: cfg({
-            native: { enabled: true, trigger_tokens: 60000, target_tokens: 40000, reminder_tokens: 54000, summary_max_tokens: 1000 },
-          }),
-        }),
-      )
-    },
-  )
+        yield* createSummaryCompaction(id)
+        expect((yield* compactHistory(id)).tail_start_id).toBeUndefined()
+        const captured = JSON.stringify(responses.inputs[0].messages)
+        expect(captured).toContain(text)
+        if (image) expect(captured).toContain("Attached image/png: big.png")
+      }).pipe(withCompaction({ llm: responses.layer, config: cfg({ tail_turns: 1, preserve_recent_tokens: budget }) }))
+    })
+  }
 
-  itCompaction.instance(
-    "shrinks retained tail to fit preserve token budget",
-    Effect.gen(function* () {
+  itCompaction.instance("compaction request keeps reasoning parts in head for prefix cache consistency", () => {
+    const stub = llm("summary")
+    return Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const test = yield* TestInstance
+      const session = yield* ssn.create({})
+      const user = yield* createUserMessage(session.id, "context text")
+      const assistant = yield* createAssistantMessage(session.id, user.id, test.directory)
+      yield* ssn.updatePart({
+        id: PartID.ascending(), messageID: assistant.id, sessionID: session.id, type: "reasoning",
+        text: "REASONING_SECRET", time: { start: 0 },
+      })
+      yield* ssn.updatePart(textPart(session.id, assistant.id, "assistant work"))
+      yield* createCompactionMarker(session.id)
+      yield* compactHistory(session.id)
+      const captured = JSON.stringify(stub.inputs[0].messages)
+      expect(captured).toContain("assistant work")
+      expect(captured).toContain("REASONING_SECRET")
+    }).pipe(withCompaction({ llm: stub.layer }))
+  })
+
+  itCompaction.instance("retains a split turn suffix when a later message fits the preserve token budget", () => {
+    const stub = llm("summary")
+    return Effect.gen(function* () {
+      const test = yield* TestInstance
       const ssn = yield* SessionNs.Service
       const session = yield* ssn.create({})
-      yield* createUserMessage(session.id, "first")
-      yield* createUserMessage(session.id, "x".repeat(2_000))
-      const keep = yield* createUserMessage(session.id, "tiny")
+      yield* createUserMessage(session.id, "older")
+      const recent = yield* createUserMessage(session.id, "recent turn")
+      const large = yield* createAssistantMessage(session.id, recent.id, test.directory)
+      yield* ssn.updatePart(textPart(session.id, large.id, "z".repeat(2_000)))
+      const keep = yield* createAssistantMessage(session.id, recent.id, test.directory)
+      yield* ssn.updatePart(textPart(session.id, keep.id, "keep tail"))
       yield* createSummaryCompaction(session.id)
+      const part = yield* compactHistory(session.id)
+      expect(part.tail_start_id).toBe(keep.id)
+      const captured = JSON.stringify(stub.inputs[0].messages)
+      expect(captured).toContain("zzzz")
+      expect(captured).not.toContain("keep tail")
 
-      const msgs = yield* ssn.messages({ sessionID: session.id })
-      const parent = msgs.at(-1)?.info.id
-      expect(parent).toBeTruthy()
-      yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", parent!))
-
-      const part = yield* readCompactionPart(session.id)
-      expect(part?.type).toBe("compaction")
-      expect(part?.tail_start_id).toBe(keep.id)
-    }).pipe(withCompaction({ config: cfg({ tail_turns: 2, preserve_recent_tokens: 100 }) })),
-  )
-
-  itCompaction.instance(
-    "falls back to full summary when even one recent turn exceeds preserve token budget",
-    () => {
-      const stub = llm()
-      let captured = ""
-      stub.push(reply("summary", (input) => (captured = JSON.stringify(input.messages))))
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        yield* createUserMessage(session.id, "first")
-        yield* createUserMessage(session.id, "y".repeat(2_000))
-        yield* createSummaryCompaction(session.id)
-
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        const parent = msgs.at(-1)?.info.id
-        expect(parent).toBeTruthy()
-        yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
-
-        const part = yield* readCompactionPart(session.id)
-        expect(part?.type).toBe("compaction")
-        expect(part?.tail_start_id).toBeUndefined()
-        expect(captured).toContain("yyyy")
-      }).pipe(withCompaction({ llm: stub.layer, config: cfg({ tail_turns: 1, preserve_recent_tokens: 20 }) }))
-    },
-    { git: true },
-  )
-
-  itCompaction.instance(
-    "compaction request keeps reasoning parts in head for prefix cache consistency",
-    () => {
-      const stub = llm()
-      let captured = ""
-      stub.push(reply("summary", (input) => (captured = JSON.stringify(input.messages))))
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const test = yield* TestInstance
-        const session = yield* ssn.create({})
-        const user = yield* createUserMessage(session.id, "context text")
-        const assistant = yield* createAssistantMessage(session.id, user.id, test.directory)
-        yield* ssn.updatePart({
-          id: PartID.ascending(), messageID: assistant.id, sessionID: session.id, type: "reasoning",
-          text: "REASONING_SECRET", time: { start: 0 },
-        })
-        yield* ssn.updatePart(textPart(session.id, assistant.id, "assistant work"))
-        yield* createCompactionMarker(session.id)
-
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        const parent = msgs.at(-1)?.info.id
-        expect(parent).toBeTruthy()
-        yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
-
-        expect(captured).toContain("assistant work")
-        expect(captured).toContain("REASONING_SECRET")
-      }).pipe(withCompaction({ llm: stub.layer }))
-    },
-    { git: true },
-  )
-
-  itCompaction.instance(
-    "falls back to full summary when retained tail media exceeds preserve token budget",
-    () => {
-      const stub = llm()
-      let captured = ""
-      stub.push(reply("summary", (input) => (captured = JSON.stringify(input.messages))))
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        yield* createUserMessage(session.id, "older")
-        const recent = yield* createUserMessage(session.id, "recent image turn")
-        yield* ssn.updatePart({
-          id: PartID.ascending(), messageID: recent.id, sessionID: session.id, type: "file",
-          mime: "image/png", filename: "big.png", url: `data:image/png;base64,${"a".repeat(4_000)}`,
-        })
-        yield* createSummaryCompaction(session.id)
-
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        const parent = msgs.at(-1)?.info.id
-        expect(parent).toBeTruthy()
-        yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
-
-        const part = yield* readCompactionPart(session.id)
-        expect(part?.type).toBe("compaction")
-        expect(part?.tail_start_id).toBeUndefined()
-        expect(captured).toContain("recent image turn")
-        expect(captured).toContain("Attached image/png: big.png")
-      }).pipe(withCompaction({ llm: stub.layer, config: cfg({ tail_turns: 1, preserve_recent_tokens: 100 }) }))
-    },
-    { git: true },
-  )
-
-  itCompaction.instance(
-    "retains a split turn suffix when a later message fits the preserve token budget",
-    () => {
-      const stub = llm()
-      let captured = ""
-      stub.push(reply("summary", (input) => (captured = JSON.stringify(input.messages))))
-      return Effect.gen(function* () {
-        const test = yield* TestInstance
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        yield* createUserMessage(session.id, "older")
-        const recent = yield* createUserMessage(session.id, "recent turn")
-        const large = yield* createAssistantMessage(session.id, recent.id, test.directory)
-        yield* ssn.updatePart(textPart(session.id, large.id, "z".repeat(2_000)))
-        const keep = yield* createAssistantMessage(session.id, recent.id, test.directory)
-        yield* ssn.updatePart(textPart(session.id, keep.id, "keep tail"))
-        yield* createSummaryCompaction(session.id)
-
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        const parent = msgs.at(-1)?.info.id
-        expect(parent).toBeTruthy()
-        yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
-
-        const part = yield* readCompactionPart(session.id)
-        console.error("DEBUG-TAIL", JSON.stringify({ got: part?.tail_start_id, want: keep.id, msgs: (yield* SessionNs.use.messages({ sessionID: session.id })).map((m) => m.info.role + ":" + m.info.id.slice(-6)) }))
-        expect(part?.type).toBe("compaction")
-        expect(part?.tail_start_id).toBe(keep.id)
-        expect(captured).toContain("zzzz")
-        expect(captured).not.toContain("keep tail")
-
-        const filtered = MessageV2.filterCompacted(MessageV2.stream(session.id))
-        expect(filtered.map((msg) => msg.info.id).slice(0, 3)).toEqual([parent!, expect.any(String), keep.id])
-        expect(filtered[1]?.info.role).toBe("assistant")
-        expect(filtered[1]?.info.role === "assistant" ? filtered[1].info.summary : false).toBe(true)
-        expect(filtered.map((msg) => msg.info.id)).not.toContain(large.id)
-      }).pipe(withCompaction({ llm: stub.layer, config: cfg({ tail_turns: 1, preserve_recent_tokens: 100 }) }))
-    },
-    { git: true },
-  )
+      const filtered = MessageV2.filterCompacted(MessageV2.stream(session.id))
+      const ids = filtered.map((msg) => msg.info.id)
+      expect(ids.slice(0, 3)).toEqual([part.messageID, expect.any(String), keep.id])
+      expect(filtered[1]?.info).toMatchObject({ role: "assistant", summary: true, parentID: part.messageID })
+      expect(ids).not.toContain(large.id)
+    }).pipe(withCompaction({ llm: stub.layer, config: cfg({ tail_turns: 1, preserve_recent_tokens: 100 }) }))
+  })
 
   itCompaction.instance(
     "allows plugins to disable synthetic continue prompt",
@@ -1854,17 +1439,15 @@ describe("session.compaction.process", () => {
 
     expect(result).toBe("continue")
     expect(last?.info.role).toBe("user")
-    if (last?.parts[0]?.type === "text") {
-      expect(last.parts[0].text).toContain("previous request exceeded the provider's size limit")
-    }
+    expect(last?.parts[0]).toMatchObject({
+      type: "text", text: expect.stringContaining("previous request exceeded the provider's size limit"),
+    })
   })
 
   itCompaction.instance(
     "tags summary requests and reports generation and validation separately from success",
     () => {
-      const stub = llm()
-      let compaction: boolean | undefined
-      stub.push(reply("summary", (input) => { compaction = input.compaction }))
+      const stub = llm("summary")
       return Effect.gen(function* () {
         const sessions = yield* SessionNs.Service
         const bus = yield* Bus.Service
@@ -1883,7 +1466,7 @@ describe("session.compaction.process", () => {
           parentID: msg.id, messages: yield* sessions.messages({ sessionID: session.id }),
           sessionID: session.id, auto: false,
         })
-        expect(compaction).toBe(true)
+        expect(stub.inputs[0].compaction).toBe(true)
         yield* Deferred.await(validated).pipe(Effect.timeout("1 second"))
         expect(phases).toEqual(["preparing", "generating", "validating"])
       }).pipe(withCompaction({ llm: stub.layer }))
@@ -1893,22 +1476,14 @@ describe("session.compaction.process", () => {
   itCompaction.instance(
     "stops quickly when aborted during retry backoff",
     () => {
-      const stub = llm()
-      stub.push(
-        Stream.fromAsyncIterable(
-          {
-            async *[Symbol.asyncIterator]() {
-              yield LLMEvent.stepStart({ index: 0 })
-              throw new APICallError({
-                message: "boom", url: "https://example.com/v1/chat/completions", requestBodyValues: {},
-                statusCode: 503, responseHeaders: { "retry-after-ms": "10000" },
-                responseBody: '{"error":"boom"}', isRetryable: true,
-              })
-            },
-          },
-          (err) => err,
-        ),
-      )
+      const stub = llm(Stream.make(LLMEvent.stepStart({ index: 0 })).pipe(
+        Stream.concat(Stream.fail(new APICallError({
+          message: "boom", url: "https://example.com/v1/chat/completions", requestBodyValues: {},
+          statusCode: 503, responseHeaders: { "retry-after-ms": "10000" },
+          responseBody: '{"error":"boom"}', isRetryable: true,
+        }))),
+      ))
+
 
       return Effect.gen(function* () {
         const ssn = yield* SessionNs.Service
@@ -1930,21 +1505,11 @@ describe("session.compaction.process", () => {
 
         const retry = yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
         expect(retry).toMatchObject({ type: "retry", compaction: { modelID: msg.model.modelID, attempt: 1 } })
-        const start = Date.now()
-        yield* Fiber.interrupt(fiber)
-        const exit = yield* Fiber.await(fiber).pipe(Effect.timeout("1 second"))
-
-        expect(Exit.isFailure(exit)).toBe(true)
-        if (Exit.isFailure(exit)) {
-          expect(Cause.hasInterrupts(exit.cause)).toBe(true)
-          // 261108 Red 语义是「中断不等 retry backoff（本用例 retry-after 10s）」，不是
-          // 「收尾零延迟」：halt 写库/发事件 + cleanup 本机实测 263–372ms，原 250ms 紧贴
-          // 实测中位数，Windows 上必然擦线。放宽到 1s 仍只有 backoff 的 1/10。
-          expect(Date.now() - start).toBeLessThan(1000)
-        }
+        // Bound cancellation itself. Fiber.interrupt already waits for cleanup, including the database writes.
+        const exit = yield* Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber)), Effect.timeout("1 second"))
+        expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
       }).pipe(withCompaction({ llm: stub.layer }))
     },
-    { git: true },
   )
 
   itCompaction.instance("does not leave a summary assistant when aborted before processor setup", function* () {
@@ -1959,159 +1524,85 @@ describe("session.compaction.process", () => {
         .pipe(Effect.forkChild)
 
       yield* Deferred.await(ready).pipe(Effect.timeout("1 second"))
-      yield* Fiber.interrupt(fiber)
-      const exit = yield* Fiber.await(fiber).pipe(Effect.timeout("250 millis"))
+      const exit = yield* Fiber.interrupt(fiber).pipe(Effect.andThen(Fiber.await(fiber)), Effect.timeout("1 second"))
+      expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
       const all = yield* ssn.messages({ sessionID: session.id })
-
-      expect(Exit.isFailure(exit)).toBe(true)
-      if (Exit.isFailure(exit)) expect(Cause.hasInterrupts(exit.cause)).toBe(true)
       expect(all.some((msg) => msg.info.role === "assistant" && msg.info.summary)).toBe(false)
     }).pipe(withCompaction({ plugin: plugin(ready) }))
-  }, { git: true })
+  })
 
-  itCompaction.instance(
-    "silently drops reasoning-delta arriving without prior reasoning-start",
-    () => {
-      // Regression: PR initially auto-created a reasoning Part for orphan deltas (no preceding
-      // reasoning-start). Reverted to match dev — drop silently. Pinned here so any future
-      // change to processor.ts reasoning-delta handling triggers this test.
-      const stub = llm()
-      stub.push(
-        Stream.make(
-          LLMEvent.reasoningDelta({ id: "orphan-1", text: "stray reasoning" }),
-          LLMEvent.textStart({ id: "txt-0" }),
-          LLMEvent.textDelta({ id: "txt-0", text: "summary" }),
-          LLMEvent.textEnd({ id: "txt-0" }),
-          LLMEvent.stepFinish({ index: 0, reason: "stop", usage: basicUsage() }),
-          LLMEvent.finish({ reason: "stop", usage: basicUsage() }),
-        ),
-      )
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        const msg = yield* createUserMessage(session.id, "hello")
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", msg.id))
+  itCompaction.instance("silently drops reasoning-delta arriving without prior reasoning-start", () => {
+    const stub = llm(Stream.make(LLMEvent.reasoningDelta({ id: "orphan-1", text: "stray reasoning" })).pipe(
+      Stream.concat(reply("summary")),
+    ))
+    return Effect.gen(function* () {
+      const { id } = yield* SessionNs.use.create({})
+      const msg = yield* createUserMessage(id, "hello")
+      const input = compactionInput(id, yield* SessionNs.use.messages({ sessionID: id }), "manual", msg.id)
+      expect(yield* SessionCompaction.use.process(input)).toBe("continue")
+      const summary = summaryFor(yield* SessionNs.use.messages({ sessionID: id }), msg.id)
+      expect(summary.parts.some((part) => part.type === "reasoning")).toBe(false)
+      expect(summary.parts.some((part) => part.type === "text" && part.text === "summary")).toBe(true)
+    }).pipe(withCompaction({ llm: stub.layer }))
+  })
 
-        const summary = (yield* ssn.messages({ sessionID: session.id })).find(
-          (item) => item.info.role === "assistant" && item.info.summary,
-        )
-        expect(summary?.parts.some((part) => part.type === "reasoning")).toBe(false)
-        // Sanity: the text part still got through.
-        expect(summary?.parts.some((part) => part.type === "text" && part.text === "summary")).toBe(true)
-      }).pipe(withCompaction({ llm: stub.layer }))
-    },
-    { git: true },
-  )
+  itCompaction.instance("does not allow tool calls while generating the summary", () => {
+    const stub = llm(Stream.make(
+      LLMEvent.toolCall({ id: "call-1", name: "_noop", input: {} }),
+      LLMEvent.stepFinish({ index: 0, reason: "tool-calls", usage: basicUsage() }),
+      LLMEvent.finish({ reason: "tool-calls", usage: basicUsage() }),
+    ))
+    return Effect.gen(function* () {
+      const { id } = yield* SessionNs.use.create({})
+      const msg = yield* createUserMessage(id, "hello")
+      const input = compactionInput(id, yield* SessionNs.use.messages({ sessionID: id }), "manual", msg.id)
+      yield* SessionCompaction.use.process(input)
+      const summary = summaryFor(yield* SessionNs.use.messages({ sessionID: id }), msg.id)
+      expect(summary.parts.some((part) => part.type === "tool")).toBe(false)
+    }).pipe(withCompaction({ llm: stub.layer }))
+  })
 
-  itCompaction.instance(
-    "does not allow tool calls while generating the summary",
-    () => {
-      const stub = llm()
-      stub.push(
-        Stream.make(
-          LLMEvent.toolCall({ id: "call-1", name: "_noop", input: {} }),
-          LLMEvent.stepFinish({ index: 0, reason: "tool-calls", usage: basicUsage() }),
-          LLMEvent.finish({ reason: "tool-calls", usage: basicUsage() }),
-        ),
-      )
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        const msg = yield* createUserMessage(session.id, "hello")
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        yield* SessionCompaction.use.process({ parentID: msg.id, messages: msgs, sessionID: session.id, auto: false })
+  itCompaction.instance("summarizes only the head while keeping recent tail out of summary input", () => {
+    const stub = llm("summary")
+    return Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const session = yield* ssn.create({})
+      yield* createUserMessage(session.id, "older context")
+      yield* createUserMessage(session.id, "keep this turn")
+      yield* createUserMessage(session.id, "and this one too")
+      yield* createCompactionMarker(session.id)
+      yield* compactHistory(session.id)
+      const captured = JSON.stringify(stub.inputs[0].messages)
+      expect(captured).toContain("older context")
+      expect(captured).not.toContain("keep this turn")
+      expect(captured).not.toContain("and this one too")
+      expect(captured).not.toContain("What did we do so far?")
+    }).pipe(withCompaction({ llm: stub.layer }))
+  })
 
-        const summary = (yield* ssn.messages({ sessionID: session.id })).find(
-          (item) => item.info.role === "assistant" && item.info.summary,
-        )
-
-        expect(summary?.info.role).toBe("assistant")
-        expect(summary?.parts.some((part) => part.type === "tool")).toBe(false)
-      }).pipe(withCompaction({ llm: stub.layer }))
-    },
-    { git: true },
-  )
-
-  itCompaction.instance(
-    "summarizes only the head while keeping recent tail out of summary input",
-    () => {
-      const stub = llm()
-      let captured = ""
-      stub.push(
-        reply("summary", (input) => {
-          captured = JSON.stringify(input.messages)
-        }),
-      )
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        yield* createUserMessage(session.id, "older context")
-        yield* createUserMessage(session.id, "keep this turn")
-        yield* createUserMessage(session.id, "and this one too")
-        yield* createCompactionMarker(session.id)
-
-        const msgs = yield* ssn.messages({ sessionID: session.id })
-        const parent = msgs.at(-1)?.info.id
-        expect(parent).toBeTruthy()
-        yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "manual", parent!))
-
-        expect(captured).toContain("older context")
-        expect(captured).not.toContain("keep this turn")
-        expect(captured).not.toContain("and this one too")
-        expect(captured).not.toContain("What did we do so far?")
-      }).pipe(withCompaction({ llm: stub.layer }))
-    },
-    { git: true },
-  )
-
-  itCompaction.instance(
-    "anchors repeated compactions with the previous summary",
-    () => {
-      const stub = llm()
-      let captured = ""
-      stub.push(reply("summary one"))
-      stub.push(
-        reply("summary two", (input) => {
-          captured = JSON.stringify(input.messages)
-        }),
-      )
-
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        yield* createUserMessage(session.id, "older context")
-        yield* createUserMessage(session.id, "keep this turn")
-        yield* createCompactionMarker(session.id)
-
-        let msgs = yield* ssn.messages({ sessionID: session.id })
-        let parent = msgs.at(-1)?.info.id
-        expect(parent).toBeTruthy()
-        yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
-
-        yield* createUserMessage(session.id, "latest turn")
-        yield* createCompactionMarker(session.id)
-
-        msgs = MessageV2.filterCompacted(MessageV2.stream(session.id))
-        parent = msgs.at(-1)?.info.id
-        expect(parent).toBeTruthy()
-        yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
-
-        expect(captured).toContain("<previous-summary>")
-        expect(captured).toContain("summary one")
-        expect(captured.match(/summary one/g)?.length).toBe(1)
-        expect(captured).toContain("## Constraints & Preferences")
-        expect(captured).toContain("## Progress")
-      }).pipe(withCompaction({ llm: stub.layer }))
-    },
-    { git: true },
-  )
+  itCompaction.instance("anchors repeated compactions with the previous summary", () => {
+    const stub = llm("summary one", "summary two")
+    return Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const session = yield* ssn.create({})
+      yield* createUserMessage(session.id, "older context")
+      yield* createUserMessage(session.id, "keep this turn")
+      yield* createCompactionMarker(session.id)
+      yield* compactHistory(session.id)
+      yield* createUserMessage(session.id, "latest turn")
+      yield* createCompactionMarker(session.id)
+      yield* compactHistory(session.id, MessageV2.filterCompacted(MessageV2.stream(session.id)))
+      expect(stub.inputs).toHaveLength(2)
+      const captured = JSON.stringify(stub.inputs[1].messages)
+      expect(captured).toContain("<previous-summary>")
+      expect(captured.match(/summary one/g)?.length).toBe(1)
+      expect(captured).toContain("## Constraints & Preferences")
+      expect(captured).toContain("## Progress")
+    }).pipe(withCompaction({ llm: stub.layer }))
+  })
 
   itCompaction.instance("keeps recent pre-compaction turns across repeated compactions", () => {
-    const stub = llm()
-    stub.push(reply("summary one"))
-    stub.push(reply("summary two"))
-
+    const stub = llm("summary one", "summary two")
     return Effect.gen(function* () {
       const ssn = yield* SessionNs.Service
       const session = yield* ssn.create({})
@@ -2119,19 +1610,10 @@ describe("session.compaction.process", () => {
       const u2 = yield* createUserMessage(session.id, "two")
       const u3 = yield* createUserMessage(session.id, "three")
       yield* createCompactionMarker(session.id)
-
-      let msgs = yield* ssn.messages({ sessionID: session.id })
-      let parent = msgs.at(-1)?.info.id
-      expect(parent).toBeTruthy()
-      yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
-
+      yield* compactHistory(session.id)
       const u4 = yield* createUserMessage(session.id, "four")
       yield* createCompactionMarker(session.id)
-
-      msgs = MessageV2.filterCompacted(MessageV2.stream(session.id))
-      parent = msgs.at(-1)?.info.id
-      expect(parent).toBeTruthy()
-      yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
+      yield* compactHistory(session.id, MessageV2.filterCompacted(MessageV2.stream(session.id)))
 
       const filtered = MessageV2.filterCompacted(MessageV2.stream(session.id))
       const ids = filtered.map((msg) => msg.info.id)
@@ -2158,228 +1640,119 @@ describe("session.compaction.process", () => {
       const keepReply = yield* createAssistantMessage(session.id, keep.id, test.directory)
       yield* ssn.updatePart(textPart(session.id, keepReply.id, "keep reply"))
 
-      yield* createCompactionMarker(session.id)
-      const firstCompaction = (yield* ssn.messages({ sessionID: session.id })).at(-1)?.info.id
-      expect(firstCompaction).toBeTruthy()
-      yield* createSummaryAssistantMessage(session.id, firstCompaction!, test.directory, "summary ".repeat(800))
+      const firstCompaction = yield* createCompactionMarker(session.id)
+      yield* createAssistantMessage(session.id, firstCompaction, test.directory, "summary ".repeat(800))
 
       const recent = yield* createUserMessage(session.id, "recent turn")
       const recentReply = yield* createAssistantMessage(session.id, recent.id, test.directory)
       yield* ssn.updatePart(textPart(session.id, recentReply.id, "recent reply"))
 
       yield* createCompactionMarker(session.id)
-      const msgs = yield* ssn.messages({ sessionID: session.id })
-      const parent = msgs.at(-1)?.info.id
-      expect(parent).toBeTruthy()
-      yield* SessionCompaction.use.process({ parentID: parent!, messages: msgs, sessionID: session.id, auto: false })
-
-      const part = yield* readCompactionPart(session.id)
-      expect(part?.type).toBe("compaction")
-      expect(part?.tail_start_id).toBe(keep.id)
+      const part = yield* compactHistory(session.id)
+      expect(part.tail_start_id).toBe(keep.id)
     }).pipe(withCompaction({ config: cfg({ tail_turns: 2, preserve_recent_tokens: 500 }) })),
   )
 
-  // 261113 Red 熔断状态只能由「成功」推进：中间失败一次不能把下一次尝试算成第 3 次。
-  // 直接驱动真实 SessionCompaction service（不经过 prompt 循环），失败用真实 LLM 流错误触发。
-  itCompaction.instance(
-    "does not advance the rapid-refill streak when a compaction fails",
-    () => {
-      const stub = llm()
-      stub.push(reply("summary one"))
-      stub.push(
-        Stream.fromAsyncIterable(
-          {
-            async *[Symbol.asyncIterator]() {
-              yield LLMEvent.stepStart({ index: 0 })
-              throw new Error("compaction request failed")
-            },
-          },
-          (err) => err,
-        ),
-      )
-      stub.push(reply("summary two"))
-
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const session = yield* ssn.create({})
-        const breakerErrors = yield* collectBreakerErrors(session.id)
-
-        const first = yield* createUserMessage(session.id, "root")
-        const firstMessages = yield* ssn.messages({ sessionID: session.id })
-        const firstResult = yield* SessionCompaction.use.process({
-          parentID: first.id, messages: firstMessages, sessionID: session.id, auto: true,
-        })
-
-        const second = yield* createUserMessage(session.id, "rapid retry")
-        const secondMessages = yield* ssn.messages({ sessionID: session.id })
-        const failedResult = yield* SessionCompaction.use.process({
-          parentID: second.id, messages: secondMessages, sessionID: session.id, auto: true,
-        })
-
-        const third = yield* createUserMessage(session.id, "after the failure")
-        const thirdMessages = yield* ssn.messages({ sessionID: session.id })
-        const retryResult = yield* SessionCompaction.use.process({
-          parentID: third.id, messages: thirdMessages, sessionID: session.id, auto: true,
-        })
-
-        const all = yield* ssn.messages({ sessionID: session.id })
-        expect(firstResult).toBe("continue")
-        expect(failedResult).toBe("stop")
-        expect(retryResult).toBe("continue")
-        expect(
-          all.some(
-            (message) =>
-              message.info.role === "assistant" && message.info.summary && message.info.parentID === third.id,
-          ),
-        ).toBe(true)
-        expect(breakerErrors).toEqual([])
-      }).pipe(withCompaction({ llm: stub.layer }))
-    },
-    { git: true },
-  )
+  itCompaction.instance("does not advance the rapid-refill streak when a compaction fails", () => {
+    const failed = Stream.make(LLMEvent.stepStart({ index: 0 })).pipe(
+      Stream.concat(Stream.fail(new Error("compaction request failed"))),
+    )
+    const stub = llm("summary one", failed, "summary two")
+    return Effect.gen(function* () {
+      const { id } = yield* SessionNs.use.create({})
+      const errors = yield* collectBreakerErrors(id)
+      yield* compactTurn(id, "root", "auto")
+      yield* compactTurn(id, "rapid retry", "auto", "stop")
+      const retry = yield* compactTurn(id, "after the failure", "auto")
+      const summary = summaryFor(yield* SessionNs.use.messages({ sessionID: id }), retry.id)
+      expect(MessageV2.summaryText(summary)).toBe("summary two")
+      expect(errors).toEqual([])
+    }).pipe(withCompaction({ llm: stub.layer }))
+  })
 
   // 261113 Red 手动压缩不参与追踪：边界不能被挪到手动压缩上，否则手动压缩之前已经
   // 跑满阈值的 tool turn 会被排除，下一次自动压缩被误判成快速回填。
-  itCompaction.instance(
-    "does not move the rapid-refill boundary on manual compaction",
-    () => {
-      const stub = llm()
-      stub.push(reply("auto one"))
-      stub.push(reply("auto two"))
-      stub.push(reply("manual"))
-      stub.push(reply("auto three"))
+  itCompaction.instance("does not move the rapid-refill boundary on manual compaction", () => {
+    const stub = llm("auto one", "auto two", "manual", "auto three")
+    return Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const test = yield* TestInstance
+      const session = yield* ssn.create({})
+      const breakerErrors = yield* collectBreakerErrors(session.id)
+      yield* compactTurn(session.id, "root", "auto")
+      const second = yield* compactTurn(session.id, "rapid refill", "auto")
 
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const test = yield* TestInstance
-        const session = yield* ssn.create({})
-        const breakerErrors = yield* collectBreakerErrors(session.id)
-
-        const first = yield* createUserMessage(session.id, "root")
-        const firstMessages = yield* ssn.messages({ sessionID: session.id })
-        const firstResult = yield* SessionCompaction.use.process({
-          parentID: first.id, messages: firstMessages, sessionID: session.id, auto: true,
+      // 第二次压缩之后跑满阈值量的完整 tool turn：它们属于上次自动压缩边界之后。
+      for (let index = 0; index < RAPID_REFILL_TURNS; index++) {
+        const turn = yield* createAssistantMessage(session.id, second.id, test.directory)
+        yield* ssn.updatePart({
+          id: PartID.ascending(), messageID: turn.id, sessionID: session.id, type: "tool",
+          callID: `call-${index}`, tool: "read",
+          state: {
+            status: "completed", input: {}, output: "ok", title: "done",
+            metadata: {}, time: { start: Date.now(), end: Date.now() },
+          },
         })
-        expect(firstResult).toBe("continue")
+      }
 
-        const second = yield* createUserMessage(session.id, "rapid refill")
-        const secondMessages = yield* ssn.messages({ sessionID: session.id })
-        const secondResult = yield* SessionCompaction.use.process({
-          parentID: second.id, messages: secondMessages, sessionID: session.id, auto: true,
-        })
-        expect(secondResult).toBe("continue")
-
-        // 第二次压缩之后跑满阈值量的完整 tool turn：它们属于上次自动压缩边界之后。
-        for (let index = 0; index < RAPID_REFILL_TURNS; index++) {
-          const turn = yield* createAssistantMessage(session.id, second.id, test.directory)
-          yield* ssn.updatePart({
-            id: PartID.ascending(), messageID: turn.id, sessionID: session.id, type: "tool",
-            callID: `call-${index}`, tool: "read",
-            state: {
-              status: "completed", input: {}, output: "ok", title: "done",
-              metadata: {}, time: { start: Date.now(), end: Date.now() },
-            },
-          })
-        }
-
-        const manual = yield* createUserMessage(session.id, "manual compaction")
-        const manualMessages = yield* ssn.messages({ sessionID: session.id })
-        const manualResult = yield* SessionCompaction.use.process({
-          parentID: manual.id, messages: manualMessages, sessionID: session.id, auto: false,
-        })
-        expect(manualResult).toBe("continue")
-
-        const after = yield* createUserMessage(session.id, "after manual")
-        const afterMessages = yield* ssn.messages({ sessionID: session.id })
-        const result = yield* SessionCompaction.use.process({
-          parentID: after.id, messages: afterMessages, sessionID: session.id, auto: true,
-        })
-
-        expect(result).toBe("continue")
-        expect(breakerErrors).toEqual([])
-      }).pipe(withCompaction({ llm: stub.layer }))
-    },
-    { git: true },
-  )
+      yield* compactTurn(session.id, "manual compaction", "manual")
+      yield* compactTurn(session.id, "after manual", "auto")
+      expect(breakerErrors).toEqual([])
+    }).pipe(withCompaction({ llm: stub.layer }))
+  })
 
   // 261113 Red 熔断必须显式失败，但不能把 pending compaction task 永久留在队列里：
   // 真实 SessionPrompt.loop 会先 pop 旧 task，导致用户消息永远到不了模型。
   // 修复：熔断时写既有约定的 failed summary（latest 的 failedCompactions 据此退休 task），
   // 只标失败、不写 compaction boundary。
-  itCompaction.instance(
-    "retires the compaction task after the breaker trips",
-    () => {
-      const stub = llm()
-      stub.push(reply("auto one"))
-      stub.push(reply("auto two"))
+  itCompaction.instance("retires the compaction task after the breaker trips", () => {
+    const stub = llm("auto one", "auto two")
+    return Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const bus = yield* Bus.Service
+      const session = yield* ssn.create({})
+      const breakerErrors = yield* collectBreakerErrors(session.id)
+      yield* compactTurn(session.id, "root", "auto")
+      yield* compactTurn(session.id, "rapid refill", "auto")
 
-      return Effect.gen(function* () {
-        const ssn = yield* SessionNs.Service
-        const bus = yield* Bus.Service
-        const session = yield* ssn.create({})
-        const breakerErrors = yield* collectBreakerErrors(session.id)
+      // 前两次成功压缩本来就会发 Compacted；只观察熔断这一步是否被误当成功。
+      const compacted: string[] = []
+      const offCompacted = yield* bus.subscribeCallback(SessionCompaction.Event.Compacted, (evt) => {
+        if (evt.properties.sessionID === session.id) compacted.push(evt.properties.sessionID)
+      })
+      yield* Effect.addFinalizer(() => Effect.sync(offCompacted))
 
-        const first = yield* createUserMessage(session.id, "root")
-        const firstMessages = yield* ssn.messages({ sessionID: session.id })
-        yield* SessionCompaction.use.process(compactionInput(session.id, firstMessages, "auto", first.id))
+      const pending = yield* tripBreaker(session.id)
+      expect(stub.inputs).toHaveLength(2)
+      // bus.subscribeCallback 在 fork 出的 scoped fiber 里异步投递
+      // （src/bus/index.ts on(): Stream.runForEach + Promise.resolve().then），
+      // process 返回时回调可能还没跑；等事件真正到达后再断言数量。
+      yield* pollWithTimeout(
+        Effect.sync(() => (breakerErrors.length >= 1 ? true : undefined)),
+        "breaker event was not delivered",
+      )
+      expect(breakerErrors).toHaveLength(1)
 
-        const second = yield* createUserMessage(session.id, "rapid refill")
-        const secondMessages = yield* ssn.messages({ sessionID: session.id })
-        yield* SessionCompaction.use.process(compactionInput(session.id, secondMessages, "auto", second.id))
+      // 旧 pending 用户消息保留（不删用户消息），失败的 summary 挂在它下面。
+      const after = yield* ssn.messages({ sessionID: session.id })
+      const failed = summaryFor(after, pending)
+      expect(failed.info.finish).toBe("error")
+      expect(failed.info.time.completed).toBeDefined()
+      expect(failed.info.error).toBeDefined()
+      expect(JSON.stringify(failed.info.error)).toContain("compact_rapid_refill_breaker")
 
-        // 前两次成功压缩本来就会发 Compacted；只观察熔断这一步是否被误当成功。
-        const compacted: string[] = []
-        const offCompacted = yield* bus.subscribeCallback(SessionCompaction.Event.Compacted, (evt) => {
-          if (evt.properties.sessionID === session.id) compacted.push(evt.properties.sessionID)
-        })
-        yield* Effect.addFinalizer(() => Effect.sync(offCompacted))
+      // 不误当压缩成功：marker 没有 boundary/tail，也没有 compacted 事件。
+      const part = compactionPart(after, pending)
+      expect(part.tail_start_id).toBeUndefined()
+      expect(part.tokens_after).toBeUndefined()
+      expect(compacted).toEqual([])
 
-        // 第三次自动压缩：真实 create 出 pending compaction 用户消息，process 在入口熔断。
-        yield* SessionCompaction.use.create({ sessionID: session.id, agent: "build", model: ref, auto: true })
-        const pending = (yield* ssn.messages({ sessionID: session.id })).at(-1)
-        if (!pending || pending.info.role !== "user") throw new Error("expected a pending compaction message")
-        const blockedMessages = yield* ssn.messages({ sessionID: session.id })
-        const blocked = yield* SessionCompaction.use.process({
-          parentID: pending.info.id, messages: blockedMessages, sessionID: session.id, auto: true,
-        })
-        expect(blocked).toBe("stop")
-        // bus.subscribeCallback 在 fork 出的 scoped fiber 里异步投递
-        // （src/bus/index.ts on(): Stream.runForEach + Promise.resolve().then），
-        // process 返回时回调可能还没跑；等事件真正到达后再断言数量。
-        yield* pollWithTimeout(
-          Effect.sync(() => (breakerErrors.length >= 1 ? true : undefined)),
-          "breaker event was not delivered",
-        )
-        expect(breakerErrors).toHaveLength(1)
-
-        // 旧 pending 用户消息保留（不删用户消息），失败的 summary 挂在它下面。
-        const after = yield* ssn.messages({ sessionID: session.id })
-        expect(after.some((message) => message.info.id === pending.info.id)).toBe(true)
-        const failed = after.findLast(
-          (message) => message.info.role === "assistant" && message.info.parentID === pending.info.id,
-        )
-        if (!failed || failed.info.role !== "assistant") throw new Error("expected a failed summary marker")
-        expect(failed.info.summary).toBe(true)
-        expect(failed.info.finish).toBe("error")
-        expect(failed.info.time.completed).toBeDefined()
-        expect(failed.info.error).toBeDefined()
-        expect(JSON.stringify(failed.info.error)).toContain("compact_rapid_refill_breaker")
-
-        // 不误当压缩成功：marker 没有 boundary/tail，也没有 compacted 事件。
-        const marker = after.find((message) => message.info.id === pending.info.id)
-        const part = marker?.parts.find((item): item is MessageV2.CompactionPart => item.type === "compaction")
-        expect(part?.tail_start_id).toBeUndefined()
-        expect(part?.tokens_after).toBeUndefined()
-        expect(compacted).toEqual([])
-
-        // 下一次用户轮：failed summary 让 latest() 退休旧 task，不再重复命中。
-        yield* createUserMessage(session.id, "next question")
-        const msgs = yield* MessageV2.filterCompactedEffect(session.id)
-        expect(MessageV2.latest(msgs).tasks.some((task) => task.type === "compaction")).toBe(false)
-      }).pipe(withCompaction({ llm: stub.layer }))
-    },
-    { git: true },
-  )
+      // 下一次用户轮：failed summary 让 latest() 退休旧 task，不再重复命中。
+      yield* createUserMessage(session.id, "next question")
+      const msgs = yield* MessageV2.filterCompactedEffect(session.id)
+      expect(MessageV2.latest(msgs).tasks.some((task) => task.type === "compaction")).toBe(false)
+    }).pipe(withCompaction({ llm: stub.layer }))
+  })
 })
 
 // 261113 Red 快速回填熔断的真实 loop 回归：熔断后的 pending compaction task 不能在
@@ -2387,34 +1760,15 @@ describe("session.compaction.process", () => {
 describe("session.compaction rapid-refill breaker loop", () => {
   itPrompt.live("the next user turn reaches the model after the breaker trips", withServer(function* ({ llm }) {
     const ssn = yield* SessionNs.Service
-    const compact = yield* SessionCompaction.Service
     const prompt = yield* SessionPrompt.Service
     const session = yield* ssn.create({ title: "breaker loop regression" })
 
     // 两次成功的自动压缩：第一次建立边界，第二次构成快速回填。
-    const first = yield* createUserMessage(session.id, "root")
     yield* llm.text("summary one")
-    yield* compact.process({
-      parentID: first.id, messages: yield* ssn.messages({ sessionID: session.id }), sessionID: session.id,
-      auto: true,
-    })
-
-    const second = yield* createUserMessage(session.id, "rapid refill")
+    yield* compactTurn(session.id, "root", "auto")
     yield* llm.text("summary two")
-    yield* compact.process({
-      parentID: second.id, messages: yield* ssn.messages({ sessionID: session.id }), sessionID: session.id,
-      auto: true,
-    })
-
-    // 第三次自动压缩：真实 create 出 pending compaction task，process 在入口熔断。
-    yield* compact.create({ sessionID: session.id, agent: "build", model: ref, auto: true })
-    const pending = (yield* ssn.messages({ sessionID: session.id })).at(-1)
-    if (!pending || pending.info.role !== "user") throw new Error("expected a pending compaction message")
-    const blocked = yield* compact.process({
-      parentID: pending.info.id, messages: yield* ssn.messages({ sessionID: session.id }),
-      sessionID: session.id, auto: true,
-    })
-    expect(blocked).toBe("stop")
+    yield* compactTurn(session.id, "rapid refill", "auto")
+    yield* tripBreaker(session.id)
 
     // 用户主动发送下一条消息：loop 必须先退休旧 task，再真实请求模型。
     yield* createUserMessage(session.id, "please answer")
@@ -2428,83 +1782,40 @@ describe("session.compaction rapid-refill breaker loop", () => {
       ),
     ).toBe(true)
     expect(yield* llm.calls).toBe(3)
-  }, { git: true, config: (url) => breakerProviderCfg(url) }))
+  }, { git: true, config: providerCfg }))
 })
 describe("util.token.estimate", () => {
-  test("estimates tokens from text (4 chars per token)", () => {
-    expect(Token.estimate("x".repeat(4000))).toBe(1000)
-  })
-
-  test("estimates tokens from larger text", () => {
-    expect(Token.estimate("y".repeat(20_000))).toBe(5000)
-  })
-
-  test("returns 0 for empty string", () => {
-    expect(Token.estimate("")).toBe(0)
-  })
+  for (const [chars, tokens] of [[0, 0], [4_000, 1_000], [20_000, 5_000]] as const) {
+    test(`estimates ${chars} ASCII characters as ${tokens} tokens`, () => {
+      expect(Token.estimate("x".repeat(chars))).toBe(tokens)
+    })
+  }
 })
 
 describe("SessionNs.getUsage", () => {
   describe("tiered pricing (DeepSeek peak/off-peak)", () => {
     const deepseekModel = {
-      ...createModel({ context: 100_000, output: 32_000 }),
+      ...createModel(),
       id: "deepseek-v4-flash", providerID: "deepseek",
     } as Provider.Model
     const oneMillionInput = usage({ inputTokens: 1_000_000, outputTokens: 0, totalTokens: 1_000_000 })
 
-    test("charges legacy flat rate before 2026-08-17", () => {
-      // 2026-08-10T04:00Z = 北京时间 12:00，仍在旧价段
-      const result = SessionNs.getUsage({
-        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-10T04:00:00Z"),
+    // Explicit Beijing offsets keep the tariff windows independent of the host timezone.
+    for (const [title, dates, cost] of [
+      ["charges legacy flat rate before 2026-08-17", ["2026-08-10T12:00"], 1],
+      ["charges peak rate during 9:00-12:00 Beijing", ["2026-08-20T10:00"], 3],
+      ["charges peak rate during 14:00-18:00 Beijing", ["2026-08-20T15:00"], 3],
+      ["charges off-peak rate at night", ["2026-08-20T20:00"], 1.5],
+      ["charges off-peak on weekend mornings", ["2026-08-22T10:00", "2026-08-23T10:00"], 1.5],
+      ["charges peak on Monday high window after weekend rule", ["2026-08-24T10:00"], 3],
+    ] as const) {
+      test(title, () => {
+        for (const date of dates) {
+          const time = Date.parse(`${date}:00+08:00`)
+          expect(SessionNs.getUsage({ model: deepseekModel, usage: oneMillionInput, time }).cost).toBeCloseTo(cost)
+        }
       })
-      expect(result.cost).toBeCloseTo(1) // 旧价 input 1 CNY / 1M
-    })
-
-    test("charges peak rate during 9:00-12:00 Beijing", () => {
-      // 2026-08-20T02:00Z = 北京时间 10:00（高峰）
-      const result = SessionNs.getUsage({
-        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-20T02:00:00Z"),
-      })
-      expect(result.cost).toBeCloseTo(3) // 高峰 input 3 CNY / 1M
-    })
-
-    test("charges peak rate during 14:00-18:00 Beijing", () => {
-      // 2026-08-20T07:00Z = 北京时间 15:00（高峰）
-      const result = SessionNs.getUsage({
-        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-20T07:00:00Z"),
-      })
-      expect(result.cost).toBeCloseTo(3)
-    })
-
-    test("charges off-peak rate at night", () => {
-      // 2026-08-20T12:00Z = 北京时间 20:00（空闲）
-      const result = SessionNs.getUsage({
-        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-20T12:00:00Z"),
-      })
-      expect(result.cost).toBeCloseTo(1.5) // 空闲 input 1.5 CNY / 1M
-    })
-
-    test("charges off-peak on Saturday high window (260823 new rule)", () => {
-      // 2026-08-22T02:00Z = 周六 北京时间 10:00（高峰窗口时刻）→ 周六全天空闲
-      const saturday = SessionNs.getUsage({
-        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-22T02:00:00Z"),
-      })
-      expect(saturday.cost).toBeCloseTo(1.5) // 空闲 input 1.5 CNY / 1M
-
-      // 2026-08-23T02:00Z = 周日 北京时间 10:00（高峰窗口时刻）→ 周日全天空闲
-      const sunday = SessionNs.getUsage({
-        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-23T02:00:00Z"),
-      })
-      expect(sunday.cost).toBeCloseTo(1.5)
-    })
-
-    test("charges peak on Monday high window after weekend rule", () => {
-      // 2026-08-24T02:00Z = 周一 北京时间 10:00（高峰窗口 + 工作日）
-      const result = SessionNs.getUsage({
-        model: deepseekModel, usage: oneMillionInput, time: Date.parse("2026-08-24T02:00:00Z"),
-      })
-      expect(result.cost).toBeCloseTo(3)
-    })
+    }
 
     test("falls back to static model.cost when time is absent", () => {
       const result = SessionNs.getUsage({ model: deepseekModel, usage: oneMillionInput })
@@ -2513,7 +1824,7 @@ describe("SessionNs.getUsage", () => {
   })
 
   test("normalizes standard usage to token format", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
+    const model = createModel()
     const result = SessionNs.getUsage({
       model,
       usage: usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500 }),
@@ -2527,7 +1838,7 @@ describe("SessionNs.getUsage", () => {
   })
 
   test("a cache read of zero has coverage, missing and write-only accounting do not", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
+    const model = createModel()
     const missing = SessionNs.getUsage({ model, usage: usage({ inputTokens: 1000 }) })
     const zero = SessionNs.getUsage({ model, usage: usage({ inputTokens: 1000, cacheReadInputTokens: 0 }) })
     const write = SessionNs.getUsage({ model, usage: usage({ inputTokens: 1000, cacheWriteInputTokens: 50 }) })
@@ -2537,19 +1848,20 @@ describe("SessionNs.getUsage", () => {
     expect(write.tokens.cache).toEqual({ read: 0, miss: 950, write: 50, covered: 0 })
   })
 
-  test("extracts cached tokens to cache.read", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
-    const result = SessionNs.getUsage({
-      model,
-      usage: usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500, cacheReadInputTokens: 200 }),
+  for (const [title, metadata] of [
+    ["extracts cached tokens to cache.read", undefined],
+    ["subtracts cached tokens for anthropic provider", { anthropic: {} }],
+  ] as const) {
+    test(title, () => {
+      const item = usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500, cacheReadInputTokens: 200 })
+      const result = SessionNs.getUsage({ model: createModel(), usage: item, metadata })
+      expect(result.tokens.input).toBe(800)
+      expect(result.tokens.cache.read).toBe(200)
     })
-
-    expect(result.tokens.input).toBe(800)
-    expect(result.tokens.cache.read).toBe(200)
-  })
+  }
 
   test("handles anthropic cache write metadata", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
+    const model = createModel()
     const result = SessionNs.getUsage({
       model,
       usage: usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500 }),
@@ -2619,21 +1931,8 @@ describe("SessionNs.getUsage", () => {
     })
   })
 
-  test("subtracts cached tokens for anthropic provider", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
-    // AI SDK v6 normalizes inputTokens to include cached tokens for all providers
-    const result = SessionNs.getUsage({
-      model,
-      usage: usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500, cacheReadInputTokens: 200 }),
-      metadata: { anthropic: {} },
-    })
-
-    expect(result.tokens.input).toBe(800)
-    expect(result.tokens.cache.read).toBe(200)
-  })
-
   test("separates reasoning tokens from output tokens", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
+    const model = createModel()
     const result = SessionNs.getUsage({
       model,
       usage: usage({ inputTokens: 1000, outputTokens: 500, reasoningTokens: 100, totalTokens: 1500 }),
@@ -2660,7 +1959,7 @@ describe("SessionNs.getUsage", () => {
   })
 
   test("handles undefined optional values gracefully", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
+    const model = createModel()
     const result = SessionNs.getUsage({ model, usage: usage({ inputTokens: 0, outputTokens: 0, totalTokens: 0 }) })
 
     expect(result.tokens.input).toBe(0)
@@ -2687,7 +1986,7 @@ describe("SessionNs.getUsage", () => {
   // 与 tokens.total 的区别要紧——total 在 processor 里跨 step 累加（260706 为让 cost 与缓存
   // 命中率对账），拿它当上下文会虚高成倍数。
   describe("tokens.context（上下文窗口口径）", () => {
-    const model = createModel({ context: 100_000, output: 32_000 })
+    const model = createModel()
 
     test("context = 本次请求提示词总量，不含输出", () => {
       const result = SessionNs.getUsage({
@@ -2763,51 +2062,23 @@ describe("SessionNs.getUsage", () => {
     expect(result.cost).toBe(0.9 + 0.4)
   })
 
-  test.each(["@ai-sdk/anthropic", "@ai-sdk/amazon-bedrock", "@ai-sdk/google-vertex/anthropic"])(
-    "computes total from components for %s models",
-    (npm) => {
+  // SDK input includes cache reads and writes. Neither may be counted twice in total.
+  for (const [npm, metadata] of [
+    ["@ai-sdk/anthropic", { anthropic: { cacheCreationInputTokens: 300 } }],
+    ["@ai-sdk/amazon-bedrock", { bedrock: { usage: { cacheWriteInputTokens: 300 } } }],
+    ["@ai-sdk/google-vertex/anthropic", { anthropic: { cacheCreationInputTokens: 300 } }],
+    ["@ai-sdk/google-vertex/anthropic", { vertex: { cacheCreationInputTokens: 300 } }],
+  ] as const) {
+    test(`computes totals for ${npm} using ${Object.keys(metadata)[0]} cache metadata`, () => {
       const model = createModel({ context: 100_000, output: 32_000, npm })
-      // AI SDK v6: inputTokens includes cached tokens for all providers
       const item = usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500, cacheReadInputTokens: 200 })
-      if (npm === "@ai-sdk/amazon-bedrock") {
-        const result = SessionNs.getUsage({
-          model, usage: item, metadata: { bedrock: { usage: { cacheWriteInputTokens: 300 } } },
-        })
-
-        // inputTokens (1000) includes cache, so adjusted = 1000 - 200 - 300 = 500
-        expect(result.tokens.input).toBe(500)
-        expect(result.tokens.cache.read).toBe(200)
-        expect(result.tokens.cache.write).toBe(300)
-        // total = adjusted (500) + output (500) + cacheRead (200) + cacheWrite (300)
-        expect(result.tokens.total).toBe(1500)
-        return
-      }
-
-      const result = SessionNs.getUsage({
-        model, usage: item, metadata: { anthropic: { cacheCreationInputTokens: 300 } },
-      })
-
-      // inputTokens (1000) includes cache, so adjusted = 1000 - 200 - 300 = 500
-      expect(result.tokens.input).toBe(500)
-      expect(result.tokens.cache.read).toBe(200)
-      expect(result.tokens.cache.write).toBe(300)
-      // total = adjusted (500) + output (500) + cacheRead (200) + cacheWrite (300)
-      expect(result.tokens.total).toBe(1500)
-    },
-  )
-
-  test("extracts cache write tokens from vertex metadata key", () => {
-    const model = createModel({ context: 100_000, output: 32_000, npm: "@ai-sdk/google-vertex/anthropic" })
-    const result = SessionNs.getUsage({
-      model,
-      usage: usage({ inputTokens: 1000, outputTokens: 500, totalTokens: 1500, cacheReadInputTokens: 200 }),
-      metadata: { vertex: { cacheCreationInputTokens: 300 } },
+      const { tokens } = SessionNs.getUsage({ model, usage: item, metadata })
+      expect(tokens.input).toBe(500)
+      expect(tokens.cache.read).toBe(200)
+      expect(tokens.cache.write).toBe(300)
+      expect(tokens.total).toBe(1500)
     })
-
-    expect(result.tokens.input).toBe(500)
-    expect(result.tokens.cache.read).toBe(200)
-    expect(result.tokens.cache.write).toBe(300)
-  })
+  }
 })
 
 // 260808 Red 文件清单纯函数（Pi 借鉴第 3 项）——独立于 flaky 的 process 集成环境

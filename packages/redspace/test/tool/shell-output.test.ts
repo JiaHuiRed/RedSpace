@@ -140,6 +140,22 @@ describe("successful shell previews", () => {
   const rows = Array.from({ length: 160 }, (_, i) => `正在处理 🔴 packages/project/src/file-${i}.ts`)
   const text = rows.join("\r\n") + "\r\n"
 
+  suite.live("preserves errors and the last record when sampling a large JSON response", function* () {
+    const trunc = yield* Truncate.Service
+    const items = Array.from({ length: 1200 }, (_, id) => ({ id, status: id === 599 ? "failed" : "ok", note: rows[0] }))
+    const raw = JSON.stringify({ items: [...items, { businessCode: "COST_BAD" }], hasMore: true })
+    const capture = ShellOutput.capture(limits, trunc, () => Effect.void, "report")
+    yield* capture.read(Stream.make(raw.slice(0, 256), raw.slice(256)))
+    const result = yield* capture.finish(0)
+    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(4096)
+    expect(result.output).toContain('"id":599,"status":"failed"')
+    expect(result.output).toContain("COST_BAD")
+    expect(result.output).toContain('"hasMore":true')
+    const file = result.metadata.outputPath
+    if (!file) throw new Error("missing full JSON")
+    expect(yield* Effect.promise(() => fs.readFile(file, "utf8"))).toBe(raw)
+  })
+
   suite.live("keeps diagnostics in context and accounts for each gap in a complete UTF-8 log", function* () {
     const trunc = yield* Truncate.Service
     const original = text.replace(rows[60], "warning: deprecated").replace(rows[110], "错误：已恢复")

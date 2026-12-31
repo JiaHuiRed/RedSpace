@@ -1,10 +1,8 @@
 import { Redactor } from "@redcode-ai/http-recorder"
-import { describe, expect } from "bun:test"
-import { Effect } from "effect"
+import { describe } from "bun:test"
 import { CacheHint, LLM } from "../../src"
-import { LLMClient } from "../../src/route"
 import * as Anthropic from "../../src/providers/anthropic"
-import { LARGE_CACHEABLE_SYSTEM } from "../recorded-scenarios"
+import { expectCacheHitOnRepeat, LARGE_CACHEABLE_SYSTEM } from "../recorded-scenarios"
 import { recordedTests } from "../recorded-test"
 
 const model = Anthropic.configure({
@@ -30,25 +28,15 @@ const recorded = recordedTests({
   provider: "anthropic",
   protocol: "anthropic-messages",
   requires: ["ANTHROPIC_API_KEY"],
-  // Two identical requests in one cassette — replay walks the cassette in
-  // recording order so the second call replays the cached-hit interaction.
   options: {
     redactor: Redactor.defaults({ requestHeaders: { allow: ["content-type", "anthropic-version"] } }),
   },
 })
 
 describe("Anthropic Messages cache recorded", () => {
-  recorded.effect.with("writes then reads cache_control on identical second call", { tags: ["cache"] }, () =>
-    Effect.gen(function* () {
-      const first = yield* LLMClient.generate(cacheRequest)
-      // The first call may write the cache (cacheWriteInputTokens > 0) or it
-      // may be a fresh miss (both fields 0) depending on whether the prefix is
-      // already warm on Anthropic's side. The assertion that matters is that
-      // the SECOND call reports a non-zero cache read.
-      expect(first.usage?.cacheReadInputTokens ?? 0).toBeGreaterThanOrEqual(0)
-
-      const second = yield* LLMClient.generate(cacheRequest)
-      expect(second.usage?.cacheReadInputTokens ?? 0).toBeGreaterThan(0)
-    }),
+  recorded.effect.with(
+    "writes then reads cache_control on identical second call",
+    { tags: ["cache"] },
+    expectCacheHitOnRepeat(cacheRequest),
   )
 })

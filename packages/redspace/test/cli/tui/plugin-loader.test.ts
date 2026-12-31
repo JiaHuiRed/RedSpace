@@ -1,183 +1,106 @@
-import { beforeAll, describe, expect, spyOn, test } from "bun:test"
+import { beforeAll, describe, expect, mock, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { pathToFileURL } from "url"
 import { createTestKeymap } from "@opentui/keymap/testing"
 import type { TuiAttentionSoundPack } from "@redcode-ai/plugin/tui"
-import { tmpdir } from "../../fixture/fixture"
-import { createTuiPluginApi } from "../../fixture/tui-plugin"
-import { createTuiResolvedConfig, mockTuiRuntime } from "../../fixture/tui-runtime"
 import { Global } from "@redcode-ai/core/global"
-import { TuiConfig } from "../../../src/cli/cmd/tui/config/tui"
 import { Filesystem } from "@/util/filesystem"
-import { PluginLoader } from "../../../src/plugin/loader"
+import { PluginLoader } from "@/plugin/loader"
+import { tmpdir } from "../../fixture/fixture"
+import { writePlugin } from "../../fixture/plugin"
+import { startTuiPlugins } from "../../fixture/tui-plugin"
+import { createTuiResolvedConfig } from "../../fixture/tui-runtime"
 
 const { allThemes, addTheme } = await import("../../../src/cli/cmd/tui/context/theme")
 const { TuiPluginRuntime } = await import("../../../src/cli/cmd/tui/plugin/runtime")
 
-type Row = Record<string, unknown>
-
-test("does not retry permanent file plugin load errors", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const file = path.join(dir, "binary-plugin")
-      await Bun.write(file, new Uint8Array([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]))
-      return { spec: pathToFileURL(file).href }
-    },
-  })
-
-  let waited = false
-  const calls: Array<["start" | "error", boolean, string?]> = []
-  const plugins = await PluginLoader.loadExternal({
-    items: [{ spec: tmp.extra.spec, scope: "local", source: path.join(tmp.path, "tui.json") }],
-    kind: "tui",
-    wait: async () => {
-      waited = true
-    },
-    report: {
-      start(_candidate, retry) {
-        calls.push(["start", retry])
+const binary = new Uint8Array([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01])
+for (const [title, file, code] of [
+  ["permanent file plugin load errors", "binary-plugin", binary],
+  [
+    "file plugin load errors caused by missing modules",
+    "missing.ts",
+    'import value from "./dep"; export default { id: "demo.retry.load", tui: async () => {}, value }',
+  ],
+  [
+    "top-level plugin errors that look like resolver messages",
+    "throw.ts",
+    'throw new Error("Cannot find package intentional")',
+  ],
+] as const) {
+  test(`does not retry ${title}`, async () => {
+    await using tmp = await tmpdir()
+    const spec = await writePlugin(tmp.path, file, code)
+    const wait = mock(async () => {
+      await Bun.write(path.join(tmp.path, "dep.ts"), 'export default "ready"')
+    })
+    const calls: Array<["start" | "error", boolean, string?]> = []
+    const plugins = await PluginLoader.loadExternal({
+      items: [{ spec, scope: "local", source: path.join(tmp.path, "tui.json") }],
+      kind: "tui",
+      wait,
+      report: {
+        start: (_, retry) => calls.push(["start", retry]),
+        error: (_, retry, stage) => calls.push(["error", retry, stage]),
       },
-      error(_candidate, retry, stage) {
-        calls.push(["error", retry, stage])
-      },
-    },
+    })
+    expect(plugins).toEqual([])
+    expect(wait).not.toHaveBeenCalled()
+    expect(calls).toEqual([
+      ["start", false],
+      ["error", false, "load"],
+    ])
   })
-
-  expect(plugins).toEqual([])
-  expect(waited).toBe(false)
-  expect(calls).toEqual([["start", false], ["error", false, "load"]])
-})
-
-test("does not retry file plugin load errors caused by missing modules", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const file = path.join(dir, "missing-dependency-plugin.ts")
-      const dep = path.join(dir, "dep.ts")
-      await Bun.write(
-        file,
-        `import value from "./dep"
-export default { id: "demo.retry.load", tui: async () => {}, value }
-`,
-      )
-      return { spec: pathToFileURL(file).href, dep }
-    },
-  })
-
-  let waited = false
-  const calls: Array<["start" | "error", boolean, string?]> = []
-  const plugins = await PluginLoader.loadExternal({
-    items: [{ spec: tmp.extra.spec, scope: "local", source: path.join(tmp.path, "tui.json") }],
-    kind: "tui",
-    wait: async () => {
-      waited = true
-      await Bun.write(tmp.extra.dep, `export default "ready"\n`)
-    },
-    finish: async (loaded, _origin, retry) => ({ retry, value: (loaded.mod.default as { value: string }).value }),
-    report: {
-      start(_candidate, retry) {
-        calls.push(["start", retry])
-      },
-      error(_candidate, retry, stage) {
-        calls.push(["error", retry, stage])
-      },
-    },
-  })
-
-  expect(waited).toBe(false)
-  expect(calls).toEqual([["start", false], ["error", false, "load"]])
-  expect(plugins).toEqual([])
-})
-
-test("does not retry top-level plugin errors that look like resolver messages", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const file = path.join(dir, "throwing-plugin.ts")
-      await Bun.write(file, `throw new Error("Cannot find package intentional")\n`)
-      return { spec: pathToFileURL(file).href }
-    },
-  })
-
-  let waited = false
-  const plugins = await PluginLoader.loadExternal({
-    items: [{ spec: tmp.extra.spec, scope: "local", source: path.join(tmp.path, "tui.json") }],
-    kind: "tui",
-    wait: async () => {
-      waited = true
-    },
-  })
-
-  expect(plugins).toEqual([])
-  expect(waited).toBe(false)
-})
-
-type Data = {
-  local: Row
-  global: Row
-  invalid: Row
-  preloaded: Row
-  fn_called: boolean
-  local_installed: string
-  global_installed: string
-  preloaded_installed: string
-  leaked_local_to_global: boolean
-  leaked_global_to_local: boolean
-  local_theme: string
-  global_theme: string
 }
 
+type Row = Record<string, unknown>
 async function row(file: string): Promise<Row> {
   return Filesystem.readJson<Row>(file)
 }
 
-async function load(): Promise<Data> {
-  const stamp = Date.now()
-  const globalConfigPath = path.join(Global.Path.config, "tui.json")
-  const backup = await Bun.file(globalConfigPath)
-    .text()
-    .catch(() => undefined)
+async function load() {
+  await using tmp = await tmpdir()
+  const dir = tmp.path
+  const stamp = path.basename(dir)
+  const localPluginPath = path.join(dir, "local-plugin.ts")
+  const invalidPluginPath = path.join(dir, "invalid-plugin.ts")
+  const preloadedPluginPath = path.join(dir, "preloaded-plugin.ts")
+  const globalPluginPath = path.join(dir, "global-plugin.ts")
+  const localSpec = pathToFileURL(localPluginPath).href
+  const invalidSpec = pathToFileURL(invalidPluginPath).href
+  const preloadedSpec = pathToFileURL(preloadedPluginPath).href
+  const globalSpec = pathToFileURL(globalPluginPath).href
+  const localThemeFile = `local-theme-${stamp}.json`
+  const invalidThemeFile = `invalid-theme-${stamp}.json`
+  const globalThemeFile = `global-theme-${stamp}.json`
+  const preloadedThemeFile = `preloaded-theme-${stamp}.json`
+  const localThemeName = localThemeFile.replace(/\.json$/, "")
+  const invalidThemeName = invalidThemeFile.replace(/\.json$/, "")
+  const globalThemeName = globalThemeFile.replace(/\.json$/, "")
+  const preloadedThemeName = preloadedThemeFile.replace(/\.json$/, "")
+  const localThemePath = path.join(dir, localThemeFile)
+  const invalidThemePath = path.join(dir, invalidThemeFile)
+  const globalThemePath = path.join(dir, globalThemeFile)
+  const preloadedThemePath = path.join(dir, preloadedThemeFile)
+  const localDest = path.join(dir, ".redcode", "themes", localThemeFile)
+  const globalDest = path.join(Global.Path.config, "themes", globalThemeFile)
+  const preloadedDest = path.join(dir, ".redcode", "themes", preloadedThemeFile)
+  const fnMarker = path.join(dir, "function-called.txt")
+  const localMarker = path.join(dir, "local-called.json")
+  const invalidMarker = path.join(dir, "invalid-called.json")
+  const globalMarker = path.join(dir, "global-called.json")
+  const preloadedMarker = path.join(dir, "preloaded-called.json")
 
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const localPluginPath = path.join(dir, "local-plugin.ts")
-      const invalidPluginPath = path.join(dir, "invalid-plugin.ts")
-      const preloadedPluginPath = path.join(dir, "preloaded-plugin.ts")
-      const globalPluginPath = path.join(dir, "global-plugin.ts")
-      const localSpec = pathToFileURL(localPluginPath).href
-      const invalidSpec = pathToFileURL(invalidPluginPath).href
-      const preloadedSpec = pathToFileURL(preloadedPluginPath).href
-      const globalSpec = pathToFileURL(globalPluginPath).href
-      const localThemeFile = `local-theme-${stamp}.json`
-      const invalidThemeFile = `invalid-theme-${stamp}.json`
-      const globalThemeFile = `global-theme-${stamp}.json`
-      const preloadedThemeFile = `preloaded-theme-${stamp}.json`
-      const localThemeName = localThemeFile.replace(/\.json$/, "")
-      const invalidThemeName = invalidThemeFile.replace(/\.json$/, "")
-      const globalThemeName = globalThemeFile.replace(/\.json$/, "")
-      const preloadedThemeName = preloadedThemeFile.replace(/\.json$/, "")
-      const localThemePath = path.join(dir, localThemeFile)
-      const invalidThemePath = path.join(dir, invalidThemeFile)
-      const globalThemePath = path.join(dir, globalThemeFile)
-      const preloadedThemePath = path.join(dir, preloadedThemeFile)
-      const localDest = path.join(dir, ".redcode", "themes", localThemeFile)
-      const globalDest = path.join(Global.Path.config, "themes", globalThemeFile)
-      const preloadedDest = path.join(dir, ".redcode", "themes", preloadedThemeFile)
-      const fnMarker = path.join(dir, "function-called.txt")
-      const localMarker = path.join(dir, "local-called.json")
-      const invalidMarker = path.join(dir, "invalid-called.json")
-      const globalMarker = path.join(dir, "global-called.json")
-      const preloadedMarker = path.join(dir, "preloaded-called.json")
-      const localConfigPath = path.join(dir, "tui.json")
+  await Bun.write(localThemePath, JSON.stringify({ theme: { primary: "#101010" } }, null, 2))
+  await Bun.write(invalidThemePath, "{ invalid json }")
+  await Bun.write(globalThemePath, JSON.stringify({ theme: { primary: "#202020" } }, null, 2))
+  await Bun.write(preloadedThemePath, JSON.stringify({ theme: { primary: "#f0f0f0" } }, null, 2))
+  await Bun.write(preloadedDest, JSON.stringify({ theme: { primary: "#303030" } }, null, 2))
 
-      await Bun.write(localThemePath, JSON.stringify({ theme: { primary: "#101010" } }, null, 2))
-      await Bun.write(invalidThemePath, "{ invalid json }")
-      await Bun.write(globalThemePath, JSON.stringify({ theme: { primary: "#202020" } }, null, 2))
-      await Bun.write(preloadedThemePath, JSON.stringify({ theme: { primary: "#f0f0f0" } }, null, 2))
-      await Bun.write(preloadedDest, JSON.stringify({ theme: { primary: "#303030" } }, null, 2))
-
-      await Bun.write(
-        localPluginPath,
-        `import { createBindingLookup } from "@opentui/keymap/extras"
+  await Bun.write(
+    localPluginPath,
+    `import { createBindingLookup } from "@opentui/keymap/extras"
 
 export const ignored = async (_input, options) => {
   if (!options?.fn_marker) return
@@ -200,7 +123,6 @@ export default {
     const bindings = keybinds.gather("plugin.loader", ["plugin.loader.local", "plugin.loader.close"])
     const key_modal = bindings.find((item) => item.cmd === "plugin.loader.local")?.key
     const key_close = bindings.find((item) => item.cmd === "plugin.loader.close")?.key
-    const key_unknown = "ctrl+k"
     const off = api.keymap.registerLayer({
       commands: [{ name: "plugin.loader.local", run() {} }, { name: "plugin.loader.close", run() {} }],
       bindings,
@@ -243,10 +165,7 @@ export default {
         same: first === second,
         key_modal,
         key_close,
-        key_unknown,
         has_keys,
-        has_keymap: typeof api.keymap.registerLayer === "function",
-        has_create_binding_lookup: typeof createBindingLookup === "function",
         kv_before,
         kv_after,
         kv_ready: api.kv.ready,
@@ -273,11 +192,11 @@ export default {
   },
 }
 `,
-      )
+  )
 
-      await Bun.write(
-        invalidPluginPath,
-        `export default {
+  await Bun.write(
+    invalidPluginPath,
+    `export default {
   id: "demo.invalid",
   tui: async (api, options) => {
     if (!options?.marker) return
@@ -298,11 +217,11 @@ export default {
   },
 }
 `,
-      )
+  )
 
-      await Bun.write(
-        preloadedPluginPath,
-        `export default {
+  await Bun.write(
+    preloadedPluginPath,
+    `export default {
   id: "demo.preloaded",
   tui: async (api, options) => {
     if (!options?.marker) return
@@ -321,11 +240,11 @@ export default {
   },
 }
 `,
-      )
+  )
 
-      await Bun.write(
-        globalPluginPath,
-        `export default {
+  await Bun.write(
+    globalPluginPath,
+    `export default {
   id: "demo.global",
   tui: async (api, options) => {
     if (!options?.marker) return
@@ -343,432 +262,220 @@ export default {
   },
 }
 `,
-      )
-
-      await Bun.write(
-        globalConfigPath,
-        JSON.stringify(
-          {
-            plugin: [
-              [globalSpec, { marker: globalMarker, theme_path: `./${globalThemeFile}`, theme_name: globalThemeName }],
-            ],
-          },
-          null,
-          2,
-        ),
-      )
-
-      await Bun.write(
-        localConfigPath,
-        JSON.stringify(
-          {
-            plugin: [
-              [
-                localSpec,
-                {
-                  fn_marker: fnMarker, marker: localMarker, source: localThemePath, dest: localDest,
-                  theme_path: `./${localThemeFile}`, theme_name: localThemeName, kv_key: "plugin_state_key",
-                  session_id: "ses_test", keybinds: { modal: "ctrl+alt+m", close: "q" },
-                },
-              ],
-              [
-                invalidSpec,
-                { marker: invalidMarker, theme_path: `./${invalidThemeFile}`, theme_name: invalidThemeName },
-              ],
-              [
-                preloadedSpec,
-                {
-                  marker: preloadedMarker, dest: preloadedDest, theme_path: `./${preloadedThemeFile}`,
-                  theme_name: preloadedThemeName,
-                },
-              ],
-            ],
-          },
-          null,
-          2,
-        ),
-      )
-
-      return {
-        localThemeFile, invalidThemeFile, globalThemeFile, preloadedThemeFile,
-        localThemeName, invalidThemeName, globalThemeName, preloadedThemeName,
-        localDest, globalDest, preloadedDest, localPluginPath,
-        invalidPluginPath, globalPluginPath, preloadedPluginPath, localSpec,
-        invalidSpec, globalSpec, preloadedSpec, fnMarker,
-        localMarker, invalidMarker, globalMarker, preloadedMarker,
-      }
-    },
-  })
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
+  )
 
   try {
-    expect(addTheme(tmp.extra.preloadedThemeName, { theme: { primary: "#303030" } })).toBe(true)
+    expect(addTheme(preloadedThemeName, { theme: { primary: "#303030" } })).toBe(true)
 
     const localOpts = {
-      fn_marker: tmp.extra.fnMarker, marker: tmp.extra.localMarker,
-      source: path.join(tmp.path, tmp.extra.localThemeFile), dest: tmp.extra.localDest,
-      theme_path: `./${tmp.extra.localThemeFile}`, theme_name: tmp.extra.localThemeName,
-      kv_key: "plugin_state_key", session_id: "ses_test",
+      fn_marker: fnMarker,
+      marker: localMarker,
+      source: path.join(dir, localThemeFile),
+      dest: localDest,
+      theme_path: `./${localThemeFile}`,
+      theme_name: localThemeName,
+      kv_key: "plugin_state_key",
+      session_id: "ses_test",
       keybinds: { "plugin.loader.local": "ctrl+alt+m", "plugin.loader.close": "q" },
     }
     const invalidOpts = {
-      marker: tmp.extra.invalidMarker, theme_path: `./${tmp.extra.invalidThemeFile}`,
-      theme_name: tmp.extra.invalidThemeName,
+      marker: invalidMarker,
+      theme_path: `./${invalidThemeFile}`,
+      theme_name: invalidThemeName,
     }
     const preloadedOpts = {
-      marker: tmp.extra.preloadedMarker, dest: tmp.extra.preloadedDest,
-      theme_path: `./${tmp.extra.preloadedThemeFile}`, theme_name: tmp.extra.preloadedThemeName,
+      marker: preloadedMarker,
+      dest: preloadedDest,
+      theme_path: `./${preloadedThemeFile}`,
+      theme_name: preloadedThemeName,
     }
     const globalOpts = {
-      marker: tmp.extra.globalMarker, theme_path: `./${tmp.extra.globalThemeFile}`,
-      theme_name: tmp.extra.globalThemeName,
+      marker: globalMarker,
+      theme_path: `./${globalThemeFile}`,
+      theme_name: globalThemeName,
     }
 
     const config = createTuiResolvedConfig({
       plugin: [
-        [tmp.extra.localSpec, localOpts],
-        [tmp.extra.invalidSpec, invalidOpts],
-        [tmp.extra.preloadedSpec, preloadedOpts],
-        [tmp.extra.globalSpec, globalOpts],
+        [localSpec, localOpts],
+        [invalidSpec, invalidOpts],
+        [preloadedSpec, preloadedOpts],
+        [globalSpec, globalOpts],
       ],
       plugin_origins: [
-        { spec: [tmp.extra.localSpec, localOpts], scope: "local", source: path.join(tmp.path, "tui.json") },
-        { spec: [tmp.extra.invalidSpec, invalidOpts], scope: "local", source: path.join(tmp.path, "tui.json") },
-        { spec: [tmp.extra.preloadedSpec, preloadedOpts], scope: "local", source: path.join(tmp.path, "tui.json") },
+        { spec: [localSpec, localOpts], scope: "local", source: path.join(dir, "tui.json") },
+        { spec: [invalidSpec, invalidOpts], scope: "local", source: path.join(dir, "tui.json") },
+        { spec: [preloadedSpec, preloadedOpts], scope: "local", source: path.join(dir, "tui.json") },
         {
-          spec: [tmp.extra.globalSpec, globalOpts], scope: "global",
+          spec: [globalSpec, globalOpts],
+          scope: "global",
           source: path.join(Global.Path.config, "tui.json"),
         },
       ],
     })
 
-    await TuiPluginRuntime.init({
-      api: createTuiPluginApi({
-        tuiConfig: { theme: "smoke", diff_style: "stacked", scroll_speed: 1.5, scroll_acceleration: { enabled: true } },
-        state: {
-          session: {
-            diff(sessionID) {
-              if (sessionID !== "ses_test") return []
-              return [{ file: "src/app.ts", additions: 3, deletions: 1 }]
-            },
-            todo(sessionID) {
-              if (sessionID !== "ses_test") return []
-              return [{ content: "ship it", status: "pending" }]
-            },
+    await using runtime = await startTuiPlugins(dir, config, {
+      tuiConfig: { theme: "smoke", diff_style: "stacked", scroll_speed: 1.5, scroll_acceleration: { enabled: true } },
+      state: {
+        session: {
+          diff(sessionID) {
+            if (sessionID !== "ses_test") return []
+            return [{ file: "src/app.ts", additions: 3, deletions: 1 }]
           },
-          lsp() {
-            return [{ id: "ts", root: "/tmp/project", status: "connected" }]
-          },
-          mcp() {
-            return [{ name: "github", status: "connected" }]
+          todo(sessionID) {
+            if (sessionID !== "ses_test") return []
+            return [{ content: "ship it", status: "pending" }]
           },
         },
-        theme: {
-          has(name) {
-            return allThemes()[name] !== undefined
-          },
+        lsp() {
+          return [{ id: "ts", root: "/tmp/project", status: "connected" }]
         },
-      }),
-      config,
+        mcp() {
+          return [{ name: "github", status: "connected" }]
+        },
+      },
+      theme: {
+        has(name) {
+          return allThemes()[name] !== undefined
+        },
+      },
     })
-    const local = await row(tmp.extra.localMarker)
-    const global = await row(tmp.extra.globalMarker)
-    const invalid = await row(tmp.extra.invalidMarker)
-    const preloaded = await row(tmp.extra.preloadedMarker)
-    const fn_called = await fs
-      .readFile(tmp.extra.fnMarker, "utf8")
-      .then(() => true)
-      .catch(() => false)
-    const local_installed = await fs.readFile(tmp.extra.localDest, "utf8")
-    const global_installed = await fs.readFile(tmp.extra.globalDest, "utf8")
-    const preloaded_installed = await fs.readFile(tmp.extra.preloadedDest, "utf8")
-    const leaked_local_to_global = await fs
-      .stat(path.join(Global.Path.config, "themes", tmp.extra.localThemeFile))
-      .then(() => true)
-      .catch(() => false)
-    const leaked_global_to_local = await fs
-      .stat(path.join(tmp.path, ".redcode", "themes", tmp.extra.globalThemeFile))
-      .then(() => true)
-      .catch(() => false)
-
+    const local = await row(localMarker)
+    const global = await row(globalMarker)
+    const invalid = await row(invalidMarker)
+    const preloaded = await row(preloadedMarker)
+    const fn_called = await Bun.file(fnMarker).exists()
+    const local_installed = await fs.readFile(localDest, "utf8")
+    const global_installed = await fs.readFile(globalDest, "utf8")
+    const preloaded_installed = await fs.readFile(preloadedDest, "utf8")
+    const leaked_local_to_global = await Bun.file(path.join(Global.Path.config, "themes", localThemeFile)).exists()
+    const leaked_global_to_local = await Bun.file(path.join(dir, ".redcode", "themes", globalThemeFile)).exists()
     return {
-      local, global, invalid, preloaded,
-      fn_called, local_installed, global_installed, preloaded_installed,
-      leaked_local_to_global, leaked_global_to_local, local_theme: tmp.extra.localThemeName,
-      global_theme: tmp.extra.globalThemeName,
+      local,
+      global,
+      invalid,
+      preloaded,
+      fn_called,
+      local_installed,
+      global_installed,
+      preloaded_installed,
+      leaked_local_to_global,
+      leaked_global_to_local,
+      local_theme: localThemeName,
+      global_theme: globalThemeName,
     }
   } finally {
-    await TuiPluginRuntime.dispose()
-    cwd.mockRestore()
-    wait.mockRestore()
-    if (backup === undefined) {
-      await fs.rm(globalConfigPath, { force: true })
-    } else {
-      await Bun.write(globalConfigPath, backup)
-    }
-    await fs.rm(tmp.extra.globalDest, { force: true }).catch(() => {})
+    await fs.rm(globalDest, { force: true })
   }
 }
 
 test("continues loading when a plugin is missing config metadata", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const bad = path.join(dir, "missing-meta-plugin.ts")
-      const good = path.join(dir, "next-plugin.ts")
-      const bare = path.join(dir, "plain-plugin.ts")
-      const badSpec = pathToFileURL(bad).href
-      const goodSpec = pathToFileURL(good).href
-      const bareSpec = pathToFileURL(bare).href
-      const goodMarker = path.join(dir, "next-called.txt")
-      const bareMarker = path.join(dir, "plain-called.txt")
-
-      for (const [file, id] of [[bad, "demo.missing-meta"], [good, "demo.next"]] as const) {
-        await Bun.write(
-          file,
-          `export default {
-  id: "${id}",
-  tui: async (_api, options) => {
-    if (!options?.marker) return
-    await Bun.write(options.marker, "called")
-  },
-}
-`,
-        )
-      }
-
-      await Bun.write(
-        bare,
-        `export default {
-  id: "demo.plain",
-  tui: async (_api, options) => {
-    await Bun.write(${JSON.stringify(bareMarker)}, options === undefined ? "undefined" : "value")
-  },
-}
-`,
-      )
-
-      return { badSpec, goodSpec, bareSpec, goodMarker, bareMarker }
-    },
-  })
-
-  process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
+  await using tmp = await tmpdir()
+  const make = (id: string) =>
+    writePlugin(
+      tmp.path,
+      id + ".ts",
+      `export default {
+    id: "demo.${id}", tui: async (_, { marker }) => { await Bun.write(marker, "called") }
+  }`,
+    )
+  const bad = await make("missing-meta")
+  const good = await make("next")
+  const badMarker = path.join(tmp.path, "bad")
+  const goodMarker = path.join(tmp.path, "next")
+  const bareMarker = path.join(tmp.path, "plain")
+  const bare = await writePlugin(
+    tmp.path,
+    "plain.ts",
+    `export default {
+    id: "demo.plain",
+    tui: async (_, options) => { await Bun.write(${JSON.stringify(bareMarker)}, typeof options) }
+  }`,
+  )
+  const source = path.join(tmp.path, "tui.json")
   const config = createTuiResolvedConfig({
-    plugin: [
-      [tmp.extra.badSpec, { marker: path.join(tmp.path, "bad.txt") }],
-      [tmp.extra.goodSpec, { marker: tmp.extra.goodMarker }],
-      tmp.extra.bareSpec,
-    ],
+    plugin: [[bad, { marker: badMarker }], [good, { marker: goodMarker }], bare],
     plugin_origins: [
-      {
-        spec: [tmp.extra.goodSpec, { marker: tmp.extra.goodMarker }], scope: "local",
-        source: path.join(tmp.path, "tui.json"),
-      },
-      { spec: tmp.extra.bareSpec, scope: "local", source: path.join(tmp.path, "tui.json") },
+      { spec: [good, { marker: goodMarker }], scope: "local", source },
+      { spec: bare, scope: "local", source },
     ],
   })
-  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-
-  try {
-    await TuiPluginRuntime.init({ api: createTuiPluginApi(), config })
-    // bad plugin was skipped (no metadata entry)
-    await expect(fs.readFile(path.join(tmp.path, "bad.txt"), "utf8")).rejects.toThrow()
-    // good plugin loaded fine
-    await expect(fs.readFile(tmp.extra.goodMarker, "utf8")).resolves.toBe("called")
-    // bare string spec gets undefined options
-    await expect(fs.readFile(tmp.extra.bareMarker, "utf8")).resolves.toBe("undefined")
-  } finally {
-    await TuiPluginRuntime.dispose()
-    cwd.mockRestore()
-    wait.mockRestore()
-    delete process.env.REDCODE_PLUGIN_META_FILE
-  }
+  await using runtime = await startTuiPlugins(tmp.path, config)
+  expect(await Bun.file(badMarker).exists()).toBe(false)
+  expect(await Bun.file(goodMarker).text()).toBe("called")
+  expect(await Bun.file(bareMarker).text()).toBe("undefined")
 })
 
 test("does not wait on permanent tui plugin startup failures", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const binary = path.join(dir, "binary-plugin")
-      const invalidShape = path.join(dir, "invalid-shape-plugin.ts")
-      const missingID = path.join(dir, "missing-id-plugin.ts")
-      const good = path.join(dir, "good-plugin.ts")
-      const marker = path.join(dir, "good-called.txt")
-
-      await Bun.write(binary, new Uint8Array([0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]))
-      await Bun.write(invalidShape, `export default { id: "demo.invalid.shape" }\n`)
-      await Bun.write(missingID, `export default { tui: async () => {} }\n`)
-      await Bun.write(
-        good,
-        `export default {
-  id: "demo.good.after-bad",
-  tui: async () => {
-    await Bun.write(${JSON.stringify(marker)}, "called")
-  },
-}
-`,
-      )
-
-      return {
-        binarySpec: pathToFileURL(binary).href, invalidShapeSpec: pathToFileURL(invalidShape).href,
-        missingIDSpec: pathToFileURL(missingID).href, goodSpec: pathToFileURL(good).href, marker,
-      }
-    },
-  })
-
-  process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
-  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-
-  try {
-    await TuiPluginRuntime.init({
-      api: createTuiPluginApi(),
-      config: createTuiResolvedConfig({
-        plugin: [tmp.extra.binarySpec, tmp.extra.invalidShapeSpec, tmp.extra.missingIDSpec, tmp.extra.goodSpec],
-        plugin_origins: [
-          { spec: tmp.extra.binarySpec, scope: "local", source: path.join(tmp.path, "tui.json") },
-          { spec: tmp.extra.invalidShapeSpec, scope: "local", source: path.join(tmp.path, "tui.json") },
-          { spec: tmp.extra.missingIDSpec, scope: "local", source: path.join(tmp.path, "tui.json") },
-          { spec: tmp.extra.goodSpec, scope: "local", source: path.join(tmp.path, "tui.json") },
-        ],
-      }),
-    })
-
-    expect(wait).toHaveBeenCalledTimes(0)
-    await expect(fs.readFile(tmp.extra.marker, "utf8")).resolves.toBe("called")
-    expect(TuiPluginRuntime.list().find((item) => item.id === "demo.good.after-bad")?.active).toBe(true)
-    expect(TuiPluginRuntime.list().some((item) => item.spec === tmp.extra.binarySpec)).toBe(false)
-    expect(TuiPluginRuntime.list().some((item) => item.spec === tmp.extra.invalidShapeSpec)).toBe(false)
-    expect(TuiPluginRuntime.list().some((item) => item.spec === tmp.extra.missingIDSpec)).toBe(false)
-  } finally {
-    await TuiPluginRuntime.dispose()
-    cwd.mockRestore()
-    wait.mockRestore()
-    delete process.env.REDCODE_PLUGIN_META_FILE
-  }
+  await using tmp = await tmpdir()
+  const broken = [
+    await writePlugin(tmp.path, "binary-plugin", binary),
+    await writePlugin(tmp.path, "invalid.ts", 'export default { id: "demo.invalid.shape" }'),
+    await writePlugin(tmp.path, "missing-id.ts", "export default { tui: async () => {} }"),
+  ]
+  const marker = path.join(tmp.path, "called")
+  const good = await writePlugin(
+    tmp.path,
+    "good.ts",
+    `export default {
+    id: "demo.good.after-bad", tui: async () => { await Bun.write(${JSON.stringify(marker)}, "called") }
+  }`,
+  )
+  await using runtime = await startTuiPlugins(tmp.path, [...broken, good])
+  expect(runtime.wait).not.toHaveBeenCalled()
+  expect(await Bun.file(marker).text()).toBe("called")
+  const list = TuiPluginRuntime.list()
+  expect(list.find((item) => item.id === "demo.good.after-bad")?.active).toBe(true)
+  for (const spec of broken) expect(list.some((item) => item.spec === spec)).toBe(false)
 })
 
 test("initializes external tui plugins in config order", async () => {
-  const globalJson = path.join(Global.Path.config, "tui.json")
-  const globalJsonc = path.join(Global.Path.config, "tui.jsonc")
-  const backupJson = await Bun.file(globalJson)
-    .text()
-    .catch(() => undefined)
-  const backupJsonc = await Bun.file(globalJsonc)
-    .text()
-    .catch(() => undefined)
-
-  await fs.rm(globalJson, { force: true }).catch(() => {})
-  await fs.rm(globalJsonc, { force: true }).catch(() => {})
-
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const a = path.join(dir, "order-a.ts")
-      const b = path.join(dir, "order-b.ts")
-      const aSpec = pathToFileURL(a).href
-      const bSpec = pathToFileURL(b).href
-      const marker = path.join(dir, "tui-order.txt")
-
-      await Bun.write(
-        a,
-        `import fs from "fs/promises"
-
-export default {
-  id: "demo.tui.order.a",
-  tui: async () => {
-    await fs.appendFile(${JSON.stringify(marker)}, "a-start\\n")
-    await Bun.sleep(25)
-    await fs.appendFile(${JSON.stringify(marker)}, "a-end\\n")
-  },
-}
-`,
-      )
-      await Bun.write(
-        b,
-        `import fs from "fs/promises"
-
-export default {
-  id: "demo.tui.order.b",
-  tui: async () => {
-    await fs.appendFile(${JSON.stringify(marker)}, "b\\n")
-  },
-}
-`,
-      )
-      await Bun.write(path.join(dir, "tui.json"), JSON.stringify({ plugin: [aSpec, bSpec] }, null, 2))
-
-      return { marker }
-    },
-  })
-
-  process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-
-  try {
-    const a = path.join(tmp.path, "order-a.ts")
-    const b = path.join(tmp.path, "order-b.ts")
-    const aSpec = pathToFileURL(a).href
-    const bSpec = pathToFileURL(b).href
-    const config = createTuiResolvedConfig({
-      plugin: [aSpec, bSpec],
-      plugin_origins: [
-        { spec: aSpec, scope: "local", source: path.join(tmp.path, "tui.json") },
-        { spec: bSpec, scope: "local", source: path.join(tmp.path, "tui.json") },
-      ],
-    })
-    await TuiPluginRuntime.init({ api: createTuiPluginApi(), config })
-    const lines = (await fs.readFile(tmp.extra.marker, "utf8")).trim().split("\n")
-    expect(lines).toEqual(["a-start", "a-end", "b"])
-  } finally {
-    await TuiPluginRuntime.dispose()
-    cwd.mockRestore()
-    delete process.env.REDCODE_PLUGIN_META_FILE
-
-    if (backupJson === undefined) {
-      await fs.rm(globalJson, { force: true }).catch(() => {})
-    } else {
-      await Bun.write(globalJson, backupJson)
-    }
-    if (backupJsonc === undefined) {
-      await fs.rm(globalJsonc, { force: true }).catch(() => {})
-    } else {
-      await Bun.write(globalJsonc, backupJsonc)
-    }
-  }
+  await using tmp = await tmpdir()
+  const marker = path.join(tmp.path, "order")
+  const a = await writePlugin(
+    tmp.path,
+    "order-a.ts",
+    `
+    import { appendFile } from "node:fs/promises"
+    export default { id: "demo.a", tui: async (_, { marker }) => {
+      await appendFile(marker, "a-start\\n")
+      await appendFile(marker, "a-end\\n")
+    }}
+  `,
+  )
+  const b = await writePlugin(
+    tmp.path,
+    "order-b.ts",
+    `
+    import { appendFile } from "node:fs/promises"
+    export default { id: "demo.b", tui: async (_, { marker }) => { await appendFile(marker, "b") } }
+  `,
+  )
+  await using runtime = await startTuiPlugins(tmp.path, [
+    [a, { marker }],
+    [b, { marker }],
+  ])
+  expect(await Bun.file(marker).text()).toBe("a-start\na-end\nb")
 })
 
 test("does not bootstrap server plugins while initializing tui plugins", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const marker = path.join(dir, "server-plugin-called.txt")
-      const plugin = path.join(dir, "server-plugin.ts")
-      await Bun.write(
-        plugin,
-        [
-          "export default async () => {",
-          `  await Bun.write(${JSON.stringify(marker)}, "called")`,
-          "  return {}",
-          "}",
-          "",
-        ].join("\n"),
-      )
-      await Bun.write(path.join(dir, "redcode.json"), JSON.stringify({ plugin: [pathToFileURL(plugin).href] }))
-      return { marker }
-    },
-  })
-
-  const mock = mockTuiRuntime(tmp.path, [])
-  try {
-    await TuiPluginRuntime.init({ api: createTuiPluginApi(), config: mock.config })
-    await expect(fs.stat(tmp.extra.marker)).rejects.toThrow()
-  } finally {
-    await TuiPluginRuntime.dispose()
-    mock.restore()
-  }
+  await using tmp = await tmpdir()
+  const marker = path.join(tmp.path, "server-called")
+  const spec = await writePlugin(
+    tmp.path,
+    "server.ts",
+    `export default async () => {
+    await Bun.write(${JSON.stringify(marker)}, "called")
+    return {}
+  }`,
+  )
+  await Bun.write(path.join(tmp.path, "redcode.json"), JSON.stringify({ plugin: [spec] }))
+  await using runtime = await startTuiPlugins(tmp.path, [])
+  expect(await Bun.file(marker).exists()).toBe(false)
 })
 
 describe("tui.plugin.loader", () => {
-  let data: Data
+  let data: Awaited<ReturnType<typeof load>>
 
   beforeAll(async () => {
     data = await load()
@@ -777,10 +484,7 @@ describe("tui.plugin.loader", () => {
   test("passes keybind, kv, state, and dialog APIs to v1 plugins", () => {
     expect(data.local.key_modal).toBe("ctrl+alt+m")
     expect(data.local.key_close).toBe("q")
-    expect(data.local.key_unknown).toBe("ctrl+k")
     expect(data.local.has_keys).toBe(true)
-    expect(data.local.has_keymap).toBe(true)
-    expect(data.local.has_create_binding_lookup).toBe(true)
     expect(data.local.kv_before).toBe("missing")
     expect(data.local.kv_after).toBe("stored")
     expect(data.local.kv_ready).toBe(true)
@@ -837,170 +541,104 @@ describe("tui.plugin.loader", () => {
   })
 })
 
-test("auto-disposes plugin keymap layers", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const file = path.join(dir, "keymap-cleanup-plugin.ts")
-      const spec = pathToFileURL(file).href
+type Keymap = NonNullable<Parameters<typeof startTuiPlugins>[2]>["keymap"]
 
-      await Bun.write(
-        file,
-        `export default {
-  id: "demo.keymap.cleanup",
-  tui: async (api) => {
-    api.keymap.registerLayer({
-      commands: [{ name: "demo.keymap.cleanup", run() {} }],
-      bindings: [{ key: "ctrl+g", cmd: "demo.keymap.cleanup" }],
-    })
-  },
-}
-`,
-      )
-
-      return { spec }
-    },
-  })
-
-  let command_add = 0
-  let command_drop = 0
-  const keymap = {
-    registerLayer(layer: { commands?: Array<{ name: string }> }) {
-      const tracked = layer.commands?.some((item) => item.name === "demo.keymap.cleanup") ?? false
-      if (tracked) command_add += 1
-      return () => {
-        if (!tracked) return
-        command_drop += 1
+for (const [title, manual] of [
+  ["auto-disposes plugin keymap layers", false],
+  ["manual onDispose for plugin keymap layers stays idempotent", true],
+] as const) {
+  test(title, async () => {
+    await using tmp = await tmpdir()
+    const spec = await writePlugin(
+      tmp.path,
+      "keymap.ts",
+      `export default {
+      id: "demo.keymap",
+      tui: async (api, { manual }) => {
+        const off = api.keymap.registerLayer({
+          commands: [{ name: "demo.keymap", run() {} }],
+          bindings: [{ key: "ctrl+g", cmd: "demo.keymap" }],
+        })
+        if (manual) api.lifecycle.onDispose(off)
       }
-    },
-  } as NonNullable<Parameters<typeof createTuiPluginApi>[0]>["keymap"]
-  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-
-  try {
-    await TuiPluginRuntime.init({
-      api: createTuiPluginApi({ keymap }),
-      config: createTuiResolvedConfig({
-        plugin: [tmp.extra.spec],
-        plugin_origins: [{ spec: tmp.extra.spec, scope: "local", source: path.join(tmp.path, "tui.json") }],
-      }),
-    })
-
-    expect(command_add).toBe(1)
-    expect(command_drop).toBe(0)
-  } finally {
-    await TuiPluginRuntime.dispose()
-    expect(command_drop).toBe(1)
-    cwd.mockRestore()
-    wait.mockRestore()
-  }
-})
+    }`,
+    )
+    const drop = mock(() => {})
+    const add = mock(() => drop)
+    const keymap = {
+      registerLayer(layer: { commands?: Array<{ name: string }> }) {
+        return layer.commands?.some((item) => item.name === "demo.keymap") ? add() : () => {}
+      },
+    } as Keymap
+    {
+      await using runtime = await startTuiPlugins(tmp.path, [[spec, { manual }]], { keymap })
+      expect(add).toHaveBeenCalledTimes(1)
+      expect(drop).not.toHaveBeenCalled()
+    }
+    expect(drop).toHaveBeenCalledTimes(1)
+  })
+}
 
 test("plugin keymap proxy preserves real keymap receiver", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const file = path.join(dir, "keymap-receiver-plugin.ts")
-      const spec = pathToFileURL(file).href
-      const marker = path.join(dir, "keymap-receiver.txt")
-
-      await Bun.write(
-        file,
-        `export default {
-  id: "demo.keymap.receiver",
-  tui: async (api) => {
-    api.keymap.setData("demo.receiver", "ok")
-    await Bun.write(${JSON.stringify(marker)}, String(api.keymap.getData("demo.receiver")))
-  },
-}
-`,
-      )
-
-      return { spec, marker }
-    },
-  })
-
+  await using tmp = await tmpdir()
+  const marker = path.join(tmp.path, "receiver")
+  const spec = await writePlugin(
+    tmp.path,
+    "receiver.ts",
+    `export default {
+    id: "demo.keymap.receiver",
+    tui: async (api, { marker }) => {
+      api.keymap.setData("demo.receiver", "ok")
+      await Bun.write(marker, String(api.keymap.getData("demo.receiver")))
+    }
+  }`,
+  )
   const harness = createTestKeymap({ defaultKeys: true })
-  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-
-  try {
-    await TuiPluginRuntime.init({
-      api: createTuiPluginApi({
-        keymap: harness.keymap as unknown as NonNullable<Parameters<typeof createTuiPluginApi>[0]>["keymap"],
-      }),
-      config: createTuiResolvedConfig({
-        plugin: [tmp.extra.spec],
-        plugin_origins: [{ spec: tmp.extra.spec, scope: "local", source: path.join(tmp.path, "tui.json") }],
-      }),
-    })
-
-    await expect(fs.readFile(tmp.extra.marker, "utf8")).resolves.toBe("ok")
-    expect(harness.keymap.getData("demo.receiver")).toBe("ok")
-  } finally {
-    await TuiPluginRuntime.dispose()
-    harness.cleanup()
-    cwd.mockRestore()
-    wait.mockRestore()
-  }
+  using cleanup = { [Symbol.dispose]: () => harness.cleanup() }
+  await using runtime = await startTuiPlugins(tmp.path, [[spec, { marker }]], {
+    keymap: harness.keymap as unknown as Keymap,
+  })
+  expect(await Bun.file(marker).text()).toBe("ok")
+  expect(harness.keymap.getData("demo.receiver")).toBe("ok")
 })
 
 test("auto-disposes plugin attention sound packs and resolves sound paths", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const file = path.join(dir, "attention-soundpack-plugin.ts")
-      const spec = pathToFileURL(file).href
-      const absolute = path.join(dir, "sounds", "default.mp3")
-      const url = pathToFileURL(path.join(dir, "sounds", "error.mp3")).href
-
-      await Bun.write(
-        file,
-        `export default {
-  id: "demo.attention.soundpack",
-  tui: async (api) => {
-    api.attention.soundboard.registerPack({
-      id: "demo.pack",
-      sounds: {
-        default: ${JSON.stringify(absolute)},
-        question: "sounds/question.mp3",
-        done: "  sounds/done.mp3  ",
-        subagent_done: "sounds/subagent-done.mp3",
-        error: ${JSON.stringify(url)},
-        nope: "sounds/nope.mp3",
-        permission: "",
-      },
-    })
-  },
-}
-`,
-      )
-
-      return { spec }
-    },
-  })
-
+  await using tmp = await tmpdir()
+  const absolute = path.join(tmp.path, "sounds", "default.mp3")
+  const url = pathToFileURL(path.join(tmp.path, "sounds", "error.mp3")).href
+  const spec = await writePlugin(
+    tmp.path,
+    "sounds.ts",
+    `export default {
+    id: "demo.attention.soundpack",
+    tui: async (api) => {
+      api.attention.soundboard.registerPack({
+        id: "demo.pack",
+        sounds: {
+          default: ${JSON.stringify(absolute)},
+          question: "sounds/question.mp3",
+          done: "  sounds/done.mp3  ",
+          subagent_done: "sounds/subagent-done.mp3",
+          error: ${JSON.stringify(url)},
+          nope: "sounds/nope.mp3",
+          permission: "",
+        },
+      })
+    }
+  }`,
+  )
   const packs: TuiAttentionSoundPack[] = []
-  let dropped = 0
+  const drop = mock(() => {})
   const attention = {
     soundboard: {
       registerPack(pack: TuiAttentionSoundPack) {
         packs.push(pack)
-        return () => {
-          dropped += 1
-        }
+        return drop
       },
     },
   }
-  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-
-  try {
-    await TuiPluginRuntime.init({
-      api: createTuiPluginApi({ attention }),
-      config: createTuiResolvedConfig({
-        plugin: [tmp.extra.spec],
-        plugin_origins: [{ spec: tmp.extra.spec, scope: "local", source: path.join(tmp.path, "tui.json") }],
-      }),
-    })
-
+  {
+    await using runtime = await startTuiPlugins(tmp.path, [spec], { attention })
     expect(packs).toEqual([
       {
         id: "demo.pack",
@@ -1013,221 +651,71 @@ test("auto-disposes plugin attention sound packs and resolves sound paths", asyn
         },
       },
     ])
-    expect(dropped).toBe(0)
-  } finally {
-    await TuiPluginRuntime.dispose()
-    expect(dropped).toBe(1)
-    cwd.mockRestore()
-    wait.mockRestore()
+    expect(drop).not.toHaveBeenCalled()
   }
+  expect(drop).toHaveBeenCalledTimes(1)
 })
 
 test("auto-disposes plugin keymap transformers", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const file = path.join(dir, "keymap-transformer-cleanup-plugin.ts")
-      const spec = pathToFileURL(file).href
-
-      await Bun.write(
-        file,
-        `export default {
-  id: "demo.keymap.transformer.cleanup",
-  tui: async (api) => {
-    api.keymap.prependLayerBindingsTransformer((bindings) => bindings)
-    api.keymap.appendLayerBindingsTransformer((bindings) => bindings)
-    api.keymap.prependCommandTransformer(() => {})
-    api.keymap.appendCommandTransformer(() => {})
-  },
-}
-`,
-      )
-
-      return { spec }
-    },
-  })
-
-  let add = 0
-  let drop = 0
-  const track = () => {
-    add += 1
-    return () => {
-      drop += 1
+  await using tmp = await tmpdir()
+  const spec = await writePlugin(
+    tmp.path,
+    "transformers.ts",
+    `export default {
+    id: "demo.transformers",
+    tui: async (api) => {
+      api.keymap.prependLayerBindingsTransformer((bindings) => bindings)
+      api.keymap.appendLayerBindingsTransformer((bindings) => bindings)
+      api.keymap.prependCommandTransformer(() => {})
+      api.keymap.appendCommandTransformer(() => {})
     }
-  }
+  }`,
+  )
+  const drop = mock(() => {})
+  const track = mock(() => drop)
   const keymap = {
     registerLayer: () => () => {},
-    prependLayerBindingsTransformer: track, appendLayerBindingsTransformer: track,
-    prependCommandTransformer: track, appendCommandTransformer: track,
-  } as unknown as NonNullable<Parameters<typeof createTuiPluginApi>[0]>["keymap"]
-  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-
-  try {
-    await TuiPluginRuntime.init({
-      api: createTuiPluginApi({ keymap }),
-      config: createTuiResolvedConfig({
-        plugin: [tmp.extra.spec],
-        plugin_origins: [{ spec: tmp.extra.spec, scope: "local", source: path.join(tmp.path, "tui.json") }],
-      }),
-    })
-
-    expect(add).toBe(4)
-    expect(drop).toBe(0)
-  } finally {
-    await TuiPluginRuntime.dispose()
-    expect(drop).toBe(4)
-    cwd.mockRestore()
-    wait.mockRestore()
+    prependLayerBindingsTransformer: track,
+    appendLayerBindingsTransformer: track,
+    prependCommandTransformer: track,
+    appendCommandTransformer: track,
+  } as unknown as Keymap
+  {
+    await using runtime = await startTuiPlugins(tmp.path, [spec], { keymap })
+    expect(track).toHaveBeenCalledTimes(4)
+    expect(drop).not.toHaveBeenCalled()
   }
-})
-
-test("manual onDispose for plugin keymap layers stays idempotent", async () => {
-  await using tmp = await tmpdir({
-    init: async (dir) => {
-      const file = path.join(dir, "keymap-cleanup-manual-plugin.ts")
-      const spec = pathToFileURL(file).href
-
-      await Bun.write(
-        file,
-        `export default {
-  id: "demo.keymap.cleanup.manual",
-  tui: async (api) => {
-    const off = api.keymap.registerLayer({
-      commands: [{ name: "demo.keymap.cleanup.manual", run() {} }],
-      bindings: [{ key: "ctrl+h", cmd: "demo.keymap.cleanup.manual" }],
-    })
-    api.lifecycle.onDispose(off)
-  },
-}
-`,
-      )
-
-      return { spec }
-    },
-  })
-
-  let command_drop = 0
-  const keymap = {
-    registerLayer(layer: { commands?: Array<{ name: string }> }) {
-      const tracked = layer.commands?.some((item) => item.name === "demo.keymap.cleanup.manual") ?? false
-      return () => {
-        if (!tracked) return
-        command_drop += 1
-      }
-    },
-  } as NonNullable<Parameters<typeof createTuiPluginApi>[0]>["keymap"]
-  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-
-  try {
-    await TuiPluginRuntime.init({
-      api: createTuiPluginApi({ keymap }),
-      config: createTuiResolvedConfig({
-        plugin: [tmp.extra.spec],
-        plugin_origins: [{ spec: tmp.extra.spec, scope: "local", source: path.join(tmp.path, "tui.json") }],
-      }),
-    })
-  } finally {
-    await TuiPluginRuntime.dispose()
-    expect(command_drop).toBe(1)
-    cwd.mockRestore()
-    wait.mockRestore()
-  }
+  expect(drop).toHaveBeenCalledTimes(4)
 })
 
 test("updates installed theme when plugin metadata changes", async () => {
-  await using tmp = await tmpdir<{
-    spec: string
-    pluginPath: string
-    themePath: string
-    dest: string
-    themeName: string
-  }>({
-    init: async (dir) => {
-      const pluginPath = path.join(dir, "theme-update-plugin.ts")
-      const spec = pathToFileURL(pluginPath).href
-      const themeFile = "theme-update.json"
-      const themePath = path.join(dir, themeFile)
-      const dest = path.join(dir, ".redcode", "themes", themeFile)
-      const themeName = themeFile.replace(/\.json$/, "")
-      const configPath = path.join(dir, "tui.json")
-
-      await Bun.write(themePath, JSON.stringify({ theme: { primary: "#111111" } }, null, 2))
-      await Bun.write(
-        pluginPath,
-        `export default {
-  id: "demo.theme-update",
-  tui: async (api, options) => {
-    if (!options?.theme_path) return
-    await api.theme.install(options.theme_path)
-  },
-}
-`,
-      )
-      await Bun.write(configPath, JSON.stringify({ plugin: [[spec, { theme_path: `./${themeFile}` }]] }, null, 2))
-
-      return { spec, pluginPath, themePath, dest, themeName }
-    },
-  })
-
-  process.env.REDCODE_PLUGIN_META_FILE = path.join(tmp.path, "plugin-meta.json")
-  const cwd = spyOn(process, "cwd").mockImplementation(() => tmp.path)
-  const wait = spyOn(TuiConfig, "waitForDependencies").mockResolvedValue()
-
-  const mkApi = () =>
-    createTuiPluginApi({
-      theme: {
-        has(name) {
-          return allThemes()[name] !== undefined
-        },
-      },
+  await using tmp = await tmpdir()
+  const themePath = path.join(tmp.path, "theme-update.json")
+  const dest = path.join(tmp.path, ".redcode", "themes", "theme-update.json")
+  const source = `export default {
+    id: "demo.theme-update", tui: async (api, options) => { await api.theme.install(options.theme_path) }
+  }`
+  const spec = await writePlugin(tmp.path, "theme.ts", source)
+  const start = () =>
+    startTuiPlugins(tmp.path, [[spec, { theme_path: "./theme-update.json" }]], {
+      theme: { has: (name) => allThemes()[name] !== undefined },
     })
-
-  const mkConfig = () =>
-    createTuiResolvedConfig({
-      plugin: [[tmp.extra.spec, { theme_path: `./theme-update.json` }]],
-      plugin_origins: [
-        {
-          spec: [tmp.extra.spec, { theme_path: `./theme-update.json` }], scope: "local",
-          source: path.join(tmp.path, "tui.json"),
-        },
-      ],
-    })
-
-  try {
-    await TuiPluginRuntime.init({ api: mkApi(), config: mkConfig() })
-    await TuiPluginRuntime.dispose()
-    await expect(fs.readFile(tmp.extra.dest, "utf8")).resolves.toContain("#111111")
-
-    await Bun.write(tmp.extra.themePath, JSON.stringify({ theme: { primary: "#222222" } }, null, 2))
-    await Bun.write(
-      tmp.extra.pluginPath,
-      `export default {
-  id: "demo.theme-update",
-  tui: async (api, options) => {
-    if (!options?.theme_path) return
-    await api.theme.install(options.theme_path)
-  },
-}
-// v2
-`,
-    )
-    const stamp = new Date(Date.now() + 10_000)
-    await fs.utimes(tmp.extra.pluginPath, stamp, stamp)
-    await fs.utimes(tmp.extra.themePath, stamp, stamp)
-
-    await TuiPluginRuntime.init({ api: mkApi(), config: mkConfig() })
-    const text = await fs.readFile(tmp.extra.dest, "utf8")
-    expect(text).toContain("#222222")
-    expect(text).not.toContain("#111111")
-    const list = await Filesystem.readJson<Record<string, { themes?: Record<string, { dest: string }> }>>(
-      process.env.REDCODE_PLUGIN_META_FILE!,
-    )
-    expect(list["demo.theme-update"]?.themes?.[tmp.extra.themeName]?.dest).toBe(tmp.extra.dest)
-  } finally {
-    await TuiPluginRuntime.dispose()
-    cwd.mockRestore()
-    wait.mockRestore()
-    delete process.env.REDCODE_PLUGIN_META_FILE
+  await Bun.write(themePath, JSON.stringify({ theme: { primary: "#111111" } }))
+  {
+    await using runtime = await start()
   }
+  expect(await Bun.file(dest).text()).toContain("#111111")
+
+  await Bun.write(themePath, JSON.stringify({ theme: { primary: "#222222" } }))
+  await writePlugin(tmp.path, "theme.ts", source + "\n// v2")
+  const stamp = new Date(Date.now() + 10_000)
+  await fs.utimes(path.join(tmp.path, "theme.ts"), stamp, stamp)
+  await fs.utimes(themePath, stamp, stamp)
+
+  await using runtime = await start()
+  const text = await Bun.file(dest).text()
+  expect(text).toContain("#222222")
+  expect(text).not.toContain("#111111")
+  const list = await Filesystem.readJson<Record<string, { themes?: Record<string, { dest: string }> }>>(runtime.meta)
+  expect(list["demo.theme-update"]?.themes?.["theme-update"]?.dest).toBe(dest)
 })

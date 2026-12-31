@@ -1,9 +1,7 @@
-import { describe, expect } from "bun:test"
-import { Effect } from "effect"
+import { describe } from "bun:test"
 import { CacheHint, LLM } from "../../src"
-import { LLMClient } from "../../src/route"
 import { AmazonBedrock } from "../../src/providers"
-import { LARGE_CACHEABLE_SYSTEM } from "../recorded-scenarios"
+import { expectCacheHitOnRepeat, LARGE_CACHEABLE_SYSTEM } from "../recorded-scenarios"
 import { recordedTests } from "../recorded-test"
 
 const RECORDING_REGION = process.env.BEDROCK_RECORDING_REGION ?? "us-east-1"
@@ -37,18 +35,12 @@ const recorded = recordedTests({
   provider: "amazon-bedrock",
   protocol: "bedrock-converse",
   requires: ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"],
-  // Two identical requests in one cassette — replay walks the cassette in
-  // recording order so the second call replays the cached-hit interaction.
 })
 
 describe("Bedrock Converse cache recorded", () => {
-  recorded.effect.with("writes then reads cachePoint on identical second call", { tags: ["cache"] }, () =>
-    Effect.gen(function* () {
-      const first = yield* LLMClient.generate(cacheRequest)
-      expect(first.usage?.cacheReadInputTokens ?? 0).toBeGreaterThanOrEqual(0)
-
-      const second = yield* LLMClient.generate(cacheRequest)
-      expect(second.usage?.cacheReadInputTokens ?? 0).toBeGreaterThan(0)
-    }),
+  recorded.effect.with(
+    "writes then reads cachePoint on identical second call",
+    { tags: ["cache"] },
+    expectCacheHitOnRepeat(cacheRequest),
   )
 })
