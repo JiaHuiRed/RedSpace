@@ -664,6 +664,7 @@ export function SessionControls(props: SessionControlsProps) {
       type="button"
       class="session-controls-button"
       data-action="stop-session"
+      data-v2-tooltip={sessionControlsT("stop.hint")}
       data-tone="danger"
       disabled={stopping() || props.interrupting}
       aria-busy={stopping()}

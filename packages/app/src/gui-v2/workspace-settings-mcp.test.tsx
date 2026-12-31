@@ -7,7 +7,7 @@ import type { SettingsMcpKey } from "./workspace-settings-mcp.strings"
 import { settingsMcpT } from "./workspace-settings-mcp.strings"
 
 // Focused headless tests for the MCP settings group: runtime state per directory,
-// one in-flight operation at a time, and config toggles kept separate from it.
+// one in-flight operation per server, and config toggles kept separate from it.
 
 const cleanups: Array<() => void> = []
 
