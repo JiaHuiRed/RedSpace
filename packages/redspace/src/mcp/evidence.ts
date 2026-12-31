@@ -113,6 +113,21 @@ export function redact(input: string) {
     )
 }
 
+// Mask values before serialization so nested secrets cannot escape JSON quoting.
+// SessionTools passes this through the same output budget as ordinary MCP text.
+export function structuredText(value: unknown) {
+  if (value == null) return ""
+  try {
+    return JSON.stringify(value, (key, item) => {
+      if (key === "_meta") return undefined
+      if (SENSITIVE_KEY.test(key) || /^(?:proxy[-_]?)?authorization$/i.test(key)) return "[redacted]"
+      return typeof item === "string" ? redact(item) : item
+    })
+  } catch {
+    return "MCP structured result could not be displayed. Check the outcome before retrying."
+  }
+}
+
 export function sanitizeEvidence(input: string) {
   const masked = redact(input)
   return masked.length > EVIDENCE_MAX_CHARS ? masked.slice(masked.length - EVIDENCE_MAX_CHARS) : masked

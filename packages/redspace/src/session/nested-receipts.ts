@@ -43,7 +43,7 @@ export class ChildReceipt {
 }
 
 // Scoped to a single assistant message. No child arguments or output are
-// copied to the parent, model history, or recovery log.
+// copied into the receipt, model history, or recovery log.
 export class NestedReceipts {
   private readonly groups = new Map<string, ChildReceipt[]>()
 
@@ -53,6 +53,17 @@ export class NestedReceipts {
     group.push(child)
     this.groups.set(parent, group)
     return child
+  }
+
+  hint(tool: string, parent: string) {
+    const group = tool === "run_code" && this.groups.get(parent)
+    if (!group || !group.length) return ""
+    // Dispatch is capped at 64 calls. Never replay a child on the strength of its parent failing.
+    const rows = group.map((child, i) => {
+      const entry = child.snapshot()
+      return `#${i + 1} ${entry.tool} ${entry.state}`
+    })
+    return `Child calls: ${rows.join(", ")}. Check unknown effects before retrying.`
   }
 
   metadata(tool: string, parent: string) {

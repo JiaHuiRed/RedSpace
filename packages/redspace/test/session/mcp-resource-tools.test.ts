@@ -10,7 +10,7 @@ import { Permission } from "@/permission"
 import { Plugin } from "@/plugin"
 import { overlayToolDefs } from "@/session/prompt-caches"
 import { PromptPin } from "@/session/prompt-pin"
-import { SessionTools } from "@/session/tools"
+import { dispatchNestedTool, SessionTools } from "@/session/tools"
 import { Truncate } from "@/tool/truncate"
 import { ToolRegistry } from "@/tool/registry"
 import { McpCatalog } from "@/tool/mcp-catalog"
@@ -329,6 +329,26 @@ describe("session.tools mcp resource tools", () => {
     )
     const result = yield* callTool(tools, READ, { server: "A", uri: "foo://ok" })
     expect(result).toMatchObject({ metadata: { contents: 1, attachments: 0 }, attachments: [] })
+  })
+
+  it.live("MCP structured data survives empty text and explicit failures reject in scripts", function* () {
+    const lookup = (fail: boolean) => dynamicTool({
+      inputSchema: jsonSchema({ type: "object" }),
+      execute: async () => ({
+        content: fail ? [{ type: "text", text: "Missing branch" }] : [],
+        structuredContent: { code: fail ? "MISSING" : "OK", auth: { apiKey: "hidden" }, _meta: { detail: "private" } },
+        isError: fail,
+      }),
+    })
+    const live = { docs_lookup: lookup(false), docs_missing: lookup(true) }
+    const tools = yield* SessionTools.resolve(resolveInput()).pipe(Effect.provide(layers(recorder(), { live })))
+    const expected = JSON.stringify({ code: "OK", auth: { apiKey: "[redacted]" } })
+    expect(yield* callTool(tools, "docs_lookup", {})).toMatchObject({ output: expected })
+    expect(yield* callTool(tools, "docs_missing", {})).toMatchObject({ output: "Missing branch" })
+    const parent = { messages: [], context: {}, toolCallId: "script", abortSignal: new AbortController().signal }
+    yield* Effect.promise(async () => {
+      await expect(dispatchNestedTool(tools, "docs_missing", {}, parent, "c")).rejects.toThrow("MISSING")
+    })
   })
 
   it.live("inline images and embedded resources share a 32-file limit", function* () {

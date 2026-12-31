@@ -17,6 +17,7 @@ import { supportsMediaClips } from "@/provider/astra-media"
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { MCP } from "@/mcp"
+import { McpEvidence } from "@/mcp/evidence"
 import { Permission } from "@/permission"
 import { FileReadRequiredError } from "@/file/time"
 import { Tool } from "@/tool/tool"
@@ -120,11 +121,14 @@ export async function dispatchNestedTool(
     batch.declare(target.execute, toolCallId, args, signal)
   }
   if (receipt) nestedReceipts.set(options, receipt)
-  const result = (await target.execute(args, options)) as { output?: unknown; metadata?: { blocked?: unknown } } | undefined
-  return {
-    output: typeof result?.output === "string" ? result.output : "",
-    blocked: result?.metadata?.blocked === true,
-  }
+  const result = (await target.execute(args, options)) as
+    | { output?: unknown; metadata?: { blocked?: unknown; isError?: unknown } }
+    | undefined
+  const output = typeof result?.output === "string" ? result.output : ""
+  // The receipt has already settled. Reject the script call without reclassifying a
+  // dispatched failure as a permission denial or replaying a possible write.
+  if (result?.metadata?.isError === true) throw new Error(output || "Tool returned an error")
+  return { output, blocked: result?.metadata?.blocked === true }
 }
 
 // Keyed by a single immutable tools/list entry. A rediscovery replaces it.
@@ -254,6 +258,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       }),
       ...(name === "run_code"
         ? {
+            runCodeReceipts: () => input.processor.nested?.hint(name, options.toolCallId) ?? "",
             runCodeDispatch: (child: string, childArgs: Record<string, unknown>, signal: AbortSignal) =>
               dispatchRunCode(child, childArgs, options, signal),
           }
@@ -293,7 +298,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         if (input.repairPath) {
           const files = req.metadata.files
           if (req.permission !== "edit" || req.patterns.length !== 1 || req.patterns[0].replaceAll("\\", "/") !== input.repairPath ||
-              (name === "apply_patch" && (!Array.isArray(files) || files.length !== 1 || files[0]?.type !== "update")))
+              (name === "apply_patch" && (!Array.isArray(files) || files.length !== 1 || files[0]?.type !== "update" || files[0]?.overwrite)))
             return Effect.die(new Error("Verification repair is limited to one in-place update of the diagnosed file"))
         }
         const approval = permission
@@ -852,7 +857,16 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             }
           }
 
-          const rawText = textParts.join("\n\n")
+          const programmatic = opts.context && typeof opts.context === "object" &&
+            "programmatic" in opts.context && opts.context.programmatic === true
+          const text = textParts.join("\n\n")
+          const plain = text.trim() ? text : ""
+          const structured = !plain || (programmatic && result.isError)
+            ? McpEvidence.structuredText(result.structuredContent)
+            : ""
+          const rawText = structured && structured !== "{}"
+            ? structured
+            : plain || (result.isError ? "MCP tool returned an error" : structured)
           const fitted = yield* truncate.result(
             { output: rawText, attachments },
             { model: input.model },
@@ -865,12 +879,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             !droppedAttachments &&
             !attachments.length &&
             textParts.length === 1 &&
-            !(
-              opts.context &&
-              typeof opts.context === "object" &&
-              "programmatic" in opts.context &&
-              opts.context.programmatic
-            )
+            !programmatic
               ? pagePreview(rawText, fitted.metadata.outputPath)
               : undefined
           const visible =
@@ -879,7 +888,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
           const metadata = {
             ...Object.fromEntries(
               Object.entries(result.metadata ?? {}).filter(([key]) =>
-                !["blocked", "unavailable", "computer", "redspaceBatch"].includes(key),
+                !["blocked", "unavailable", "computer", "redspaceBatch", "isError"].includes(key),
               ),
             ),
             ...(result.isError === true && { isError: true }),

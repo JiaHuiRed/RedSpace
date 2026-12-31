@@ -44,8 +44,10 @@ test("a cancelled program preserves completed, denied and never-dispatched child
     { callID: "p:rc2", tool: "write", started: true, state: "blocked", effect: "none" },
     { callID: "p:rc3", tool: "bash", started: false, state: "not-started", effect: "none" },
   ] } })
+  expect(group.hint("run_code", "p")).toContain("#1 read completed, #2 edit completed, #3 write blocked, #4 bash not-started")
   const child = group.plan("other", "child", "private arg text")
   child.dispatch(false)
+  expect(group.hint("run_code", "other")).toContain("#1 external unknown")
   const saved = group.metadata("run_code", "other")
   child.settle()
   expect(saved.nestedCalls?.children[0]).toMatchObject({ tool: "external", state: "unknown", effect: "unverified" })

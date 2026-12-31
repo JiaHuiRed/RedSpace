@@ -1,5 +1,5 @@
 import * as path from "path"
-import { Effect, Schema } from "effect"
+import { Cause, Effect, Schema } from "effect"
 import * as Tool from "./tool"
 import { Bus } from "../bus"
 import { FileWatcher } from "../file/watcher"
@@ -8,7 +8,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Patch } from "../patch"
 import { createTwoFilesPatch, diffLines } from "diff"
 import { assertExternalDirectoryEffect } from "./external-directory"
-import { trimDiff } from "./edit"
+import { errorMessage } from "@/util/error"
 import { LSP } from "@/lsp/lsp"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import DESCRIPTION from "./apply_patch.md" with { type: "text" }
@@ -17,9 +17,27 @@ import { Format } from "../format"
 import * as Bom from "@/util/bom"
 import { Instruction } from "@/session/instruction"
 import { FileTime } from "@/file/time"
-import { identity } from "@/session/recovery-proof"
-import { fileVersion, verifyFile, withFileLocks } from "./file-lock"
+import { fileSnapshot, verifyFile, withFileLocks } from "./file-lock"
 import { checkDiary, save } from "@/session/partner-guard"
+
+type Progress = Map<string, { label: string; state: string }>
+
+// Only expose paths and observed stages. A failed write can still have changed the file.
+function progressHint(progress: Progress, stopped = true) {
+  const groups = Map.groupBy(progress.values(), (item) => item.state)
+  if ((groups.get("Not started")?.length ?? 0) === progress.size) return ""
+  const lines = [stopped
+    ? "Patch stopped. Check uncertain paths before retrying only outstanding changes."
+    : "Formatting failed. Check affected files before further edits."]
+  for (const [state, entries] of groups) {
+    const shown = entries.slice(0, 4).map(({ label }) =>
+      JSON.stringify(label.length > 160 ? label.slice(0, 72) + "…" + label.slice(-80) : label),
+    )
+    if (entries.length > shown.length) shown.push(`+${entries.length - shown.length} more`)
+    lines.push(`${state}: ${shown.join(", ")}`)
+  }
+  return lines.join("\n")
+}
 
 export const Parameters = Schema.Struct({
   // 261031 Red 字段名对齐 Codex（原来是 patchText）——DeepSeek 官方 harness 用 2,226 次
@@ -40,16 +58,16 @@ export const ApplyPatchTool = Tool.define(
     const run = Effect.fn("ApplyPatchTool.execute")(function* (
       params: Schema.Schema.Type<typeof Parameters>,
       ctx: Tool.Context,
+      progress: Progress,
     ) {
       if (!params.input) {
         return yield* Effect.fail(new Error("input is required"))
       }
 
-      // Parse the patch to get hunks
-      let hunks: Patch.Hunk[]
+      const instance = yield* InstanceState.context
+      let hunks: Patch.FilePlan[]
       try {
-        const parseResult = Patch.parsePatch(params.input)
-        hunks = parseResult.hunks
+        hunks = Patch.planFiles(Patch.parsePatch(params.input).hunks, (file) => path.resolve(instance.directory, file))
       } catch (error) {
         return yield* Effect.fail(new Error(`apply_patch verification failed: ${error}`))
       }
@@ -62,8 +80,6 @@ export const ApplyPatchTool = Tool.define(
         return yield* Effect.fail(new Error("apply_patch verification failed: no hunks found"))
       }
 
-      const instance = yield* InstanceState.context
-
       // Validate file paths and check permissions
       const fileChanges: Array<{
         filePath: string
@@ -72,6 +88,7 @@ export const ApplyPatchTool = Tool.define(
         type: "add" | "update" | "delete" | "move"
         movePath?: string
         diff: string
+        overwrite?: true
         additions: number
         deletions: number
         bom: boolean
@@ -80,11 +97,25 @@ export const ApplyPatchTool = Tool.define(
       let totalDiff = ""
       const inputs = new Map<string, { version: string; source?: Bom.Decoded }>()
 
+      // Distinct path spellings can still write the same target through links or case aliases.
+      const paths = new Set<string>()
+      const ids = new Set<string>()
+      const reserve = Effect.fnUntraced(function* (file: string) {
+        yield* assertExternalDirectoryEffect(ctx, file, { write: true })
+        const { key, id, version } = fileSnapshot(file)
+        if (paths.has(key) || (id && ids.has(id))) {
+          return yield* Effect.fail(
+            new Error(`apply_patch verification failed: ${file} refers to the same file as an earlier path. Use one path. No files written.`),
+          )
+        }
+        paths.add(key)
+        if (id) ids.add(id)
+        return version
+      })
 
       for (const hunk of hunks) {
-        const filePath = path.resolve(instance.directory, hunk.path)
-        const version = fileVersion(filePath)
-        yield* assertExternalDirectoryEffect(ctx, filePath, { write: true })
+        const filePath = hunk.path
+        const version = yield* reserve(filePath)
 
         switch (hunk.type) {
           case "add": {
@@ -99,10 +130,8 @@ export const ApplyPatchTool = Tool.define(
             const changed = source && Bom.detectEncodingChange(source.encoding)
             if (changed) return yield* Effect.fail(new Error(`apply_patch verification failed: ${filePath} ${changed}`))
             const oldContent = source?.text ?? ""
-            const newContent =
-              hunk.contents.length === 0 || hunk.contents.endsWith("\n") ? hunk.contents : `${hunk.contents}\n`
-            const next = Bom.split(newContent)
-            const diff = trimDiff(createTwoFilesPatch(filePath, filePath, oldContent, next.text))
+            const next = Bom.split(Patch.addContents(hunk.contents))
+            const diff = createTwoFilesPatch(filePath, filePath, oldContent, next.text)
 
             let additions = 0
             let deletions = 0
@@ -115,7 +144,8 @@ export const ApplyPatchTool = Tool.define(
               filePath,
               oldContent: source?.bom ? "\uFEFF" + oldContent : source?.text,
               newContent: Bom.join(next.text, next.bom),
-              type: "add",
+              type: exists ? "update" : "add",
+              ...(exists && { overwrite: true as const }),
               diff,
               additions,
               deletions,
@@ -151,9 +181,9 @@ export const ApplyPatchTool = Tool.define(
 
             // Apply the update chunks to get new content
             try {
-              const fileUpdate = Patch.deriveNewContentsFromChunks(
+              const fileUpdate = Patch.deriveUpdates(
                 filePath,
-                hunk.chunks,
+                hunk.groups,
                 Bom.join(source.text, source.bom),
               )
               newContent = fileUpdate.content
@@ -162,7 +192,7 @@ export const ApplyPatchTool = Tool.define(
               return yield* Effect.fail(new Error(`apply_patch verification failed: ${error}`))
             }
 
-            const diff = trimDiff(createTwoFilesPatch(filePath, filePath, oldContent, newContent))
+            const diff = createTwoFilesPatch(filePath, filePath, oldContent, newContent)
 
             let additions = 0
             let deletions = 0
@@ -171,13 +201,9 @@ export const ApplyPatchTool = Tool.define(
               if (change.removed) deletions += change.count || 0
             }
 
-            const movePath = hunk.move_path ? path.resolve(instance.directory, hunk.move_path) : undefined
+            const movePath = hunk.move_path
             if (movePath) {
-              const destination = fileVersion(movePath)
-              const original = identity(filePath)
-              if (original !== undefined && original === identity(movePath))
-                return yield* Effect.fail(new Error("Move source and destination refer to the same file."))
-              yield* assertExternalDirectoryEffect(ctx, movePath, { write: true })
+              const destination = yield* reserve(movePath)
               const target = (yield* afs.existsSafe(movePath)) ? yield* Bom.readFile(afs, movePath) : undefined
               inputs.set(movePath, { version: destination, source: target })
             }
@@ -212,9 +238,9 @@ export const ApplyPatchTool = Tool.define(
             )
             inputs.set(filePath, { version, source })
             const contentToDelete = source.text
-            const deleteDiff = trimDiff(createTwoFilesPatch(filePath, filePath, contentToDelete, ""))
+            const deleteDiff = createTwoFilesPatch(filePath, filePath, contentToDelete, "")
 
-            const deletions = contentToDelete.split("\n").length
+            const deletions = diffLines(contentToDelete, "")[0]?.count ?? 0
 
             fileChanges.push({
               filePath,
@@ -241,6 +267,7 @@ export const ApplyPatchTool = Tool.define(
         filePath: change.filePath,
         relativePath: path.relative(instance.worktree, change.movePath ?? change.filePath).replaceAll("\\", "/"),
         type: change.type,
+        ...(change.overwrite && { overwrite: true }),
         patch: change.diff,
         additions: change.additions,
         deletions: change.deletions,
@@ -276,56 +303,68 @@ export const ApplyPatchTool = Tool.define(
 
       // Recheck every source and destination before the first side effect,
       // including writes managed by the partner guard. Never hold locks over a prompt.
-      const { updates, notice } = yield* withFileLocks([...inputs.keys()], Effect.gen(function* () {
+      const updates: Array<{ file: string; event: "add" | "change" | "unlink" }> = []
+      let formatFailed = false
+      const notice = yield* withFileLocks([...inputs.keys()], Effect.gen(function* () {
         yield* checkDiary(ctx, fileChanges)
         for (const [file, input] of inputs) {
           yield* verifyFile(afs, file, input.version, input.source, ctx.abort)
         }
-        const { saved, notice } = yield* save(ctx, fileChanges)
-        const updates: Array<{ file: string; event: "add" | "change" | "unlink" }> = []
+        for (const file of files) {
+          const label = file.movePath
+            ? path.relative(instance.worktree, file.filePath).replaceAll("\\", "/") + " -> " + file.relativePath
+            : file.relativePath
+          progress.set(file.filePath, { label, state: "Not started" })
+        }
+        // A managed file is committed before the ordinary writes, regardless of patch order.
+        const { saved, notice } = yield* save(ctx, fileChanges, (file) => {
+          progress.get(file)!.state = "Write unconfirmed"
+        })
+        for (const file of saved) progress.get(file)!.state = "Written"
 
         for (const change of fileChanges) {
-          const edited = change.type === "delete" ? undefined : (change.movePath ?? change.filePath)
-          const managed = saved.has(change.filePath) || (!!change.movePath && saved.has(change.movePath))
-          switch (change.type) {
-            case "add":
-            case "update":
-              if (!managed) yield* afs.writeWithDirs(change.filePath, change.newContent)
-              updates.push({ file: change.filePath, event: change.type === "add" ? "add" : "change" })
-              break
-
-            case "move":
-              if (change.movePath) {
-                if (!managed) {
-                  yield* afs.writeWithDirs(change.movePath, change.newContent)
-                  yield* afs.remove(change.filePath)
-                }
-                updates.push({ file: change.filePath, event: "unlink" })
-                updates.push({ file: change.movePath, event: "add" })
-              }
-              break
-
-            case "delete":
-              if (!managed) yield* afs.remove(change.filePath)
-              updates.push({ file: change.filePath, event: "unlink" })
-              break
+          ctx.abort.throwIfAborted()
+          const { filePath, movePath } = change
+          const item = progress.get(filePath)!
+          if (change.type === "delete") {
+            item.state = "Deletion unconfirmed"
+            yield* afs.remove(filePath)
+            item.state = "Deleted"
+            updates.push({ file: filePath, event: "unlink" })
+            continue
           }
 
-          if (edited) {
-            if (!managed && (yield* format.file(edited))) {
-              yield* Bom.syncFile(afs, edited, change.bom)
-            }
-            yield* FileTime.record(ctx.sessionID, edited)
-            yield* bus.publish(File.Event.Edited, { file: edited })
+          const edited = movePath ?? filePath
+          const managed = saved.has(filePath)
+          if (!managed) {
+            item.state = movePath ? "Target write unconfirmed, source untouched" : "Write unconfirmed"
+            yield* afs.writeWithDirs(edited, change.newContent)
           }
+          updates.push({ file: edited, event: inputs.get(edited)?.source ? "change" : "add" })
+          if (movePath) {
+            item.state = "Target written, source removal unconfirmed"
+            ctx.abort.throwIfAborted()
+            yield* afs.remove(filePath)
+            updates.push({ file: filePath, event: "unlink" })
+          }
+          const done = movePath ? "Moved" : "Written"
+          item.state = done + ", check final content after formatting"
+          let failed = false
+          if (!managed && (yield* format.file(edited, () => { failed = true }))) {
+            yield* Bom.syncFile(afs, edited, change.bom)
+          }
+          formatFailed ||= failed
+          item.state = failed ? done + ", formatting failed" : done
+          yield* FileTime.record(ctx.sessionID, edited)
+          yield* bus.publish(File.Event.Edited, { file: edited })
         }
-        return { updates, notice }
-      }))
-
-      // Publish file change events
-      for (const update of updates) {
-        yield* bus.publish(FileWatcher.Event.Updated, update)
-      }
+        return notice
+      })).pipe(
+        // Notify only observed changes, including those preceding a later error.
+        Effect.ensuring(Effect.suspend(() =>
+          Effect.forEach(updates, (update) => bus.publish(FileWatcher.Event.Updated, update), { discard: true }),
+        )),
+      )
 
       // Notify LSP of file changes and collect diagnostics
       // 261119 Red REDCODE_DISABLE_LSP_DIAGNOSTICS：只同步文档状态，不等诊断也不注入（同 edit.ts）
@@ -347,7 +386,8 @@ export const ApplyPatchTool = Tool.define(
         const target = change.movePath ?? change.filePath
         return `M ${path.relative(instance.worktree, target).replaceAll("\\", "/")}`
       })
-      let output = `Success. Updated the following files:\n${summaryLines.join("\n")}`
+      const header = formatFailed ? progressHint(progress, false) : "Success. Updated the following files:"
+      let output = `${header}\n${summaryLines.join("\n")}`
 
       for (const change of fileChanges) {
         if (change.type === "delete") continue
@@ -372,8 +412,22 @@ export const ApplyPatchTool = Tool.define(
     return {
       description: DESCRIPTION,
       parameters: Parameters,
-      execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
-        run(params, ctx).pipe(Effect.orDie),
+      execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) => {
+        const progress: Progress = new Map()
+        return run(params, ctx, progress).pipe(
+          Effect.onInterrupt(() => {
+            const patchProgress = progressHint(progress)
+            return patchProgress ? ctx.metadata({ metadata: { patchProgress } }) : Effect.void
+          }),
+          Effect.catchCause((cause) => {
+            const hint = progressHint(progress)
+            if (!hint || Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause)
+            const reason = Cause.squash(cause)
+            return Effect.die(new Error(`${hint}\n${errorMessage(reason)}`, { cause: reason }))
+          }),
+          Effect.orDie,
+        )
+      },
     }
   }),
 )

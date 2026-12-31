@@ -125,12 +125,15 @@ export interface SearchResult {
   capped: boolean
   /** JSON records omitted before parsing or collection. */
   oversized?: boolean
+  omitted?: { line: number; offset: number }
   byteLimit?: boolean
   timedOut?: boolean
 }
 
 export interface FilesInput {
   cwd: string
+  /** Opt in only when the caller can report incomplete enumeration alongside the paths. */
+  onPartial?: () => void
   /** A relative path that must appear in the normal, ignore-aware file list. */
   exact?: string
   glob?: string[]
@@ -143,6 +146,8 @@ export interface FilesInput {
 export interface SearchInput {
   cwd: string
   pattern: string
+  /** Single-file, single-literal content search only. */
+  locateOversized?: boolean
   glob?: string[]
   /** Unlike negative path globs this skips files only, never a directory's descendants. */
   excludeFileGlob?: string
@@ -298,8 +303,10 @@ function filesArgs(input: FilesInput) {
   return args
 }
 
-function searchArgs(input: SearchInput) {
-  const args = ["--no-config", "--json", "--hidden", "--glob=!.git/*"]
+function searchArgs(input: SearchInput, offsets = false) {
+  const args = ["--no-config", "--hidden", "--glob=!.git/*"]
+  if (offsets) args.push("--no-filename", "--color=never", "--encoding=none", "--only-matching", "--line-number", "--byte-offset")
+  else args.push("--json")
   if (input.excludeFileGlob) args.push(`--type-add=redskip:${input.excludeFileGlob}`, "--type-not=redskip")
   if (input.stable) args.push("--sort=path")
   if (input.context) args.push(`--context=${input.context}`)
@@ -453,10 +460,15 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             yield* check(input.cwd)
             const handle = yield* spawner.spawn(yield* command(input.cwd, filesArgs(input)))
             const stderr = yield* diagnostics(handle.stderr).pipe(Effect.forkScoped)
+            let emitted = false
             const finish = Effect.gen(function* () {
               const status = yield* handle.exitStatus
               if (status._tag === "Signaled") return yield* Effect.fail(error(yield* Fiber.join(stderr), status.signal))
               const code = status.code
+              if (code === 2 && emitted && input.onPartial) {
+                yield* Fiber.join(stderr)
+                return input.onPartial()
+              }
               if (code !== 0 && code !== 1) return yield* Effect.fail(error(yield* Fiber.join(stderr), code))
             })
             if (input.exact) {
@@ -477,13 +489,34 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             return Stream.decodeText(handle.stdout).pipe(
               Stream.splitLines,
               Stream.filter((line) => line.length > 0),
-              Stream.map(clean),
+              Stream.map((line) => {
+                emitted = true
+                return clean(line)
+              }),
               Stream.concat(Stream.fromEffectDrain(finish)),
             )
           }),
         )
         return input.signal ? stream.pipe(Stream.interruptWhen(waitForAbort(input.signal))) : stream
       }
+
+      // The JSON record contains the entire line. Only on an overflow, ask rg for
+      // offsets without the line, then stop at the first missing hit.
+      const locate = Effect.fnUntraced(function* (input: SearchInput, items: Item[]) {
+        const seen = new Set(items.map((item) => item.line_number))
+        const args = searchArgs({ ...input, context: 0 }, true)
+        const handle = yield* spawner.spawn(yield* command(input.cwd, args))
+        yield* diagnostics(handle.stderr).pipe(Effect.forkScoped)
+        const hit = yield* handle.stdout.pipe(
+          Stream.decodeText(),
+          Stream.splitLines,
+          Stream.take(256),
+          Stream.map((line) => /^(\d+):(\d+):/.exec(line)),
+          Stream.filter((match): match is RegExpExecArray => !!match && !seen.has(Number(match[1]))),
+          Stream.runHead,
+        )
+        if (hit._tag === "Some") return { line: Number(hit.value[1]), offset: Number(hit.value[2]) }
+      })
 
       const search: Interface["search"] = Effect.fn("Ripgrep.search")(function* (input: SearchInput) {
         if (input.signal?.aborted) return yield* Effect.fail(aborted(input.signal))
@@ -572,6 +605,14 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
               return yield* Effect.fail(error(stderr, code))
             }
 
+            if (code === 0 && oversized && input.locateOversized && input.file?.length === 1 && !byteLimit && !capped) {
+              const omitted = yield* locate(input, items).pipe(
+                Effect.scoped,
+                Effect.timeoutOrElse({ duration: 1500, orElse: () => Effect.void }),
+                Effect.catch(() => Effect.void),
+              )
+              if (omitted) return { items, ...flags, partial, omitted }
+            }
             return { items: code === 1 ? [] : items, ...flags, partial }
           }),
         )

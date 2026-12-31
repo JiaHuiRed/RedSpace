@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto"
 import path from "path"
-import { Effect, Option, Schema } from "effect"
+import { isUtf8 } from "node:buffer"
+import type { File } from "effect/FileSystem"
+import * as Bom from "@/util/bom"
+import { Effect, Equal, Option, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "../file/ripgrep"
@@ -42,7 +45,43 @@ export const Parameters = Schema.Struct({
   cursor: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(64))),
 })
 
-type Hit = { path: string; rawPath: string; line: number; text: string; start: number }
+type Hit = { path: string; rawPath: string; line: number; text: string; start: number; range?: readonly [number, number] }
+
+// Only a bounded excerpt of the matching line is returned. No FileTime or edit receipt.
+const readFragment = Effect.fn("Grep.readFragment")(function* (
+  fs: AppFileSystem.Interface,
+  filePath: string,
+  before: File.Info,
+  offset: number,
+  literal: string,
+) {
+  const same = (info: File.Info) => info.type === "File" && info.size === before.size && info.dev === before.dev &&
+    Equal.equals(info.ino, before.ino) && Equal.equals(info.mtime, before.mtime)
+  if ((yield* fs.realPath(filePath)) !== filePath) return
+  const file = yield* fs.open(filePath, { flag: "r" })
+  if (!same(yield* file.stat)) return
+  const sample = Option.getOrUndefined(yield* file.readAlloc(Bom.SNIFF_BYTES))
+  if (!sample || Filesystem.isBinaryFile(filePath, sample) || Bom.sniff(sample) !== "utf-8") return
+
+  const needle = Buffer.from(literal)
+  const base = Math.max(0, offset - 96)
+  const at = offset - base
+  yield* file.seek(BigInt(base), "start")
+  // One lookahead byte distinguishes an exact UTF-8 boundary from a split character.
+  const raw = Option.getOrUndefined(yield* file.readAlloc(at + needle.length + 97))
+  if (!raw || !same(yield* file.stat) || !same(yield* fs.stat(filePath))) return
+  const bytes = Buffer.from(raw)
+  if (!bytes.subarray(at, at + needle.length).equals(needle)) return
+  let start = bytes.lastIndexOf(10, at) + 1
+  const newline = bytes.indexOf(10, at + needle.length)
+  let end = Math.min(newline < 0 ? bytes.length : newline, at + needle.length + 96)
+  while ((bytes[start] & 0xc0) === 0x80) start++
+  while ((bytes[end] & 0xc0) === 0x80) end--
+  if (bytes[end - 1] === 13) end--
+  const part = bytes.subarray(start, end)
+  if (!isUtf8(part) || part.includes(0)) return
+  return { text: part.toString("utf8"), range: [base + start, base + end] as const }
+})
 
 function excerpt(line: string, start = 0) {
   const text = line.replace(/\r?\n$/, "")
@@ -63,7 +102,8 @@ function contentPage(hits: Hit[], radius: number, neighbors: Ripgrep.SearchResul
   let shown = 0
   for (const hit of hits) {
     const lines = files.get(hit.path) ?? new Map<number, string>()
-    const text = `  Line ${hit.line}: ${excerpt(hit.text, hit.start)}`
+    const fragment = hit.range ? ` (fragment, file bytes [${hit.range[0]}, ${hit.range[1]}))` : ""
+    const text = `  Line ${hit.line}${fragment}: ${excerpt(hit.text, hit.start)}`
     const size = Buffer.byteLength(text) + 1 + (lines.size ? 0 : Buffer.byteLength(hit.path) + 3)
     if (size > left) break
     left -= size
@@ -183,6 +223,7 @@ export const GrepTool = Tool.define(
             context: radius,
             maxMatches: MAX_MATCHES,
             budget: SEARCH_BUDGET,
+            locateOversized: requestedInfo?.type === "File" && mode === "content" && words?.length === 1,
             signal: ctx.abort,
           }
           // Parallel rg can hit the cap on different files across calls. Only pay for
@@ -194,7 +235,7 @@ export const GrepTool = Tool.define(
           const incomplete = !!(result.partial || result.oversized || result.byteLimit || result.capped)
 
           const resolvedPaths = new Map<string, string>()
-          const rows = result.items.map((item) => {
+          const rows: Hit[] = result.items.map((item) => {
             const rawPath = item.path.text
             let resolved = resolvedPaths.get(rawPath)
             if (resolved === undefined) {
@@ -205,6 +246,28 @@ export const GrepTool = Tool.define(
               path: resolved, rawPath, line: item.line_number, text: item.lines.text, start: item.submatches[0]?.start ?? 0,
             }
           })
+          const omitted = result.omitted
+          const askRead = (files: string[]) => {
+            const patterns = new Set<string>()
+            for (const file of files) {
+              patterns.add(path.relative(ins.worktree, file))
+              if (search !== requested) {
+                const alias = directory ? path.resolve(requested, path.relative(search, file)) : requested
+                patterns.add(path.relative(ins.worktree, alias))
+              }
+            }
+            return ctx.ask({ permission: "read", patterns: [...patterns], always: ["*"], metadata: {} })
+          }
+          if (omitted && input.locateOversized && requestedInfo && file) {
+            yield* askRead([search])
+            ctx.abort.throwIfAborted()
+            const fragment = yield* readFragment(fs, search, requestedInfo, omitted.offset, params.pattern).pipe(
+              Effect.scoped,
+              Effect.timeoutOrElse({ duration: 1500, orElse: () => Effect.void }),
+              Effect.catch(() => Effect.void),
+            )
+            if (fragment) rows.push({ path: search, rawPath: file[0], line: omitted.line, start: 0, ...fragment })
+          }
           const times = new Map(
             (yield* Effect.forEach(
               [...new Set(rows.map((row) => row.path))],
@@ -254,7 +317,10 @@ export const GrepTool = Tool.define(
             // Stateless: never cache source or reuse authorization. Detect changed filters,
             // ordering and live hits instead of silently skipping or repeating results.
             const hash = createHash("sha256").update(JSON.stringify([search, pattern, words, glob, mode, radius]))
-            for (const hit of matches) hash.update(JSON.stringify([hit.path, hit.line, hit.text]))
+            for (const hit of matches) {
+              hash.update(JSON.stringify([hit.path, hit.line, hit.text]))
+              if (hit.range) hash.update(JSON.stringify(hit.range))
+            }
             const fingerprint = hash.digest("hex").slice(0, 16)
             if (cursor && (cursor[3] !== fingerprint || offset >= size))
               throw new Error("Stale grep cursor: results or filters changed. Restart without cursor.")
@@ -262,22 +328,7 @@ export const GrepTool = Tool.define(
             const order = stable || rescan ? "s" : matches[0]?.priority ? "d" : "n"
             if (next < size) nextCursor = `${next}.${order}.${fingerprint}`
           }
-          if (radius && page.paths.length) {
-            const patterns = new Set<string>()
-            for (const file of page.paths) {
-              patterns.add(path.relative(ins.worktree, file))
-              if (search !== requested) {
-                const alias = directory ? path.resolve(requested, path.relative(search, file)) : requested
-                patterns.add(path.relative(ins.worktree, alias))
-              }
-            }
-            yield* ctx.ask({
-              permission: "read",
-              patterns: [...patterns],
-              always: ["*"],
-              metadata: {},
-            })
-          }
+          if (radius && page.paths.length && !omitted) yield* askRead(page.paths)
           const found = `${total}${incomplete ? "+" : ""}`
           const fileCount = `${counts.size}${incomplete ? "+" : ""}`
           const output = [

@@ -127,7 +127,7 @@ const commit = Effect.fnUntraced(function* (current: ReturnType<typeof entry>, o
   })
 })
 
-export const save = Effect.fnUntraced(function* (ctx: Tool.Context, changes: readonly Change[], before?: () => void) {
+export const save = Effect.fnUntraced(function* (ctx: Tool.Context, changes: readonly Change[], before?: (file: string) => void) {
   const saved = new Set<string>()
   const managed = changes.filter((change) => matches(change.filePath) || (change.movePath && matches(change.movePath)))
   if (!managed.length) return { saved, notice: "" }
@@ -139,7 +139,7 @@ export const save = Effect.fnUntraced(function* (ctx: Tool.Context, changes: rea
     return yield* Effect.fail(fail("Update the workspace file in place"))
   if (seen.get(`${ctx.sessionID}/${change.filePath}`) !== History.fingerprint(old))
     return yield* Effect.fail(fail("Read the latest draft before editing and merge any changes"))
-  yield* locked(current.target.key, commit(current, old, change.newContent, before, ctx.abort))
+  yield* locked(current.target.key, commit(current, old, change.newContent, () => before?.(change.filePath), ctx.abort))
   remember(ctx.sessionID, change.filePath, change.newContent)
   saved.add(change.filePath)
   return { saved, notice: "" }

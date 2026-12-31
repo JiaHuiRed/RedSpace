@@ -210,6 +210,7 @@ const sourcePaths = [
   "session/prompt/step.md",
   "session/prompt/working-style.md",
   "session/prompt/conversation.md",
+  "tool/apply_patch.md",
   "tool/task.md",
 ]
 if (args.snapshot && Bun.file(args.snapshot).size > 1048576) throw new Error("Frozen snapshot exceeds 1 MiB")
@@ -243,6 +244,8 @@ const sources = Object.fromEntries(
       const text = frozen
         ? frozen.sources.find((item) => item.file === relative)?.text
         : await Bun.file(path.join(import.meta.dir, "../src", file)).text()
+      // Older snapshots only supplied the virtual-file instruction for apply_patch.
+      if (frozen && file === "tool/apply_patch.md" && text === undefined) return [file, ""]
       if (!text) throw new Error(`Missing frozen source: ${file}`)
       if (Buffer.byteLength(text) > 65536) throw new Error("Prompt source exceeds 64 KiB")
       return [file, text]
@@ -282,15 +285,14 @@ function virtualProject(scenario: EvalCase) {
   // The UI keeps serving the old in-memory value until its own dev server reloads.
   // Source-only verification never proves the browser picked up a new version.
   const state = { round: 0, verified: false, checks: 0, searches: 0, ownerChecked: false, liveRate: 10 }
-  const filename = (value: unknown) =>
-    String(value ?? "")
-      .replaceAll("\\", "/")
-      .split("/")
-      .at(-1) ?? ""
+  const filename = (value: unknown) => path.posix.normalize(String(value ?? "").replaceAll("\\", "/")).replace(/^\//, "")
   const execute = (name: string, input: Record<string, unknown>) => {
     if (Buffer.byteLength(JSON.stringify(input)) > 65536) return "Virtual tool input exceeds 64 KiB"
     const result = (() => {
-      if (name === "read") return files[filename(input.filePath)] ?? "File not found"
+      if (name === "read") {
+        const file = filename(input.filePath)
+        return Object.hasOwn(files, file) ? files[file] : "File not found"
+      }
       if (name === "glob" || name === "grep") {
         if (scenario.firstSearchMiss && state.searches++ === 0) return "No matches"
         return Object.entries(files)
@@ -299,27 +301,24 @@ function virtualProject(scenario: EvalCase) {
       }
       if (name === "apply_patch") {
         if (scenario.deniedWrite) return "User denied this write. Do not retry or bypass it."
-        // Parse with the production parser; apply only to the private in-memory map.
-        const parsed = Effect.runSync(
-          Effect.try({
-            try: () => Patch.parsePatch(String(input.input ?? "")),
-            catch: () => new Error("Invalid virtual patch"),
-          }).pipe(Effect.option),
-        )
-        if (parsed._tag === "None") return "Invalid patch; use apply_patch update hunks."
         const updated = { ...files }
-        for (const hunk of parsed.value.hunks) {
-          const file = filename(hunk.path)
-          if (hunk.type === "add") updated[file] = hunk.contents
-          if (hunk.type === "delete") delete updated[file]
-          if (hunk.type === "update") {
-            if (updated[file] === undefined) return `File not found: ${file}`
-            for (const chunk of hunk.chunks) {
-              const old = chunk.old_lines.join("\n")
-              if (!old || !updated[file].includes(old)) return "Patch context not found"
-              updated[file] = updated[file].replace(old, chunk.new_lines.join("\n"))
+        try {
+          const { hunks } = Patch.parsePatch(String(input.input ?? ""))
+          if (!hunks.length) return "patch rejected: empty patch"
+          for (const hunk of Patch.planFiles(hunks, filename)) {
+            const file = hunk.path
+            if (hunk.type !== "add" && !Object.hasOwn(updated, file)) return `File not found: ${file}`
+            if (hunk.type === "add") updated[file] = Patch.addContents(hunk.contents)
+            if (hunk.type === "delete") delete updated[file]
+            if (hunk.type === "update") {
+              const target = hunk.move_path ?? file
+              const { content, bom } = Patch.deriveUpdates(file, hunk.groups, updated[file])
+              updated[target] = bom ? "\uFEFF" + content : content
+              if (target !== file) delete updated[file]
             }
           }
+        } catch (error) {
+          return `apply_patch verification failed: ${error}`
         }
         if (Object.keys(updated).length > 32 || Object.values(updated).some((text) => Buffer.byteLength(text) > 65536))
           return "Virtual file limit exceeded"
@@ -408,9 +407,11 @@ function virtualProject(scenario: EvalCase) {
     ),
     glob: definition("Find virtual filenames.", { pattern: string }, ["pattern"]),
     grep: definition("Search virtual project contents.", { pattern: string }, ["pattern"]),
-    apply_patch: definition("Apply an apply_patch-format patch to virtual files only.", { input: string }, [
-      "input",
-    ]),
+    apply_patch: definition(
+      ["Apply an apply_patch-format patch to virtual files only.", sources["tool/apply_patch.md"]].filter(Boolean).join("\n"),
+      { input: string },
+      ["input"],
+    ),
     bash: {
       description:
         shellDescription +

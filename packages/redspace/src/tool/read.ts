@@ -19,11 +19,24 @@ import { PDF_SOURCE_BYTES, pdfRange, pdfUpload, readPdf } from "@/util/pdf"
 import { Reference } from "@/reference/reference"
 import { Hash } from "@redcode-ai/core/util/hash"
 import * as Bom from "@/util/bom"
+import { Filesystem } from "@/util/filesystem"
 import { Service as SnippetService, type Snippet } from "@/session/snippet"
 import { FileTime } from "@/file/time"
 import { ToolJsonSchema } from "./json-schema"
 import { foldVisibleLines, MAX_LINE_LENGTH, MAX_LINE_SUFFIX } from "./read-history"
 export { collapseUnchanged, recoverPriorLines } from "./read-history"
+
+// A JS string index can split an emoji. Only walk the bounded prefix of long lines.
+function clipLine(text: string) {
+  if (text.length <= MAX_LINE_LENGTH) return text
+  let end = 0
+  let count = 0
+  for (const char of text) {
+    if (++count > MAX_LINE_LENGTH) return text.slice(0, end) + MAX_LINE_SUFFIX
+    end += char.length
+  }
+  return text
+}
 
 const DEFAULT_READ_LIMIT = 2000
 const MAX_BYTES = 50 * 1024
@@ -103,6 +116,7 @@ function extractSymbols(lines: string[], ext: string): ExtractedSymbol[] {
   return results
 }
 
+const pageSize = Schema.isGreaterThanOrEqualTo(1, { message: "Use a positive integer for limit or omit it." })
 const WireParameters = Schema.Struct({
   filePath: Schema.String.annotate({ description: "Absolute path or supplied pdf: attachment reference" }),
   pages: Schema.optional(Schema.String.check(Schema.isMaxLength(19))).annotate({
@@ -112,8 +126,8 @@ const WireParameters = Schema.Struct({
   offset: Schema.optional(NonNegativeInt).annotate({
     description: "The line number to start reading from (1-indexed)",
   }),
-  limit: Schema.optional(NonNegativeInt).annotate({
-    description: "The maximum number of lines to read (defaults to 2000)",
+  limit: Schema.optional(Schema.Int.check(pageSize)).annotate({
+    description: "Maximum lines or entries. Use a positive integer or omit for the default of 2000.",
   }),
 })
 
@@ -141,7 +155,7 @@ const MediaParameters = WireParameters.mapFields((fields) => ({
 export const Parameters = MediaParameters.mapFields((fields) => ({
   ...fields,
   offset: Schema.optional(RangeInput),
-  limit: Schema.optional(RangeInput),
+  limit: Schema.optional(RangeInput.check(pageSize)),
 }))
 export const ReadJsonSchema = ToolJsonSchema.fromSchema(WireParameters)
 export const MediaReadJsonSchema = ToolJsonSchema.fromSchema(MediaParameters)
@@ -246,7 +260,7 @@ export const ReadTool = Tool.define(
     ) {
       const start = opts.offset - 1
       const raw: string[] = []
-      const flags = { bytes: 0, count: 0, cut: false, more: false, done: false }
+      const flags = { bytes: 0, count: 0, cut: false, clipped: false, more: false, done: false }
 
       // Note: prefer manual TextDecoder over Stream.decodeText — when the source stream
       // ends without flushing, decodeText drops the final unterminated line. We also
@@ -292,11 +306,12 @@ export const ReadTool = Tool.define(
 
             // Explicitly expanded rules must remain verifiable. Keep room for
             // line numbers and the read footer within the tool result budget.
-            const line = !opts.rule && text.length > MAX_LINE_LENGTH ? text.substring(0, MAX_LINE_LENGTH) + MAX_LINE_SUFFIX : text
+            const line = opts.rule ? text : clipLine(text)
             const size = Buffer.byteLength(line, "utf-8") + (raw.length > 0 ? 1 : 0)
             if (opts.rule && !raw.length && size > MAX_BYTES - 1024)
               return yield* Effect.die(new Error("Project rule line " + flags.count + " exceeds the read budget. Split this line before retrying."))
             if (flags.bytes + size <= (opts.rule ? MAX_BYTES - 1024 : MAX_BYTES)) {
+              flags.clipped ||= line !== text
               raw.push(line)
               flags.bytes += size + (opts.rule ? String(flags.count).length + 2 : 0)
               return
@@ -316,6 +331,7 @@ export const ReadTool = Tool.define(
         raw,
         count: flags.count,
         cut: flags.cut,
+        clipped: flags.clipped,
         more: flags.more,
         offset: opts.offset,
         tag: flags.done ? undefined : hasher.digest(),
@@ -340,53 +356,6 @@ export const ReadTool = Tool.define(
       hasher.update(decoder.decode())
       return hasher.digest()
     })
-
-    const isBinaryFile = (filepath: string, bytes: Uint8Array) => {
-      const ext = path.extname(filepath).toLowerCase()
-      switch (ext) {
-        case ".zip":
-        case ".tar":
-        case ".gz":
-        case ".exe":
-        case ".dll":
-        case ".so":
-        case ".class":
-        case ".jar":
-        case ".war":
-        case ".7z":
-        case ".doc":
-        case ".docx":
-        case ".xls":
-        case ".xlsx":
-        case ".ppt":
-        case ".pptx":
-        case ".odt":
-        case ".ods":
-        case ".odp":
-        case ".bin":
-        case ".dat":
-        case ".obj":
-        case ".o":
-        case ".a":
-        case ".lib":
-        case ".wasm":
-        case ".pyc":
-        case ".pyo":
-          return true
-      }
-
-      if (bytes.length === 0) return false
-
-      let nonPrintableCount = 0
-      for (let i = 0; i < bytes.length; i++) {
-        if (bytes[i] === 0) return true
-        if (bytes[i] < 9 || (bytes[i] > 13 && bytes[i] < 32)) {
-          nonPrintableCount++
-        }
-      }
-
-      return nonPrintableCount / bytes.length > 0.3
-    }
 
     const run = Effect.fn("ReadTool.execute")(function* (
       params: Schema.Schema.Type<typeof Parameters>,
@@ -507,7 +476,7 @@ export const ReadTool = Tool.define(
         const bytes = Buffer.concat(chunks)
         if (
           bytes.length !== Number(stat.size) || bytes.includes(0) || !isUtf8(bytes) ||
-          isBinaryFile(filepath, bytes.subarray(0, SAMPLE_BYTES)) || path.relative(filepath, yield* fs.realPath(filepath))
+          Filesystem.isBinaryFile(filepath, bytes.subarray(0, SAMPLE_BYTES)) || path.relative(filepath, yield* fs.realPath(filepath))
         ) return skip
         const output = editExcerpt(filepath, Bom.decode(bytes).text, editTarget)
         if (!output) return skip
@@ -534,7 +503,7 @@ export const ReadTool = Tool.define(
             `<entries>`,
             sliced.join("\n"),
             truncated
-              ? `\n(Showing ${sliced.length} of ${items.length} entries. Use 'offset' parameter to read beyond entry ${offset + sliced.length})`
+              ? `\n(Showing ${sliced.length} of ${items.length} entries. Use offset=${offset + sliced.length} to continue.)`
               : `\n(${items.length} entries)`,
             `</entries>`,
           ].join("\n"),
@@ -643,7 +612,7 @@ export const ReadTool = Tool.define(
         return { title, output, metadata: { preview: output.slice(0, 2048), truncated: !!doc.next, loaded: [] as string[] } }
       }
 
-      if (isBinaryFile(filepath, sample)) {
+      if (Filesystem.isBinaryFile(filepath, sample)) {
         return yield* Effect.fail(new Error(`Cannot read binary file: ${filepath}`))
       }
 
@@ -665,30 +634,34 @@ export const ReadTool = Tool.define(
         )
       }
 
-      const fileTag = file.tag ?? (yield* fingerprint(filepath, encoding))
+      // A clipped row is not a complete base for a hashline replacement.
+      const fileTag = file.clipped ? undefined : file.tag ?? (yield* fingerprint(filepath, encoding))
       // 260810 cc audit R2: 记录本会话读过此文件（含当前 mtime），write/edit 写前据此断言
       const readPath = yield* FileTime.record(ctx.sessionID, filepath)
 
-      let output = [`<path>${filepath}</path>`, `<type>file</type>`, `[${filepath}#${fileTag}]`, "<content>\n"].join(
-        "\n",
-      )
+      const header = fileTag ? `[${filepath}#${fileTag}]\n` : ""
+      let output = `<path>${filepath}</path>\n<type>file</type>\n${header}<content>\n`
       const numbered = file.raw.map((line, i) => `${i + file.offset}: ${line}`).join("\n")
       const folded =
         !params.expand &&
         !file.cut &&
+        fileTag &&
         readPath &&
         foldVisibleLines(ctx, filepath, readPath, fileTag, file, numbered, "read")
       output += folded || numbered
 
       const last = file.offset + file.raw.length - 1
       const next = last + 1
-      const truncated = file.more || file.cut
+      const truncated = file.more || file.cut || file.clipped
       if (file.cut) {
         output += `\n\n(Output capped at ${MAX_BYTES_LABEL}. Showing lines ${file.offset}-${last}. Use offset=${next} to continue.)`
       } else if (file.more) {
         output += `\n\n(Showing lines ${file.offset}-${last} of ${file.count}. Use offset=${next} to continue.)`
       } else {
         output += `\n\n(End of file - total ${file.count} lines)`
+      }
+      if (file.clipped) {
+        output += "\n(Long lines are partial. Use grep on this file with literal=true to locate text. Do not replace a whole line from a fragment.)"
       }
       output += "\n</content>"
 

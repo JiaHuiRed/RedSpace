@@ -88,7 +88,7 @@ describe("tool parameters", () => {
       expect(parse({ filePath: "/a", offset: ["2"], limit: "3" })).toEqual({ filePath: "/a", offset: 2, limit: 3 })
     })
     test("rejects ambiguous or invalid line-range arguments", () => {
-      for (const value of [null, true, "", "1e3", "1.5", "-1", "9007199254740993", [], [1, 2], [[1]]]) {
+      for (const value of [0, "0", [0], ["0"], null, true, "", "1e3", "1.5", "-1", "9007199254740993", [], [1, 2], [[1]]]) {
         expect(accepts(Read, { filePath: "/a", limit: value })).toBe(false)
       }
     })

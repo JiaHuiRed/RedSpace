@@ -71,6 +71,11 @@ export const GlobTool = Tool.define(
             })
           }
 
+          let partial = false
+          const onPartial = () => {
+            partial = true
+          }
+          const incomplete = "Incomplete search. Some paths could not be inspected."
           const limit = params.maxResults ?? 100
           const title = path.relative(ins.worktree, search)
           if (params.inventory && params.fuzzy) throw new Error("Use a glob pattern for inventory")
@@ -86,7 +91,7 @@ export const GlobTool = Tool.define(
                 : undefined
 
             let scanBytes = FUZZY_SCAN_BYTES
-            const files = yield* rg.files({ cwd: physical, signal: ctx.abort }).pipe(
+            const files = yield* rg.files({ cwd: physical, signal: ctx.abort, onPartial }).pipe(
               Stream.take(FUZZY_SCAN_LIMIT + 1),
               Stream.takeWhile((file) => (scanBytes -= Buffer.byteLength(file) + 1) >= 0),
               Stream.runCollect,
@@ -124,7 +129,7 @@ export const GlobTool = Tool.define(
               output.push(full)
             }
             const count = output.length
-            const truncated = scanLimited || ranked.length > count
+            const truncated = partial || scanLimited || ranked.length > count
             if (!count) output.push(truncated ? "No files to show." : "No files found. Try a different filename query.")
             if (truncated) {
               output.push(
@@ -132,14 +137,16 @@ export const GlobTool = Tool.define(
                 `(Fuzzy results are incomplete: showing ${count} matches${scanLimited ? " from a limited scan" : ""}. Narrow the path or make the query more specific.)`,
               )
             }
-            return { title, metadata: { count, truncated }, output: output.join("\n") }
+            if (partial) output.push("Some paths could not be inspected.")
+            return { title, metadata: { count, truncated, ...(partial ? { partial: true } : {}) }, output: output.join("\n") }
           }
 
-          const files = yield* rg.files({ cwd: search, glob: [params.pattern], signal: ctx.abort }).pipe(
+          const files = yield* rg.files({ cwd: search, glob: [params.pattern], signal: ctx.abort, onPartial }).pipe(
             Stream.mapEffect((file) =>
               Effect.gen(function* () {
                 const full = path.resolve(search, file)
                 const info = yield* fs.stat(full).pipe(Effect.catch(() => Effect.succeed(undefined)))
+                if (!info?.mtime || Option.isNone(info.mtime)) onPartial()
                 const mtime =
                   info?.mtime.pipe(
                     Option.map((date) => date.getTime()),
@@ -154,10 +161,17 @@ export const GlobTool = Tool.define(
             Effect.map((chunk) => [...chunk]),
           )
 
-          const truncated = files.length > limit
-          if (files.length > 100) files.length = 100
+          const scanLimited = files.length > 100
+          const displayLimited = files.length > limit
+          if (scanLimited) files.length = 100
           files.sort((a, b) => b.mtime - a.mtime)
-          if (truncated) files.length = limit
+          if (displayLimited) files.length = limit
+
+          const truncated = partial || displayLimited
+          const notes = []
+          if (scanLimited) notes.push("Only the first 100 candidates were sorted by modification time.")
+          if (partial) notes.push(incomplete)
+          const metadata = { count: files.length, truncated, ...(scanLimited && { scanLimited }), ...(partial ? { partial: true } : {}) }
 
           if (params.inventory) {
             const group = (key: (file: typeof files[number]) => string | number | undefined) => {
@@ -173,34 +187,23 @@ export const GlobTool = Tool.define(
             }
             return {
               title: search,
-              metadata: { count: files.length, truncated },
+              metadata,
               output: JSON.stringify({
+                ...(notes.length && { warning: notes.join(" ") }),
                 directory: search, truncated, files, visibleBytes: files.reduce((sum, file) => sum + (file.bytes ?? 0), 0),
                 candidateIndexes: { sameName: group((file) => path.basename(file.path).toLowerCase()), sameSize: group((file) => file.bytes) },
               }),
             }
           }
 
-          const output = []
-          if (files.length === 0) output.push("No files found")
-          if (files.length > 0) {
-            output.push(...files.map((file) => file.path))
-            if (truncated) {
-              output.push("")
-              output.push(
-                `(Results are truncated: showing ${limit} matches. Consider using a more specific path or pattern.)`,
-              )
-            }
+          const output = files.map((file) => file.path)
+          if (!files.length) output.push("No files found")
+          if (displayLimited) {
+            const count = files.length
+            notes.push(`Showing ${count} match${count === 1 ? "" : "es"}. Narrow the path or pattern for more.`)
           }
-
-          return {
-            title,
-            metadata: {
-              count: files.length,
-              truncated,
-            },
-            output: output.join("\n"),
-          }
+          if (notes.length) output.push("", `(${notes.join(" ")})`)
+          return { title, metadata, output: output.join("\n") }
         }).pipe(Effect.orDie),
     }
   }),

@@ -188,7 +188,7 @@ describe("tool.apply_patch freeform", () => {
     const modifyPath = path.join(test.directory, "modify.txt")
     const deletePath = path.join(test.directory, "delete.txt")
     yield* writeText(modifyPath, "line1\nline2\n")
-    yield* writeText(deletePath, "obsolete\n")
+    yield* writeText(deletePath, "    obsolete\n      indented\n")
 
     const patchText =
       "*** Begin Patch\n*** Add File: nested/new.txt\n+created\n*** Delete File: delete.txt\n*** Update File: modify.txt\n@@\n-line2\n+changed\n*** End Patch"
@@ -223,6 +223,7 @@ describe("tool.apply_patch freeform", () => {
     const updateFile = permissionCall.metadata.files.find((f) => f.type === "update")
     expect(updateFile?.patch).toContain("-line2")
     expect(updateFile?.patch).toContain("+changed")
+    expect(result.metadata.diff).toContain("-    obsolete\n-      indented")
 
     expect(yield* readText(path.join(test.directory, "nested", "new.txt"))).toBe("created\n")
     expect(yield* readText(modifyPath)).toBe("line1\nchanged\n")
@@ -253,18 +254,32 @@ describe("tool.apply_patch freeform", () => {
     expect(moveFile.patch).toContain("+new content")
   }, { git: true })
 
-  it.instance("applies multiple hunks to one file", function* () {
+  it.instance("uses hunk order to distinguish repeated lines in one file", function* () {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
     const target = path.join(test.directory, "multi.txt")
-    yield* writeText(target, "line1\nline2\nline3\nline4\n")
+    yield* writeText(target, "line1\nsame\nline3\nsame\n")
 
     const patchText =
-      "*** Begin Patch\n*** Update File: multi.txt\n@@\n-line2\n+changed2\n@@\n-line4\n+changed4\n*** End Patch"
+      "*** Begin Patch\n*** Update File: multi.txt\n@@\n-same\n+changed2\n@@\n-same\n+changed4\n*** End Patch"
 
     yield* execute({ input: patchText }, ctx)
 
     expect(yield* readText(target)).toBe("line1\nchanged2\nline3\nchanged4\n")
+  })
+
+  it.instance("stages repeated Update headers and previews only the final change", function* () {
+    const { directory } = yield* TestInstance
+    const { ctx, calls } = makeCtx()
+    const file = path.join(directory, "a.txt")
+    yield* writeText(file, "\uFEFFone\ntwo\n")
+    const input = ["*** Begin Patch", "*** Update File: a.txt", "@@", "-one", "+interim",
+      "*** Update File: ./a.txt", "@@", "-interim", "+ONE", "-two", "+TWO", "*** End Patch"].join("\n")
+    const result = yield* execute({ input }, ctx)
+    expect(yield* readText(file)).toBe("\uFEFFONE\nTWO\n")
+    expect(calls[0].metadata.files).toHaveLength(1)
+    expect(calls[0].metadata.diff).not.toContain("interim")
+    expect(result.metadata.files).toHaveLength(1)
   })
 
   // 261031 Red 对齐官方 harness：update 不再要求「本会话先读过」，hunk 上下文匹配即足够
@@ -335,6 +350,10 @@ describe("tool.apply_patch freeform", () => {
     yield* execute({ input: patchText }, ctx)
 
     expect(yield* readText(target)).toBe("alpha\nbeta\nomega\n")
+
+    const insert = "*** Begin Patch\n*** Update File: insert_only.txt\n@@ beta\n+gamma\n@@\n+tail\n*** End Patch"
+    yield* execute({ input: insert }, ctx)
+    expect(yield* readText(target)).toBe("alpha\nbeta\ngamma\nomega\ntail\n")
   })
 
   it.instance("appends trailing newline on update", function* () {
@@ -391,15 +410,34 @@ describe("tool.apply_patch freeform", () => {
 
   it.instance("adds file overwriting existing file", function* () {
     const test = yield* TestInstance
-    const { ctx } = makeCtx()
+    const { ctx, calls } = makeCtx()
     const target = path.join(test.directory, "duplicate.txt")
-    yield* writeText(target, "old content\n")
+    yield* writeText(target, "")
 
     const patchText = "*** Begin Patch\n*** Add File: duplicate.txt\n+new content\n*** End Patch"
 
-    yield* execute({ input: patchText }, ctx)
+    const result = yield* execute({ input: patchText }, ctx)
+    expect(calls[0].metadata.files[0].type).toBe("update")
+    expect(result.output).toContain("M duplicate.txt")
     expect(yield* readText(target)).toBe("new content\n")
   })
+
+  it.instance("reports only confirmed changes when a later write fails", function* () {
+    const fs = yield* AppFileSystem.Service
+    const { directory } = yield* TestInstance
+    const input = "*** Begin Patch\n*** Add File: a\n+1\n*** Add File: b\n+2\n*** Add File: c\n+3\n*** End Patch"
+    const exit = yield* execute({ input }, makeCtx().ctx).pipe(
+      Effect.provideService(AppFileSystem.Service, {
+        ...fs,
+        writeWithDirs: (file, data) => path.basename(file) === "b" ? Effect.die(new Error("disk full")) : fs.writeWithDirs(file, data),
+      }),
+      Effect.exit,
+    )
+    if (Exit.isSuccess(exit)) throw new Error("Expected failure")
+    expect(Cause.pretty(exit.cause)).toContain('Written: "a"\nWrite unconfirmed: "b"\nNot started: "c"\ndisk full')
+    expect(yield* readText(path.join(directory, "a"))).toBe("1\n")
+    yield* expectReadFailure(path.join(directory, "c"))
+  }, { git: true })
 
   it.instance("rejects update when target file is missing", function* () {
     const { ctx } = makeCtx()
@@ -450,10 +488,19 @@ describe("tool.apply_patch freeform", () => {
   it.instance("verification failure leaves no side effects", function* () {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
-    const patchText =
-      "*** Begin Patch\n*** Add File: created.txt\n+hello\n*** Update File: missing.txt\n@@\n-old\n+new\n*** End Patch"
-
-    yield* expectFailure(execute({ input: patchText }, ctx))
+    const file = path.join(test.directory, "a")
+    yield* writeText(file, "old\n")
+    for (const body of [
+      "*** Update File: missing.txt\n@@\n-old\n+new",
+      "*** Updte File: a\n@@\n-old\n+new",
+      "*** Update File: a\n@@\n-old\nnew",
+      "*** Update File: a\n*** Move to: ",
+      "*** Update File: a\n*** Move to: ./created.txt\n@@\n-old\n+new",
+    ]) {
+      const input = ["*** Begin Patch", "*** Add File: created.txt", "+hello", body, "*** End Patch"].join("\n")
+      yield* expectFailure(execute({ input }, ctx), "verification failed")
+    }
+    expect(yield* readText(file)).toBe("old\n")
     yield* expectReadFailure(path.join(test.directory, "created.txt"))
   })
 
@@ -481,14 +528,18 @@ describe("tool.apply_patch freeform", () => {
     expect(yield* readText(target)).toBe("a\nb\nc\nd\n")
   })
 
-  it.instance("disambiguates change context with @@ header", function* () {
+  it.instance("reports ambiguous lines before writing and accepts a distinguishing @@ header", function* () {
     const test = yield* TestInstance
-    const { ctx } = makeCtx()
+    const { ctx, calls } = makeCtx()
     const target = path.join(test.directory, "multi_ctx.txt")
-    yield* writeText(target, "fn a\nx=10\ny=2\nfn b\nx=10\ny=20\n")
+    const original = "fn a\nx=10\ny=2\nfn b\nx=10\ny=20\n"
+    yield* writeText(target, original)
 
     const patchText = "*** Begin Patch\n*** Update File: multi_ctx.txt\n@@ fn b\n-x=10\n+x=11\n*** End Patch"
 
+    yield* expectFailure(execute({ input: patchText.replace("@@ fn b", "@@") }, ctx), "lines 2, 5")
+    expect(calls).toHaveLength(0)
+    expect(yield* readText(target)).toBe(original)
     yield* execute({ input: patchText }, ctx)
     expect(yield* readText(target)).toBe("fn a\nx=10\ny=2\nfn b\nx=11\ny=20\n")
   })
@@ -497,8 +548,7 @@ describe("tool.apply_patch freeform", () => {
     const test = yield* TestInstance
     const { ctx } = makeCtx()
     const target = path.join(test.directory, "eof_anchor.txt")
-    // File has duplicate "marker" lines - one in middle, one at end
-    yield* writeText(target, "start\nmarker\nmiddle\nmarker\nend\n")
+    yield* writeText(target, "start\nmarker\nend\nmiddle\nmarker\nend\n")
 
     // With EOF anchor, should match the LAST "marker" line, not the first
     const patchText =
@@ -506,7 +556,7 @@ describe("tool.apply_patch freeform", () => {
 
     yield* execute({ input: patchText }, ctx)
     // First marker unchanged, second marker changed
-    expect(yield* readText(target)).toBe("start\nmarker\nmiddle\nmarker-changed\nend\n")
+    expect(yield* readText(target)).toBe("start\nmarker\nend\nmiddle\nmarker-changed\nend\n")
   })
 
   it.instance("parses heredoc-wrapped patch", function* () {

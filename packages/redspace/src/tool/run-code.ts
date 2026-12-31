@@ -5,6 +5,8 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import * as Tool from "./tool"
 import { InstanceState } from "@/effect/instance-state"
+import { TOOL_RESULT_TOKEN_BUDGET } from "@/session/image-tokens"
+import { Token } from "@/util/token"
 
 // 261017 Red PTC 形态执行器（对齐 deepseek-harness 的 run_code）：
 // 决策与安全边界见 docs/notes/implemented/feature/2026-10-17-run-code-ptc-tool-presentation.md
@@ -124,24 +126,71 @@ type Outcome = {
   isError?: true
 }
 
-function bytePrefix(text: string, limit: number) {
-  const bytes = Buffer.from(text, "utf8")
-  if (bytes.length <= limit) return text
-  let end = limit
-  while (end > 0) {
-    try {
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end))
-    } catch {
-      // 261018 Red UTF-8 截断点最多落在四字节码点内，向前退至多 3 字节。
-      end--
-    }
-  }
-  return ""
+const MARKER = "[run_code output truncated]"
+
+function bookends(text: string, budget: number) {
+  if (Buffer.byteLength(text) <= budget) return text
+  const bytes = Buffer.from(text)
+  const side = Math.max(0, Math.floor((budget - MARKER.length) / 2))
+  let end = side
+  let start = bytes.length - side
+  // Never split a UTF-8 sequence at either end of the omitted span.
+  while ((bytes[end] & 0xc0) === 0x80) end--
+  while ((bytes[start] & 0xc0) === 0x80) start++
+  return bytes.toString("utf8", 0, end) + MARKER + bytes.toString("utf8", start)
 }
 
 function bounded(text: string, limit = OUTPUT_LIMIT) {
-  const clipped = bytePrefix(text, limit)
-  return { text: clipped, truncated: Buffer.byteLength(clipped, "utf8") < Buffer.byteLength(text, "utf8") }
+  const result = bookends(text, limit)
+  return { text: result, truncated: text !== result }
+}
+
+// Leave short fields (exit, failed test names, etc.) in place regardless of key order.
+// Put the marker inside clipped strings so a standalone JSON return remains parseable.
+function fitReturn(text: string, budget: number) {
+  if (Buffer.byteLength(text) <= budget) return text
+  if (!text.startsWith("{") && !text.startsWith("[")) return bookends(text, budget)
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return bookends(text, budget)
+  }
+  try {
+    for (const limit of [8192, 1024, 128]) {
+      const reduced = JSON.stringify(value, (_, field) =>
+        typeof field === "string" ? bookends(field, limit) : field,
+      )
+      if (Buffer.byteLength(reduced) <= budget) return reduced
+    }
+  } catch {
+    // A deeply nested return may parse but exceed the serializer's stack.
+  }
+  const fields = value as Record<string, unknown>
+  const summary: Record<string, unknown> = {}
+  for (const key of ["exit", "exitCode", "status", "ok", "failed", "error"]) {
+    const field = fields[key]
+    if (typeof field === "string") summary[key] = bookends(field, 512)
+    if (typeof field === "number" || typeof field === "boolean" || field === null) summary[key] = field
+  }
+  return JSON.stringify({ truncated: true, message: MARKER, ...summary })
+}
+
+function programOutput(diagnostic: string, printed: string, returned: string, clipped: boolean) {
+  const join = (...parts: string[]) => parts.filter(Boolean).join("\n\n")
+  const text = join(diagnostic, printed, returned)
+  if (!clipped && Buffer.byteLength(text) <= OUTPUT_LIMIT && Token.estimate(text) <= TOOL_RESULT_TOKEN_BUDGET)
+    return { output: text, truncated: false }
+
+  // Reserve the result before fitting console output. Respect the subsequent model
+  // budget too, otherwise the shared fitter can cut the JSON a second time.
+  const limit = Math.min(OUTPUT_LIMIT, TOOL_RESULT_TOKEN_BUDGET * Token.CHARS_PER_TOKEN)
+  const head = bookends(diagnostic, returned ? Math.floor(limit / 3) : limit - 64)
+  const room = limit - Buffer.byteLength(head) - 4 // up to two separating blank lines
+  const body = fitReturn(returned, room - (printed || clipped ? MARKER.length : 0))
+  const remaining = room - Buffer.byteLength(body)
+  const log = bookends(clipped && !text.includes(MARKER) ? printed + MARKER : printed, remaining)
+  return { output: join(head, log, body), truncated: true }
 }
 
 export async function runProgram(input: {
@@ -150,6 +199,7 @@ export async function runProgram(input: {
   abort: AbortSignal
   timeoutMs: number
   dispatch?: Dispatch
+  receipts?: () => string
 }): Promise<Outcome> {
   if (input.abort.aborted) return { output: "", calls: 0, truncated: false, timedOut: false }
   const binary = runtime()
@@ -419,28 +469,9 @@ export async function runProgram(input: {
       }
     }
     const stderrOutput =
-      child.exitCode !== 0 && child.exitCode !== null && printed.length === 0 && returned === undefined && stderr.trim()
+      child.exitCode !== 0 && child.exitCode !== null && failure === undefined && returned === undefined && stderr.trim()
         ? `Error: ${stderr.trim()}`
         : undefined
-    const parts = [
-      protocolError,
-      unfinished && !input.abort.aborted
-        ? "Program ended with pending tool calls. Verify their effects before retrying."
-        : undefined,
-      timedOut ? "run_code hit its time limit; the program was stopped." : undefined,
-      failure === undefined ? undefined : `Error: ${failure}`,
-      printed.trim(),
-      returned?.trim(),
-      stderrOutput,
-    ].filter((item): item is string => item !== undefined && item.length > 0)
-    if (parts.length === 0 && !input.abort.aborted) parts.push("(run_code completed with no output)")
-    const text = parts.join("\n\n")
-    const clipped = bounded(text)
-    const wasTruncated = truncated || clipped.truncated || (stderrOutput !== undefined && stderrTruncated)
-    const marker = wasTruncated ? "\n\n[run_code output truncated]" : ""
-    const output = wasTruncated
-      ? `${bounded(text, OUTPUT_LIMIT - Buffer.byteLength(marker, "utf8")).text}${marker}`
-      : clipped.text
     const failed =
       unfinished ||
       input.abort.aborted ||
@@ -449,7 +480,21 @@ export async function runProgram(input: {
       failure !== undefined ||
       protocolError !== undefined ||
       child.exitCode !== 0
-    return { output, calls, truncated: wasTruncated, timedOut, ...(failed && { isError: true as const }) }
+    const diagnostics = [
+      failed ? input.receipts?.() : undefined,
+      protocolError,
+      unfinished && !input.abort.aborted
+        ? "Program ended with pending tool calls. Verify their effects before retrying."
+        : undefined,
+      timedOut ? "run_code hit its time limit; the program was stopped." : undefined,
+      failure === undefined ? undefined : `Error: ${failure}`,
+      stderrOutput,
+    ].filter(Boolean).join("\n\n")
+    const result = programOutput(
+      diagnostics, printed.trim(), returned?.trim() ?? "", truncated || (!!stderrOutput && stderrTruncated),
+    )
+    const output = result.output || (input.abort.aborted ? "" : "(run_code completed with no output)")
+    return { output, calls, truncated: result.truncated, timedOut, ...(failed && { isError: true as const }) }
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => {
       // 261018 Red 清理失败不能覆盖原始执行错误；临时目录不会被再次读取。
@@ -470,6 +515,7 @@ export const RunCodeTool = Tool.define(
         Effect.gen(function* () {
           const instance = yield* InstanceState.context
           const dispatch = ctx.extra?.["runCodeDispatch"]
+          const receipts = ctx.extra?.["runCodeReceipts"]
           if (typeof dispatch === "function" && !ctx.abort.aborted) {
             // The program itself is not sandboxed; nested tool approvals alone
             // cannot authorize direct operations performed by the program.
@@ -486,6 +532,7 @@ export const RunCodeTool = Tool.define(
               directory: instance.directory,
               abort: ctx.abort,
               timeoutMs: 120_000,
+              receipts: typeof receipts === "function" ? () => String(receipts()) : undefined,
               dispatch: typeof dispatch === "function" ? (dispatch as Dispatch) : undefined,
             }),
           )

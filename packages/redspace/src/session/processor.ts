@@ -541,7 +541,7 @@ export const layer = Layer.effect(
           state: {
             status: "error",
             input: match.part.state.input,
-            error: [text, preview, reminder].filter(Boolean).join("\n\n"),
+            error: [text, nested.hint(match.part.tool, toolCallID), preview, reminder].filter(Boolean).join("\n\n"),
             metadata: {
               ...nested.metadata(match.part.tool, toolCallID),
               ...(computerNames.has(match.part.tool) && match.part.state.metadata?.computer
@@ -1478,7 +1478,10 @@ export const layer = Layer.effect(
             const end = Date.now()
             const metadata = "metadata" in part.state && isRecord(part.state.metadata) ? part.state.metadata : {}
             // 261120 Red task 工具同步模式被中断时拼上子会话句柄，避免盲目重派。
-            const childHint = interruptedChildHint(metadata)
+            const progress = part.tool === "apply_patch" && typeof metadata.patchProgress === "string"
+              ? metadata.patchProgress
+              : nested.hint(part.tool, toolCallID)
+            const childHint = interruptedChildHint(metadata) + (progress ? "\n" + progress : "")
             const queued = input.batch?.notStarted(toolCallID)
             const reason = inputLoop?.id === toolCallID
               ? "检测到工具参数重复循环，已停止本轮生成。请先核对已有操作结果。"
