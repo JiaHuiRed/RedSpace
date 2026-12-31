@@ -11,8 +11,7 @@ export const MAX_LINE_SUFFIX = `... (line truncated to ${MAX_LINE_LENGTH} chars)
 // 为什么不发 diff：hashline 补丁靠 `replace N..M` 定位，纯 diff 会让模型自己数行号，
 // 刚修完的标签失效会以另一种形式回来。折叠保留绝对行号，一个都不错。
 //
-// 旧内容不另存缓存，从当前会话里可见的 read 输出反解——这样「那条已经被压缩掉了」
-// 会自动退回发全文（part.state.time.compacted），不需要额外的失效逻辑。
+// 会话历史只提供候选页。触发这次调用的模型请求里仍有对应原文，才能拿来折叠。
 const COLLAPSE_CONTEXT_LINES = 3
 export const COLLAPSE_MIN_RUN = 8 // 连续未变行少于这个数就不值得折
 const COLLAPSE_MIN_SAVING = 0.3 // 至少省下三成才折，否则原样发全文
@@ -115,6 +114,7 @@ function priorReadLines(
   file: Window,
   sameTurn: boolean,
 ) {
+  if (!ctx.hasToolOutput) return
   const prefix = `<path>${filepath}</path>\n<type>file</type>\n[${filepath}#`
   const same = prefix + tag + "]\n<content>\n"
   const previous: (string | undefined)[] = []
@@ -135,12 +135,14 @@ function priorReadLines(
       remaining--
       const out = part.state.output
       if (symbol ? meta.sourceTag !== tag || meta.truncated : !out.startsWith(prefix)) break history
-      const page = symbol ? symbolWindow(out, meta) : recoverWindow(out)
+      const visible = ctx.hasToolOutput(part)
       if (!symbol && !out.startsWith(same)) {
         // Preserve whole-file change folding, but never mix pages from different snapshots.
-        if (!sameTurn && !covered && page?.whole && file.offset === 1 && !file.more) return page.lines
+        if (visible && !sameTurn && !covered && file.offset === 1 && !file.more) return recoverPriorLines(out)
         break history
       }
+      if (!visible) continue
+      const page = symbol ? symbolWindow(out, meta) : recoverWindow(out)
       if (!page) continue
       const last = Math.min(page.last, file.offset + file.raw.length - 1)
       for (let line = Math.max(file.offset, page.first); line <= last; line++) {

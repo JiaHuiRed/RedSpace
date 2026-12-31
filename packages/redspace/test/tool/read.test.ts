@@ -14,6 +14,8 @@ import { Permission } from "../../src/permission"
 import { SessionID, MessageID, PartID } from "../../src/session/schema"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import { Instruction } from "../../src/session/instruction"
+import { MessageV2 } from "@/session/message-v2"
+import { testModel } from "../fixture/model"
 import { collapseUnchanged, ReadTool, recoverPriorLines } from "../../src/tool/read"
 import { Truncate } from "@/tool/truncate"
 import { ApplyPatchTool } from "@/tool/apply_patch"
@@ -816,7 +818,7 @@ function history(...results: Tool.ExecuteResult[]): Tool.Context["messages"] {
     return {
       info: {
         id, sessionID: ctx.sessionID, role: "assistant", agent: "build",
-        mode: "build", parentID: ctx.messageID, time: { created: 0 }, modelID: ModelID.make("test"),
+        mode: "build", parentID: ctx.messageID, time: { created: 0, completed: 1 }, modelID: ModelID.make("test"),
         providerID: ProviderID.make("test"), path: { cwd: ".", root: "." }, cost: 0,
         tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
       },
@@ -941,13 +943,18 @@ editing.instance("a write waits for all visible pages of an oversized directory 
 
 const rows = Array.from({ length: 100 }, (_, i) => `第 ${i + 1} 行 contains unique data for the test case`)
 
+const replay = Effect.fnUntraced(function* (messages: Tool.Context["messages"], base = ctx, toolOutputMaxChars?: number) {
+  const request = yield* MessageV2.toModelMessagesEffect(messages, testModel(), { toolOutputMaxChars })
+  return { ...base, messages, hasToolOutput: MessageV2.toolOutputMatcher(request) }
+})
+
 it.instance("folds overlapping visible pages by absolute line and still allows an exact reread", function* () {
   const filePath = path.join((yield* TestInstance).directory, "pages.txt")
   yield* put(filePath, rows.join("\n"))
   const a = yield* run({ filePath, offset: 11, limit: 20 })
   const b = yield* run({ filePath, offset: 31, limit: 20 })
   const ask = asks()
-  const next = { ...ask.next, messages: history(a, b) }
+  const next = yield* replay(history(a, b), ask.next)
   const params = { filePath, offset: 21, limit: 40 }
   const slice = yield* run(params, next)
   expect(slice.output).toContain("lines 21-47 unchanged")
@@ -963,7 +970,7 @@ it.instance("folds overlapping visible pages by absolute line and still allows a
   expect((yield* run(params, { ...next, extra: { programmaticRead: true } })).output).toBe(expanded.output)
   expect(Buffer.byteLength(slice.output)).toBeLessThan(Buffer.byteLength(expanded.output) * 0.7)
   const end = yield* run({ filePath, offset: 61 })
-  const again = yield* run({ filePath, offset: 61 }, { ...ctx, messages: history(end) })
+  const again = yield* run({ filePath, offset: 61 }, yield* replay(history(end)))
   expect(again.output).toContain("lines 61-100 unchanged")
   expect(again.output).toContain("End of file - total 100 lines")
 })
@@ -974,24 +981,31 @@ it.instance("does not fold a revised page, another session, or invisible and par
   const params = { filePath, offset: 24, limit: 40 }
   const first = yield* run(params)
   const messages = history(first)
-  const other = yield* run(params, { ...ctx, sessionID: SessionID.make("ses_different"), messages })
+  const prior = yield* replay(messages)
+  const other = yield* run(params, { ...prior, sessionID: SessionID.make("ses_different") })
   expect(other.output).toContain("24: 第 24 行")
+  const info = messages[0].info
+  if (info.role !== "assistant") throw new Error("expected an assistant turn")
+  info.error = { name: "UnknownError", data: { message: "stream failed after read" } }
+  expect((yield* run(params, yield* replay(messages))).output).toBe(first.output)
+  delete info.error
+  expect((yield* run(params, yield* replay(messages, ctx, 200))).output).toBe(first.output)
   const part = messages[0].parts[0]
   if (part.type !== "tool" || part.state.status !== "completed") throw new Error("expected a completed read")
   part.state.time.compacted = 10
-  expect((yield* run(params, { ...ctx, messages })).output).toContain("24: 第 24 行")
+  expect((yield* run(params, prior)).output).toContain("24: 第 24 行")
   const clipped = history({ ...first, output: first.output.replace("40: 第", "41: 第") })
-  expect((yield* run(params, { ...ctx, messages: clipped })).output).toContain("24: 第 24 行")
+  expect((yield* run(params, yield* replay(clipped))).output).toContain("24: 第 24 行")
   const edited = [...rows]
   edited[30] = "changed"
   yield* put(filePath, edited.join("\n"))
-  const next = yield* run(params, { ...ctx, messages: history(first) })
+  const next = yield* run(params, yield* replay(history(first)))
   expect(next.output).toContain("31: changed")
   expect(next.output).toContain("24: 第 24 行")
   expect(next.output).toContain(`#${Hash.fileTag(edited.join("\n"))}]`)
   const full = yield* run({ filePath })
   yield* put(filePath, rows.join("\n"))
-  const restored = yield* run({ filePath }, { ...ctx, messages: history(full) })
+  const restored = yield* run({ filePath }, yield* replay(history(full)))
   expect(restored.output).toContain("lines 1-27 unchanged")
   expect(restored.output).toContain("31: 第 31 行")
 })
@@ -1067,7 +1081,7 @@ testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
       if (part.type !== "tool" || part.state.status !== "completed") throw new Error("Expected source")
       part.tool = "code_symbol"
       const ask = asks()
-      const next = { ...ask.next, messages }
+      const next = yield* replay(messages, ask.next)
       const params = { filePath, limit: 50 }
       const folded = yield* run(params, next)
       yield* FileTime.assert(ctx.sessionID, filePath)
@@ -1104,7 +1118,7 @@ testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
       const part = messages[0].parts[0]
       if (part.type !== "tool" || part.state.status !== "completed") throw new Error("Expected source")
       part.tool = "code_symbol"
-      const next = { ...ctx, messages }
+      const next = yield* replay(messages)
       const again = yield* symbol.execute(args, next)
       expect(again.output).toContain("lines 1-42 unchanged")
       expect(again.output).toContain("expand=true")
@@ -1118,7 +1132,7 @@ testEffect(Layer.mergeAll(readLayer(), Ripgrep.defaultLayer)).instance(
       expect((yield* symbol.execute(args, next)).output).toContain(raw)
       delete part.state.time.compacted
       const page = yield* run({ filePath, limit: 31 })
-      const visible = { ...ctx, messages: history(page) }
+      const visible = yield* replay(history(page))
       const rest = yield* symbol.execute(args, visible)
       expect(rest.output).toContain("lines 1-28 unchanged")
       for (const [i, line] of raw.split("\n").entries()) {

@@ -267,6 +267,9 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     },
     agent: input.agent.name,
     messages: input.messages,
+    ...((name === "read" || name === "code_symbol") && !options.context?.toolResultsOmitted && {
+      hasToolOutput: MessageV2.toolOutputMatcher(options.messages),
+    }),
     trackBackgroundShell: (exit) => {
       records.get(options)?.trackBackgroundShell(exit)
       input.processor.trackBackgroundShell?.(options.toolCallId, exit)

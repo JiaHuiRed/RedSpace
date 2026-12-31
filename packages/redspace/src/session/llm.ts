@@ -348,8 +348,8 @@ const live: Layer.Layer<
               toolCallId: _requestID,
               messages: input.messages,
               abortSignal: input.abort,
-              // 260807 Red v7: ToolExecutionOptions 新增必填 context（runtimeContext 载体），本仓不用，给空对象
-              context: {},
+              // DWS builds its own history. Its additional context omits local tool results.
+              context: { toolResultsOmitted: true },
             })
             const output = typeof result === "string" ? result : (result?.output ?? JSON.stringify(result))
             return {
