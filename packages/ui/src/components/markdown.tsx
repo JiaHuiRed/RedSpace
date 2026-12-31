@@ -256,6 +256,8 @@ type SavedSelection = { text: string; backward: boolean }
 // 只在选区确实落在本组件内时保存；恢复只按“唯一相同可见文本”对齐，出现多个候选就不动，
 // 宁可不恢复也不把选区映射到别的文本。
 function saveSelection(container: HTMLElement): SavedSelection | undefined {
+  // Reading the document selection can force layout between successive message mounts.
+  if (!container.hasChildNodes()) return
   const selection = window.getSelection()
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return
   const anchor = selection.anchorNode
