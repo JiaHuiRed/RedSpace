@@ -14,7 +14,7 @@ export interface Interface {
   readonly exits: Effect.Effect<Stream.Stream<Turn.Exit>, never, Scope.Scope>
   readonly isBusy: (sessionID: SessionID) => Effect.Effect<boolean>
   readonly assertNotBusy: (sessionID: SessionID) => Effect.Effect<void, Session.BusyError>
-  readonly cancel: (sessionID: SessionID) => Effect.Effect<void>
+  readonly cancel: (sessionID: SessionID, scope?: "turn" | "session") => Effect.Effect<void>
   readonly ensureRunning: (
     sessionID: SessionID,
     onInterrupt: Effect.Effect<MessageV2.WithParts>,
@@ -38,7 +38,7 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/SessionRunState") {}
 
-type RunnerFrame = { runner: Runner.Runner<MessageV2.WithParts>; cancelled: boolean; exit?: Turn.Exit }
+type RunnerFrame = { turnParents: Set<string>; runner: Runner.Runner<MessageV2.WithParts>; cancelled: boolean; exit?: Turn.Exit }
 type CompactionResult = "continue" | "stop"
 type CompactionWork = { run: Effect.Effect<CompactionResult>; clearAdmission: Effect.Effect<void> }
 type CompactionJob = CompactionWork & { phase: "queued" | "running" | "settling" }
@@ -108,7 +108,7 @@ export const layer = Layer.effect(
         onBusy: status.set(sessionID, { type: "busy" }),
         onInterrupt,
       })
-      const frame: RunnerFrame = { runner: next, cancelled: false }
+      const frame: RunnerFrame = { turnParents: new Set(), runner: next, cancelled: false }
       data.runners.set(sessionID, frame)
       return frame
     })
@@ -194,7 +194,7 @@ export const layer = Layer.effect(
       yield* existing.runner.cancel
     })
 
-    const cancel = Effect.fn("SessionRunState.cancel")(function* (sessionID: SessionID) {
+    const cancel = Effect.fn("SessionRunState.cancel")(function* (sessionID: SessionID, scope: "turn" | "session" = "session") {
       const owner = yield* RunOwner
       if (expired(owner, sessionID)) return
       const data = yield* InstanceState.get(state)
@@ -207,8 +207,10 @@ export const layer = Layer.effect(
       })
       // Keep the captured generation through runner cleanup. The root can also
       // occur in its own job tree; stopping it twice can kill its replacement.
-      yield* background.cancelTree(sessionID, (id, current) =>
-        id !== sessionID && Schema.is(SessionID)(id) ? stop(id, current) : Effect.void,
+      yield* background.cancelTree(
+        sessionID,
+        (id, current) => id !== sessionID && Schema.is(SessionID)(id) ? stop(id, current) : Effect.void,
+        scope === "turn" ? new Set(root?.turnParents) : undefined,
       )
       yield* stop(sessionID, () => data.runners.get(sessionID) === root && !expired(owner, sessionID))
     })
@@ -222,7 +224,7 @@ export const layer = Layer.effect(
       const frame = yield* runner(sessionID, onInterrupt)
       const data = yield* InstanceState.get(state)
       const result = yield* frame.runner.ensureRunning(work.pipe(
-        Effect.provideService(RunOwner, { sessionID, current: () => data.runners.get(sessionID) === frame }),
+        Effect.provideService(RunOwner, { sessionID, current: () => data.runners.get(sessionID) === frame, turnParents: frame.turnParents }),
         Effect.onError((cause) => Effect.sync(() => {
           frame.exit = { sessionID, reason: Cause.hasInterruptsOnly(cause) ? "cancelled" : "runner_error" }
         })),

@@ -3884,12 +3884,19 @@ it.instance("interruptPrompt cancels the running turn and executes the new messa
   yield* llm.push(reply().wait(held.promise).text("stale answer").stop().item())
   yield* llm.text("fresh answer")
 
-  yield* prompt
-    .prompt(buildPrompt(chat.id, "old task"))
-    .pipe(Effect.forkChild)
+  const messageID = MessageID.ascending()
+  yield* prompt.prompt(buildPrompt(chat.id, "old task", { messageID })).pipe(Effect.forkChild)
   yield* llm.wait(1)
+  const jobs = yield* BackgroundJob.Service
+  for (const [id, parent, turn] of [["earlier", chat.id, "older"], ["current", chat.id, messageID], ["nested", "current", "nested-turn"]]) {
+    yield* jobs.start({ id, type: "task", run: Effect.never, metadata: { parentSessionId: parent, dispatch: { parentTurnID: turn } } })
+  }
 
   yield* prompt.interruptPrompt({ sessionID: chat.id, agent: "build", parts: [{ type: "text", text: "new task" }] })
+  expect((yield* jobs.get("current"))?.status).toBe("cancelled")
+  expect((yield* jobs.get("nested"))?.status).toBe("cancelled")
+  expect((yield* jobs.get("earlier"))?.status).toBe("running")
+  yield* jobs.cancel("earlier")
   // interruptPrompt 返回时旧 Runner 已取消、新轮已提交并启动。旧响应被丢弃（held 不
   // resolve 也不影响新轮），新指令恰好执行一次。
   yield* awaitWithTimeout(llm.wait(2), "interrupted turn never ran the new message", "5 seconds")

@@ -91,6 +91,7 @@ import { InstanceStore } from "@/project/instance-store"
 import { Worktree } from "@/worktree"
 import { canStartSubagent, TaskTool, type TaskPromptOps } from "@/tool/task"
 import { SessionRunState } from "./run-state"
+import { RunOwner } from "./run-owner"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { EventV2Bridge } from "@/event-v2-bridge"
 import { SessionEvent } from "@redcode-ai/core/session-event"
@@ -1716,6 +1717,8 @@ export const layer = Layer.effect(
       // 和「回合中途新到的」—— 只有后者才该提醒，且只提醒一次（详见下方注入处的注释）。
       // 260814 Red 起点改存消息本体：ID 48 位编码 795 天回绕后字典序失真（见 MessageV2.compareTime），
       // 边界比较必须走 time.created。
+      const owner = yield* RunOwner
+      const turnParents = owner?.sessionID === sessionID ? owner.turnParents : undefined
       let turnStart: MessageV2.User | undefined
       let shellReceipts = new ShellReceipts(sessionID)
       let claimedUserID: MessageID | undefined
@@ -1752,6 +1755,7 @@ export const layer = Layer.effect(
         outputLossRetried = false
         omitHistoryReferences = false
         turnStart = undefined
+        turnParents?.clear()
         shellReceipts = new ShellReceipts(sessionID)
         remindedUserIDs.clear()
       }
@@ -2138,8 +2142,10 @@ export const layer = Layer.effect(
           MessageV2.compareTime(stepSettings.user, lastAssistant) > 0
         ) {
           turnStart = stepSettings.user
+          turnParents?.clear()
           shellReceipts = new ShellReceipts(sessionID)
         }
+        turnParents?.add(stepSettings.user.id)
         const visibility = { busyEnter, ownedQueuedMessageID: ownership.claim?.id, turnStart }
         if (busyEnter === "queue") msgs = msgs.filter((m) => MessageV2.isVisibleInTurn(m, visibility))
         touchSession(sessionID)
@@ -3609,7 +3615,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
     // busy 到来，不提前宣称新任务已开始。新 delivery 强制普通（Runner 已取消，开新轮）；
     // 此前未领取的 pending_steer 由新轮首步 promote 一并领取，引导内容不丢。
     const interruptPrompt = (input: PromptInput) =>
-      Effect.flatMap(state.cancel(input.sessionID), () =>
+      Effect.flatMap(state.cancel(input.sessionID, "turn"), () =>
         prompt({ ...input, delivery: undefined }).pipe(Effect.catch(Effect.die)),
       )
 

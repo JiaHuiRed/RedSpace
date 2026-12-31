@@ -1,3 +1,4 @@
+import { isRecord } from "@/util/record"
 import { InstanceState } from "@/effect/instance-state"
 import { Identifier } from "@/id/id"
 import { BackgroundStore } from "@/background/store"
@@ -65,6 +66,7 @@ export interface Interface {
   readonly cancelTree: (
     id: string,
     stop?: (id: string, current: () => boolean) => Effect.Effect<void>,
+    turnParents?: ReadonlySet<string>,
   ) => Effect.Effect<string[]>
 }
 
@@ -289,7 +291,7 @@ export const layer = Layer.effect(
       return yield* cancelJob((yield* SynchronizedRef.get((yield* InstanceState.get(state)).jobs)).get(id))
     })
 
-    const cancelTree: Interface["cancelTree"] = Effect.fn("BackgroundJob.cancelTree")(function* (id, stop) {
+    const cancelTree: Interface["cancelTree"] = Effect.fn("BackgroundJob.cancelTree")(function* (id, stop, turnParents) {
       if ((yield* StoppingRunner) === id) return []
       const { jobs } = yield* InstanceState.get(state)
       // Capture generations, not IDs or wall-clock times. A sibling may be
@@ -300,6 +302,12 @@ export const layer = Layer.effect(
       const matches = (job: Info) => {
         if (job.status !== "running") return false
         if (cancelled.has(job.id)) return false
+        // Filter only the root edges. Descendants of a selected child belong to
+        // that subtree, even though their parent turn IDs are local to the child.
+        if (turnParents && job.metadata?.parentSessionId === id) {
+          const dispatch = job.metadata.dispatch
+          return isRecord(dispatch) && typeof dispatch.parentTurnID === "string" && turnParents.has(dispatch.parentTurnID)
+        }
         if (pending.has(job.id)) return true
         if (typeof job.metadata?.sessionId === "string" && pending.has(job.metadata.sessionId)) return true
         return typeof job.metadata?.parentSessionId === "string" && pending.has(job.metadata.parentSessionId)
