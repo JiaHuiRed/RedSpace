@@ -210,7 +210,7 @@ export function SettingsCode(props: { client: OpencodeClient; directory?: string
         directory={props.directory}
         entries={mcpEntries()}
         busy={disabled()}
-        onToggleConfig={(name, enabled) => void write("mcp", { mcp: { [name]: { enabled } } })}
+        onToggleConfig={(name, enabled) => write("mcp", { mcp: { [name]: { enabled } } })}
         onConfigChanged={() => void refetch()}
       />
 

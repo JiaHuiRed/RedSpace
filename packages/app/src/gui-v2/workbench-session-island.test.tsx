@@ -804,18 +804,24 @@ test("live status and permission replies survive an auxiliary snapshot that arri
 
 test("an auxiliary failure keeps links usable and can be retried without misclassifying rows", async () => {
   const row = session("ses_retry_status", "Keep this link")
-  const { client } = createIslandClient({ sessions: [row] })
+  const { client } = createIslandClient({
+    sessions: [row, session("ses_busy", "Running"), session("ses_wait", "Review")],
+    statuses: { ses_busy: { type: "busy" } },
+    permissions: [permission("per_1", "ses_wait")],
+  })
   let attempts = 0
-  Object.assign(client.session, {
-    status: async () => {
-      if (++attempts === 1) throw new Error("status unavailable")
-      return { data: {} }
+  Object.assign(client.question, {
+    list: async () => {
+      if (++attempts === 1) throw new Error("questions unavailable")
+      return { data: [] }
     },
   })
   mount(client)
   hoverTab("working")
   await waitFor(() => !!document.querySelector('[data-collection="pending"] [data-session-id="ses_retry_status"]'))
   expect(islandTab("idle").querySelector("b")?.textContent).toBe("…")
+  expect(statusOf("ses_busy")).toBe(labels.running)
+  expect(statusOf("ses_wait")).toBe(labels.awaitingApproval)
   const retry = document.querySelector<HTMLButtonElement>('[data-action="island-retry-pending"]')
   expect(retry).not.toBeNull()
   retry!.click()

@@ -10,6 +10,7 @@ import type {
 } from "@redcode-ai/sdk/v2/client"
 import { projectCostCNY } from "@redcode-ai/core/currency"
 import { pathKey } from "@/utils/path-key"
+import { responseStatus } from "./session-error"
 import { guiV2Locale, type GuiV2Locale } from "./strings"
 import type { Usage } from "@/pages/home-usage.data"
 
@@ -213,14 +214,24 @@ export async function loadIslandPage(
 
 export async function loadDirectoryActivity(client: OpencodeClient, directory: string, signal: AbortSignal) {
   const options = { signal, throwOnError: true } as const
-  const [statuses, permissions, questions] = await Promise.all([
-    client.session.status({ directory }, options),
-    client.permission.list({ directory }, options),
-    client.question.list({ directory }, options),
+  const missing = (error: unknown) => {
+    if (signal.aborted || responseStatus(error) === 401) throw error
+    return undefined
+  }
+  const [status, permission, question] = await Promise.all([
+    client.session.status({ directory }, options).catch(missing),
+    client.permission.list({ directory }, options).catch(missing),
+    client.question.list({ directory }, options).catch(missing),
   ])
-  if (!statuses.data || typeof statuses.data !== "object" || Array.isArray(statuses.data) ||
-    !Array.isArray(permissions.data) || !Array.isArray(questions.data)) throw new Error("Invalid directory activity")
-  return { statuses: statusMapOf(statuses.data), attention: attentionRequests(permissions.data, questions.data) }
+  const statuses = status?.data
+  const permissions = Array.isArray(permission?.data) ? permission.data : undefined
+  const questions = Array.isArray(question?.data) ? question.data : undefined
+  // Retain positive evidence, but only a complete snapshot can establish that a session is idle.
+  return {
+    partial: !statuses || typeof statuses !== "object" || Array.isArray(statuses) || !permissions || !questions,
+    statuses: statusMapOf(statuses),
+    attention: attentionRequests(permissions ?? [], questions ?? []),
+  }
 }
 
 export async function loadHomeUsage(
