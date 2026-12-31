@@ -1,7 +1,7 @@
 import { messageForDisplay } from "@redcode-ai/core/util/message-display"
 import { displaySuffix, replayDelta, retainStreamPrefix, type DisplayWindow, type DisplayDelta } from "./stream-replay"
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
-import type { Event, EventSessionError, Message, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
+import type { Event, EventSessionError, Message, MessageVersionGroup, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { createEventBatch } from "@/context/global-sync/event-batch"
@@ -71,6 +71,8 @@ export type SessionFeed = {
   readonly rows: readonly SessionFeedRow[]
   readonly status: SessionFeedStatus
   readonly preview?: boolean
+  readonly cachedVersions?: MessageVersionGroup[]
+  rememberVersions?(groups: MessageVersionGroup[] | undefined): void
   readonly more: boolean
   readonly loadingOlder: boolean
   readonly newer: boolean
@@ -158,6 +160,7 @@ export function createSessionFeed(
   let deleted = false
   let initialWindow = true
   let revisionKey: string | undefined
+  let versions: MessageVersionGroup[] | undefined
   let pendingWindow: DisplayWindow | undefined
   let modified = false
   let reloadGap = false
@@ -749,6 +752,7 @@ export function createSessionFeed(
       const revision = latest ? pendingWindow?.revision : undefined
       if (revision && revision === cached?.revisionKey && !cached.newer) {
         revisionKey = revision
+        versions = cached.versions
         ready()
         return
       }
@@ -882,6 +886,7 @@ export function createSessionFeed(
 
   const forgetPreview = () => {
     cacheValid = false
+    versions = undefined
     if (cacheScope) sessionWindowCache.forget(cacheScope)
   }
 
@@ -1112,6 +1117,7 @@ export function createSessionFeed(
       const end = Math.min(state.rows.length, start + INITIAL_LIMIT)
       sessionWindowCache.put({ ...cacheScope, generation: options?.networkGeneration?.() }, {
         rows: unwrap(state.rows.slice(start, end)),
+        versions: revisionKey && !modified ? versions : undefined,
         revisionKey: following() && initialWindow && !state.newer && !modified && !journalSignal &&
           state.rows.every(row => row.info.role !== "assistant" || !!row.info.time.completed)
           ? revisionKey : undefined,
@@ -1144,6 +1150,12 @@ export function createSessionFeed(
 
   return {
     source,
+    get cachedVersions() {
+      return revisionKey && !modified ? versions : undefined
+    },
+    rememberVersions(groups) {
+      versions = groups
+    },
     get rows() {
       return state.rows
     },

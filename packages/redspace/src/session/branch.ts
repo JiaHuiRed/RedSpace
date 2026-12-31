@@ -120,6 +120,14 @@ export const layer = Layer.effect(
     const sync = yield* SyncEvent.Service
     const bus = yield* Bus.Service
 
+    // Same-connection writes include raw tree rewiring. data_version also covers
+    // commits by another connection. Never publish a transaction's private view.
+    const versionCache = new Map<SessionID, VersionGroup[]>()
+    let cacheDB: Database.TxOrDb | undefined
+    let stamp: string | undefined
+    const revision = (db: Database.TxOrDb) =>
+      db.get<{ value: string }>(sql`SELECT total_changes() || '/' || data_version AS value FROM pragma_data_version`)!.value
+
     /**
      * 版本组：同 parentID 的 user 消息为一组（含弃岛），根组 = 无树父的 user 消息。
      * 只列 ≥2 个版本的组；assistant 不分组——它的 parentID 语义是「触发的 user」，
@@ -127,26 +135,50 @@ export const layer = Layer.effect(
      * 所在岛分支的分叉点，天然不与可见链的对应消息跨岛聚合。
      */
     const versions = Effect.fn("SessionBranch.versions")(function* (input: { sessionID: SessionID }) {
-      // Navigation needs only tree metadata, never message bodies, summary patches or parts.
-      const rows = Database.use((db) =>
-        db
-          .select({
-            id: MessageTable.id,
-            role: sql<MessageV2.Info["role"]>`json_extract(${MessageTable.data}, '$.role')`,
-            parentID: sql<MessageID | null>`json_extract(${MessageTable.data}, '$.parentID')`,
-            selectedChildID: sql<MessageID | null>`json_extract(${MessageTable.data}, '$.selectedChildID')`,
-            timeCreated: sql<number>`json_extract(${MessageTable.data}, '$.time.created')`,
-            detached: sql<number | null>`json_extract(${MessageTable.data}, '$.detached')`,
-          })
-          .from(MessageTable)
-          .where(eq(MessageTable.session_id, input.sessionID))
-          .orderBy(MessageTable.time_created, MessageTable.id)
-          .all(),
-      )
-      const byId = new Map(rows.map((row) => [row.id, row]))
+      return Database.use((db) => {
+        if (db !== Database.Client()) return readVersions(db, input.sessionID)
+        const current = revision(db)
+        if (db !== cacheDB || current !== stamp) {
+          versionCache.clear()
+          cacheDB = db
+          stamp = current
+        }
+        const cached = versionCache.get(input.sessionID)
+        if (cached) return cached
+        const result = readVersions(db, input.sessionID)
+        if (result.reduce((n, g) => n + g.versions.length, 0) <= 512 && revision(db) === current) {
+          if (versionCache.size >= 32) versionCache.delete(versionCache.keys().next().value!)
+          versionCache.set(input.sessionID, result)
+        }
+        return result
+      })
+    })
+
+    function readVersions(db: Database.TxOrDb, sessionID: SessionID) {
+      // Materialize only the two keys before grouping so sorting never carries
+      // patch bodies. IS joins the null parent of root versions as well.
+      const rows = db.all<{
+        id: MessageID
+        parentID: MessageID | null
+        selected: MessageID | null
+        timeCreated: number
+        detached: number | null
+      }>(sql`
+        WITH users AS MATERIALIZED (
+          SELECT id, json_extract(data, '$.parentID') AS parentID
+          FROM ${MessageTable} WHERE session_id = ${sessionID} AND json_extract(data, '$.role') = 'user'
+        ), forks AS (
+          SELECT parentID FROM users GROUP BY parentID HAVING count(*) > 1
+        )
+        SELECT u.id, u.parentID, json_extract(p.data, '$.selectedChildID') AS selected,
+          json_extract(m.data, '$.time.created') AS timeCreated, json_extract(m.data, '$.detached') AS detached
+        FROM users u JOIN forks f ON f.parentID IS u.parentID
+        JOIN ${MessageTable} m ON m.id = u.id
+        LEFT JOIN ${MessageTable} p ON p.id = u.parentID AND p.session_id = m.session_id
+        ORDER BY m.time_created, m.id
+      `)
       const groups = new Map<string, typeof rows>()
       for (const row of rows) {
-        if (row.role !== "user") continue
         const key = row.parentID ?? ""
         const list = groups.get(key)
         if (list) list.push(row)
@@ -154,13 +186,12 @@ export const layer = Layer.effect(
       }
       const out: VersionGroup[] = []
       for (const [key, members] of groups) {
-        if (members.length < 2) continue
         const parentID = key === "" ? undefined : (key as MessageID)
         // current：父指针所指（分叉组），根组取唯一未弃岛成员；指针缺失（旧损伤）
         // 时按不变量兜底到未弃岛成员。列举是读路径，兜底不响。
         let current: MessageID | undefined
         if (parentID !== undefined) {
-          const selected = byId.get(parentID)?.selectedChildID
+          const selected = members[0]!.selected
           if (selected && members.some((row) => row.id === selected)) current = selected
         }
         current ??= members.find((row) => !row.detached)?.id ?? members.at(-1)!.id
@@ -171,7 +202,7 @@ export const layer = Layer.effect(
         })
       }
       return out
-    })
+    }
 
     const select = Effect.fn("SessionBranch.select")(function* (input: {
       sessionID: SessionID

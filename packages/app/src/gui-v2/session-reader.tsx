@@ -1323,6 +1323,7 @@ export function SessionReader(props: SessionReaderProps) {
     const sessionID = liveSessionID
     if (!sessionID || disposed) return
     versionRead?.abort()
+    feed.rememberVersions?.(undefined)
     const request = (versionRead = new AbortController())
     try {
       const result = await props.client.session.messageVersions(
@@ -1334,6 +1335,7 @@ export function SessionReader(props: SessionReaderProps) {
       if (!Array.isArray(result.data)) return
       const previous = versionGroups()
       setVersionGroups(result.data)
+      feed.rememberVersions?.(result.data)
       if (checkSelection) {
         const selected = new Set(previous.map((group) => group.current))
         if (selected.size !== result.data.length || result.data.some((group) => !selected.has(group.current)))
@@ -2519,7 +2521,9 @@ export function SessionReader(props: SessionReaderProps) {
   createEffect(
     on(navigationReady, (ready) => {
       if (!liveSessionID || !ready) return
-      void loadVersions()
+      const groups = feed.cachedVersions
+      if (groups) setVersionGroups(groups)
+      else void loadVersions()
       const stop = feed.subscribeConnected?.(() => void loadVersions(true))
       if (stop) onCleanup(stop)
     }),

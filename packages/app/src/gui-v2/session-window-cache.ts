@@ -1,4 +1,4 @@
-import type { FilePart, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
+import type { FilePart, MessageVersionGroup, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { messageForDisplay } from "@redcode-ai/core/util/message-display"
 import type { SessionFeedRow } from "./session-feed"
 
@@ -13,6 +13,7 @@ export type SessionWindowScope = {
 
 export type SessionWindowSnapshot = {
   revisionKey?: string
+  versions?: MessageVersionGroup[]
   rows: SessionFeedRow[]
   more: boolean
   newer: boolean

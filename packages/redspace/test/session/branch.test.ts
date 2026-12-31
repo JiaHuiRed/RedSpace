@@ -133,6 +133,7 @@ describe("session.branch.versions", () => {
           const u3 = yield* user(sessionID, "q3")
           const a3 = yield* assistant(sessionID, u3.id, dir)
 
+          expect(yield* branch.versions({ sessionID })).toEqual([])
           // revert 到 u2：岛 = [u2, a2, u3, a3]（u3 在岛链中间），新分支 u2' 落在 a1 下
           yield* revertAndIsland(revert, sessionID, u2.id)
           const u2b = yield* user(sessionID, "q2'")
@@ -408,6 +409,7 @@ describe("session.branch.select", () => {
     yield* edit(sessionID, a1b.id, file, "new branch", before!)
 
     const beforeSwitch = changes(-1).latest
+    expect((yield* branch.versions({ sessionID }))[0]!.current).toBe(u1b.id)
     // 旧根有快照但没有 patch，仍要撤销新根创建的文件。
     yield* branch.select({ sessionID, messageID: u1.id })
     expect(yield* Effect.promise(() => Bun.file(file).exists())).toBe(false)
@@ -421,6 +423,7 @@ describe("session.branch.select", () => {
 
     // 切回新根：往返
     yield* branch.select({ sessionID, messageID: u1b.id })
+    expect((yield* branch.versions({ sessionID }))[0]!.current).toBe(u1b.id)
     expect(yield* Effect.promise(() => fs.readFile(file, "utf-8"))).toBe("new branch")
     expect(ids(yield* ssn.messages({ sessionID }))).toEqual([u1b.id, a1b.id].map(String))
     detached = yield* detachMap(sessionID)

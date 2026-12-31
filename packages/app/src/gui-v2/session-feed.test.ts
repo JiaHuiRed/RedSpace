@@ -424,6 +424,7 @@ describe("createSessionFeed", () => {
       messages: async () => page(rows),
     }, options)
     await waitFor(() => harness.feed.status === "ready")
+    harness.feed.rememberVersions!([])
     harness.dispose()
     for (const rev of ["one", "two"]) {
       revision = rev
@@ -435,6 +436,7 @@ describe("createSessionFeed", () => {
       try {
         await waitFor(() => feed.status === "ready")
         expect(harness.calls.messages.length).toBe(rev === "one" ? 1 : 2)
+        expect(feed.cachedVersions).toEqual(rev === "one" ? [] : undefined)
         const info = feed.rows[0]?.info
         expect(info?.id).toBe("msg_001")
         expect(info?.role === "user" && info.summary?.diffs).toEqual([{ ...diff, patch: "" }, { ...stat, patch: "" }])
