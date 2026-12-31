@@ -946,6 +946,15 @@ export const Model = Schema.Struct({
   capabilities: ProviderCapabilities,
   cost: ProviderCost,
   limit: ProviderLimit,
+  // Effective policy on the public /config/providers copy only. Never a provider option.
+  autoCompaction: optionalOmitUndefined(Schema.Struct({
+    enabled: Schema.Boolean,
+    limit: Schema.Finite,
+    available: Schema.Finite,
+    override: optionalOmitUndefined(Schema.Finite),
+    soft: Schema.Finite,
+    prune: Schema.Finite,
+  })),
   status: ModelStatus,
   options: Schema.Record(Schema.String, Schema.Any),
   headers: Schema.Record(Schema.String, Schema.String),

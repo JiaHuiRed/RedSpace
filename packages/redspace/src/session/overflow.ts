@@ -24,23 +24,26 @@ export function tokenCount(tokens: MessageV2.Assistant["tokens"]) {
   return tokens.total || tokens.input + tokens.output + tokens.cache.read + tokens.cache.write
 }
 
-// Scale all warning levels against the actual trigger, including a configured cap below the model window.
-function budget(input: Window) {
+// Preflight, provider usage and the picker must all refer to the same effective limit.
+export function budget(input: Window, native?: NativeCompaction.Spec) {
   const available = usable(input)
   const config = input.cfg.compaction
-  if (config?.native?.enabled) {
-    const spec = NativeCompaction.resolve(config.native, available)
-    return { limit: spec.triggerTokens, soft: spec.softRatio, prune: spec.pruneRatio, exhausted: false }
-  }
-  // A missing context window can still use an explicit cap. A known, exhausted window triggers immediately.
-  const threshold = config?.threshold
+  const override = config?.model_thresholds?.[`${input.model.providerID}/${input.model.id}`] || undefined
+  const enabled = config?.auto !== false
+  const spec = config?.native?.enabled ? native ?? NativeCompaction.resolve(config.native) : undefined
+  const threshold = override ?? spec?.triggerTokens ?? config?.threshold
   const limit = threshold && available > 0 ? Math.min(threshold, available) : threshold || available
-  return { limit, ...RATIOS, exhausted: input.model.limit.context !== 0 && available === 0 }
+  return {
+    enabled, limit, available, override,
+    soft: spec?.softRatio ?? RATIOS.soft,
+    prune: spec?.pruneRatio ?? RATIOS.prune,
+  }
 }
 
 export function assess(input: Usage): { level: Level; count: number; limit: number } | undefined {
   if (input.cfg.compaction?.auto === false) return
-  const { limit, soft, prune, exhausted } = budget(input)
+  const { limit, soft, prune, available } = budget(input)
+  const exhausted = !input.cfg.compaction?.native?.enabled && input.model.limit.context !== 0 && available === 0
   if (!limit && !exhausted) return
   const count = tokenCount(input.tokens)
   if (exhausted || count >= limit) return { level: "compact", count, limit }

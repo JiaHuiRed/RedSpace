@@ -128,7 +128,7 @@ import * as NativeRuntime from "./native-context-runtime"
 import * as ContextCompaction from "./context-compaction"
 import * as NativePreflight from "./native-preflight"
 import { Token } from "@/util/token"
-import { usable as usableContext } from "./overflow"
+import { budget as compactionBudget } from "./overflow"
 import { OutputLoss } from "./output-loss"
 
 // @ts-ignore
@@ -2971,10 +2971,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           }
           rebuilt = false
           if (preflight) {
-            const budget = NativeCompaction.resolve(
-              nativeConfig.compaction?.native,
-              usableContext({ cfg: nativeConfig, model, outputTokenMax: flags.outputTokenMax }),
-            )
+            const { limit } = compactionBudget({ cfg: nativeConfig, model, outputTokenMax: flags.outputTokenMax }, nativeSpec)
             const trigger = NativePreflight.check({
               anchor,
               // Dropped whole messages invalidate positional boundaries, just as for the prefix pin.
@@ -2984,9 +2981,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               system,
               tools: offered,
               prefixTokens,
-              limit: budget.triggerTokens,
+              limit,
             })
-            if (trigger.count >= budget.triggerTokens) {
+            if (trigger.count >= limit) {
               nativeAttemptRevision = nativeRevision
               handle.message.finish = "context-preflight"
               handle.message.time.completed = Date.now()

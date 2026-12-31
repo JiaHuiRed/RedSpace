@@ -163,3 +163,69 @@
     overflow-y: auto;
   }
 }
+
+.gui-v2-model-compaction {
+  border-top: 1px solid var(--border-weak-base);
+  margin-top: 4px;
+  font-size: var(--v2-type-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.gui-v2-model-compaction button {
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  padding: 6px 8px;
+}
+.gui-v2-model-compaction button:enabled:hover { background: var(--chat-hover); }
+.gui-v2-model-compaction button:disabled { cursor: default; color: var(--text-weak); }
+.gui-v2-model-compaction :is(button,input):focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+.gui-v2-model-compaction > button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding-block: 8px;
+}
+.gui-v2-model-compaction > button span { margin-inline-start: auto; color: var(--text-weak); }
+.gui-v2-model-compaction > button[aria-expanded=true] svg { transform: rotate(90deg); }
+.model-compaction-options {
+  display: grid;
+  gap: 7px;
+  padding: 0 8px 8px;
+  color: var(--text-weak);
+}
+.model-compaction-options small { font-size: var(--v2-type-meta); overflow-wrap: anywhere; }
+.model-compaction-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(70px, 100%), 1fr));
+  gap: 4px;
+}
+.model-compaction-choices button {
+  background: var(--v2-surface-inset);
+  color: var(--text-base);
+  padding: 5px 2px;
+}
+.model-compaction-choices button[aria-pressed=true] {
+  background: var(--v2-surface-active);
+  box-shadow: inset 0 0 0 1px var(--border-focus);
+  font-weight: 600;
+}
+.model-compaction-custom { display: flex; gap: 4px; }
+.model-compaction-custom input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  color: var(--text-base);
+  border: 1px solid var(--border-weak-base);
+  border-radius: var(--v2-radius-control);
+  padding: 5px 8px;
+  font: inherit;
+}
+.model-compaction-custom input::placeholder { color: var(--text-weak); }
+.model-compaction-custom button:enabled { color: var(--text-base); background: var(--v2-surface-active); }
+.model-compaction-options [role="alert"], .model-compaction-options :has(input[aria-invalid=true]) + small {
+  color: var(--v2-state-fg-danger);
+}

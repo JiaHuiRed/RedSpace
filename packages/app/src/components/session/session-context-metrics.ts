@@ -1,4 +1,4 @@
-import type { AssistantMessage, CompactionPart, Message, Part } from "@redcode-ai/sdk/v2/client"
+import type { AssistantMessage, CompactionPart, Message, Model as SdkModel, Part } from "@redcode-ai/sdk/v2/client"
 import { addCache, cacheHitPercent, cacheStalled, emptyCache } from "@redcode-ai/core/util/cache-rate"
 import { latestStepSpeed, type StepSpeed } from "@redcode-ai/core/util/step-speed"
 
@@ -9,6 +9,7 @@ type Provider = {
 }
 
 type Model = {
+  autoCompaction?: SdkModel["autoCompaction"]
   name?: string
   cost?: {
     currency?: "USD" | "CNY"
@@ -45,10 +46,13 @@ type Context = {
   speed: StepSpeed | undefined
 }
 
-export function contextUsageTier(window: number | undefined): 0 | 1 | 2 | 3 {
-  if ((window ?? 0) >= 400_000) return 3
-  if ((window ?? 0) >= 360_000) return 2
-  if ((window ?? 0) >= 320_000) return 1
+export function contextUsageTier(window: number | undefined, policy?: SdkModel["autoCompaction"]): 0 | 1 | 2 | 3 {
+  // Older servers only reported the physical window.
+  const { enabled, limit, soft, prune } = policy ?? { enabled: true, limit: 400_000, soft: 0.8, prune: 0.9 }
+  if (!enabled || !limit) return 0
+  if ((window ?? 0) >= limit) return 3
+  if ((window ?? 0) >= limit * prune) return 2
+  if ((window ?? 0) >= limit * soft) return 1
   return 0
 }
 

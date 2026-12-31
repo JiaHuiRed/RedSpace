@@ -1,6 +1,9 @@
 import { Auth } from "@/auth"
 import { Plugin } from "@/plugin"
+import { RuntimeFlags } from "@/effect/runtime-flags"
+import { budget } from "@/session/overflow"
 import { Config } from "@/config/config"
+import { NativeCompaction } from "@/config/native-compaction"
 import { Provider } from "@/provider/provider"
 import { voiceRoute } from "@/provider/astra-media"
 import { sameSuggestionProvider } from "@/session/composer-suggestion"
@@ -12,6 +15,7 @@ import { markInstanceForDisposal } from "../lifecycle"
 
 export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (handlers) =>
   Effect.gen(function* () {
+    const flags = yield* RuntimeFlags.Service
     const providerSvc = yield* Provider.Service
     const configSvc = yield* Config.Service
     const plugins = yield* Plugin.Service
@@ -29,8 +33,9 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
 
     const providers = Effect.fn("ConfigHttpApi.providers")(function* (ctx: { query: { purpose?: "composer-suggestion" } }) {
       let providers = yield* providerSvc.list()
+      const project = yield* configSvc.get()
+      const native = project.compaction?.native?.enabled ? NativeCompaction.resolve(project.compaction.native) : undefined
       if (ctx.query.purpose === "composer-suggestion") {
-        const project = yield* configSvc.get()
         const global = yield* configSvc.getGlobal()
         const credentials = yield* auth.all().pipe(Effect.orDie)
         providers = Object.fromEntries(
@@ -42,12 +47,13 @@ export const configHandlers = HttpApiBuilder.group(InstanceHttpApi, "config", (h
       return {
         providers: Object.values(providers).map((provider) => {
           const visible = Provider.toPublicInfo(provider)
-          // Only the desktop copy gets the route tag. Never add it to the SDK's model options.
-          if (!ctx.query.purpose && provider.id === "openai" && process.versions.electron && process.env.REDCODE_CLIENT === "desktop") {
-            for (const [id, model] of Object.entries(visible.models)) {
-              const route = voiceRoute(provider.models[id])
-              if (route) model.options.redspaceVoiceRoute = route
-            }
+          if (ctx.query.purpose) return visible
+          const desktopVoice = provider.id === "openai" && process.versions.electron && process.env.REDCODE_CLIENT === "desktop"
+          for (const [id, model] of Object.entries(visible.models)) {
+            model.autoCompaction = budget({ cfg: project, model, outputTokenMax: flags.outputTokenMax }, native)
+            // Only the desktop copy gets the route tag. Never add it to the SDK's model options.
+            const route = desktopVoice && voiceRoute(provider.models[id])
+            if (route) model.options.redspaceVoiceRoute = route
           }
           return visible
         }),

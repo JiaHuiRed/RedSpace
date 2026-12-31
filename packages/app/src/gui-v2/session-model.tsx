@@ -15,6 +15,7 @@ import { modelWithEffort, recordRecentModel, type PickerModelKey } from "@/utils
 import type { SessionFeed } from "./session-feed"
 import { createModelLabels, type CatalogModel, pickerLabels, readModelCatalog, recentModels, recentModelsKey } from "./model-catalog"
 import { createSessionQuota, type SessionQuota } from "./session-quota"
+import { ModelCompaction } from "./session-model-compaction"
 import { ModelQuotaPanel } from "./session-model-quota"
 import { sessionModelT } from "./session-model.strings"
 import { t } from "./strings"
@@ -189,11 +190,10 @@ export function SessionModelPicker(props: {
     if (picker.open()) setQuotaHint(false)
     if (props.sideChat?.locked && picker.open()) picker.close()
   })
-  const variants = createMemo(
-    () =>
-      state.models.find((model) => model.providerID === state.model?.providerID && model.id === state.model?.modelID)
-        ?.variants ?? [],
+  const selectedModel = createMemo(() =>
+    state.models.find((model) => model.providerID === state.model?.providerID && model.id === state.model?.modelID),
   )
+  const variants = createMemo(() => selectedModel()?.variants ?? [])
   const steps = createMemo(() => availableEffortSteps(variants()))
   const tone = () => {
     const index = selectedEffortIndex(steps(), state.variant)
@@ -229,7 +229,7 @@ export function SessionModelPicker(props: {
       }
     }
     props.onSelect(model, variant)
-    if (!steps().length) picker.close(true)
+    if (!steps().length && !selectedModel()?.autoCompaction?.enabled) picker.close(true)
   }
 
   type Preset = ModelSelection & { variant: string }
@@ -483,6 +483,9 @@ export function SessionModelPicker(props: {
                   onEffortReset={() => setEffort("default")}
                   labels={pickerLabels}
                 >
+                  <Show when={selectedModel()?.autoCompaction && selectedModel()} keyed>
+                    {(model) => <ModelCompaction client={props.client} model={model} />}
+                  </Show>
                   <Show when={presetKey && state.model}>
                     <div class="gui-v2-model-pins">
                       <button type="button" data-action="pin-model" aria-pressed={presets().some(selected)} onClick={togglePreset}>

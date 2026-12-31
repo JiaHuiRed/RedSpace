@@ -1491,6 +1491,14 @@ export type Model = {
     input?: number
     output: number
   }
+  autoCompaction?: {
+    enabled: boolean
+    limit: number
+    available: number
+    override?: number
+    soft: number
+    prune: number
+  }
   status: "alpha" | "beta" | "deprecated" | "active"
   options: {
     [key: string]: unknown
@@ -2650,6 +2658,12 @@ export type Config = {
      * Hard token ceiling for compaction. When total tokens exceed this value, compaction triggers regardless of the model's declared context limit. Replaces DCP's auto-compress role. (default: none — uses model limit)
      */
     threshold?: number
+    /**
+     * Automatic compaction trigger tokens by provider/model ID. Zero inherits the normal trigger. Manual compaction and the model's window are unchanged.
+     */
+    model_thresholds?: {
+      [key: string]: number
+    }
     /**
      * Native compaction budget (trigger/target/reminder tokens, summary and retained-range caps, scan limits). Disabled by default; while off, the legacy threshold and model-window behavior is unchanged.
      */

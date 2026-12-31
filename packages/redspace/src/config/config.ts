@@ -20,7 +20,7 @@ import { isRecord } from "@/util/record"
 import type { ConsoleState } from "./console-state"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { InstanceState } from "@/effect/instance-state"
-import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Option, Result, Schema } from "effect"
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Option, Result, Schema, ScopedCache, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { EffectFlock } from "@redcode-ai/core/util/effect-flock"
 import { containsPath, type InstanceContext } from "../project/instance-context"
@@ -462,6 +462,11 @@ export const Info = Schema.Struct({
         description:
           "Hard token ceiling for compaction. When total tokens exceed this value, compaction triggers regardless of the model's declared context limit. Replaces DCP's auto-compress role. (default: none — uses model limit)",
       }),
+      model_thresholds: Schema.optional(
+        Schema.Record(Schema.String, Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: NativeCompaction.MAX_TOKENS }))),
+      ).annotate({
+        description: "Automatic compaction trigger tokens by provider/model ID. Zero inherits the normal trigger. Manual compaction and the model's window are unchanged.",
+      }),
       // 261010 Red native compaction 预算。缺省整块不存在 = 不打开，legacy threshold /
       // 模型窗口路径逐字节不变；打开后 overflow 的触发点才改看 native trigger。
       native: Schema.optional(NativeCompaction.Info).annotate({
@@ -583,6 +588,12 @@ export interface Interface {
 export class Service extends Context.Service<Service, Interface>()("@redcode/Config") {}
 
 export const use = serviceUse(Service)
+
+// Only this patch can be applied without disposing live sessions and their tools.
+export function isThresholdPatch(patch: Info) {
+  return patch.compaction?.model_thresholds !== undefined &&
+    Object.keys(patch).length === 1 && Object.keys(patch.compaction).length === 1
+}
 
 function globalConfigFile() {
   const candidates = [`${profileName()}.jsonc`, `${profileName()}.json`, "config.json"].map((file) => path.join(Global.Path.config, file))
@@ -1237,6 +1248,8 @@ export const layer = Layer.effect(
       yield* invalidateGlobal
     })
 
+    // Two pickers can patch different models concurrently. Serialize the read-modify-write.
+    const writes = yield* Semaphore.make(1)
     const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
       invalidateMobileApprovalPolicy()
       const file = globalConfigFile()
@@ -1271,9 +1284,12 @@ export const layer = Layer.effect(
         if (changed) yield* fs.writeFileStringAtomic(file, updated).pipe(Effect.orDie)
       }
 
-      if (changed) yield* invalidate()
+      if (changed) {
+        yield* invalidate()
+        if (isThresholdPatch(config)) yield* ScopedCache.invalidateAll(state.cache)
+      }
       return { info: next, changed }
-    })
+    }, writes.withPermits(1))
 
     // 261031 Red GUI 的 MCP 面板要能真正删掉服务器，而 updateGlobal 做不到两件事：
     // ① patchJsonc 删键靠 undefined，REST 请求体传不了 undefined；

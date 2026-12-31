@@ -15,7 +15,7 @@ import { Schema } from "effect"
 // "trigger_tokens: 5000000" 这种真会让压缩永不触发的值都放得过；2M 取真实最大
 // 窗口（1M）的两倍，再大也只会被 resolve() 按模型 usable 夹掉。不从模型目录推导：
 // 目录里存在 99,999,999 这类脏条目，推出来的线比现在还松。
-const MAX_TOKENS = 2_000_000
+export const MAX_TOKENS = 2_000_000
 const MAX_BODY_BYTES = 64 * 1024 * 1024
 const MAX_ACTIVE_BYTES = 256 * 1024 * 1024
 const MAX_SCAN_BYTES = 1024 * 1024 * 1024
@@ -158,7 +158,7 @@ export type Spec = {
  *
  * usableTokens 是模型可用窗口（overflow.usable）：大于 0 且 trigger 超过它时，trigger
  * 夹到窗口大小，target/reminder 按**配置里的比例**同步缩小——小模型因此拿到同一形状
- * 的预算而不是一个够不着的触发点。窗口未知（<=0）时一个数都不动。
+ * 的预算而不是一个够不着的触发点。窗口未知（<=0）时跳过窗口夹取。
  */
 export function resolve(value?: Info, usableTokens?: number): Spec {
   const cfg = Schema.decodeUnknownSync(Info)(value ?? {})
@@ -184,12 +184,22 @@ export function resolve(value?: Info, usableTokens?: number): Spec {
     protectUserMessages: cfg.protect_user_messages ?? true,
     protectedTools: cfg.protected_tools ?? ["task", "task_status", "skill", "todowrite", "todoread"],
   }
-  const usable = usableTokens !== undefined && usableTokens > 0 ? usableTokens : 0
-  if (usable <= 0 || spec.triggerTokens <= usable) return spec
-  const scale = (tokens: number) => Math.floor((tokens * usable) / spec.triggerTokens)
+  if (!usableTokens || usableTokens < 0 || spec.triggerTokens <= usableTokens) return spec
+  return scaleDown(spec, usableTokens)
+}
+
+// A model override only moves the automatic trigger. Keep the existing targets whenever they fit.
+export function automatic(spec: Spec, triggerTokens: number): Spec {
+  if (triggerTokens === spec.triggerTokens) return spec
+  if (triggerTokens >= spec.reminderTokens) return { ...spec, triggerTokens }
+  return scaleDown(spec, triggerTokens)
+}
+
+function scaleDown(spec: Spec, triggerTokens: number): Spec {
+  const scale = (tokens: number) => Math.floor((tokens * triggerTokens) / spec.triggerTokens)
   return {
     ...spec,
-    triggerTokens: usable,
+    triggerTokens,
     targetTokens: scale(spec.targetTokens),
     reminderTokens: scale(spec.reminderTokens),
   }

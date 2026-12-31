@@ -21185,6 +21185,31 @@
             "required": ["context", "output"],
             "additionalProperties": false
           },
+          "autoCompaction": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "limit": {
+                "type": "number"
+              },
+              "available": {
+                "type": "number"
+              },
+              "override": {
+                "type": "number"
+              },
+              "soft": {
+                "type": "number"
+              },
+              "prune": {
+                "type": "number"
+              }
+            },
+            "required": ["enabled", "limit", "available", "soft", "prune"],
+            "additionalProperties": false
+          },
           "status": {
             "type": "string",
             "enum": ["alpha", "beta", "deprecated", "active"]
@@ -23671,6 +23696,15 @@
                 "minimum": 0,
                 "maximum": 9007199254740991,
                 "description": "Hard token ceiling for compaction. When total tokens exceed this value, compaction triggers regardless of the model's declared context limit. Replaces DCP's auto-compress role. (default: none — uses model limit)"
+              },
+              "model_thresholds": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2000000
+                },
+                "description": "Automatic compaction trigger tokens by provider/model ID. Zero inherits the normal trigger. Manual compaction and the model's window are unchanged."
               },
               "native": {
                 "$ref": "#/components/schemas/NativeCompactionConfig",
