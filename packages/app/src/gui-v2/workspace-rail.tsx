@@ -24,8 +24,8 @@ import type { SettingsServersProps } from "./workspace-settings-servers"
 import { workspaceSettingsPlatform } from "./workspace-settings-platform"
 import { projectT } from "./project-panel.strings"
 import {
-  approveKey, bindShortcut, isTypingKey, newDraftKey, prevProjectKey, nextProjectKey,
-  queueOnceKey, shortcutAria, terminalShortcut, workspaceBinding,
+  approveKey, bindShortcut, completionBlocksNavigation, isTypingKey, newDraftKey, prevProjectKey, nextProjectKey,
+  shortcutAria, terminalShortcut, workspaceBinding,
 } from "./workspace-shortcuts"
 import type { RailInspector } from "./workspace-split"
 import { guiV2Locale, t } from "./strings"
@@ -298,9 +298,9 @@ function RailBody(props: RailProps) {
       if (e.key === "Escape") { e.preventDefault(); dismiss(); return }
       if (popup()?.pin || (e.target instanceof Element && e.target.closest(".gui-v2-project-flyout"))) return
       if (["Shift", "Control", "Alt", "Meta", "Tab"].includes(e.key)) return
-      // Hover never took keyboard focus. Resume shortcuts but don't answer or queue through the flyout.
+      // Hover never took keyboard focus. Keep approvals protected, but let the focused draft handle queueing.
       if (matchKeybind(parseKeybind("mod+shift+enter"), e) ||
-          [approveKey, queueOnceKey].some((key) => matchKeybind(parseKeybind(workspaceBinding(key)), e))) e.preventDefault()
+          matchKeybind(parseKeybind(workspaceBinding(approveKey)), e)) e.preventDefault()
       dismiss()
     }
     window.addEventListener("keydown", key, true)
@@ -345,7 +345,7 @@ function RailBody(props: RailProps) {
   })
   let cycle: { ids: string[]; server: string; at: number } | undefined
   function moveProject(step: number) {
-    if (document.querySelector('[data-slot="composer-completion"]')) return false
+    if (completionBlocksNavigation()) return false
     const now = performance.now()
     if (!cycle || cycle.server !== props.serverKey || now - cycle.at > 1500) {
       const ids = new Set([...favorites(), ...ordered()].map((item) => item.id))

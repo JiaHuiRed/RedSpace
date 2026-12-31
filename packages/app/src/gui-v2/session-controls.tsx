@@ -52,7 +52,6 @@ export type SessionControlsProps = {
   // 跟停止按钮共用同一个 session.status 事实：busy/retry=true，idle=false。
   // 只在真实状态变化时通知（busy↔retry 不算变化）；组件卸载后不再回写旧 reader。
   onRunningChange?: (running: boolean) => void
-  onAwaitingDecision?: (blocked: boolean) => void
   onSuggestionBlocked?: (blocked: boolean) => void
   onStoppingChange?: (stopping: boolean) => void
   // 只由本视图明确提交并确认的权限或提问答复触发，不由旁路 SSE 触发。
@@ -604,7 +603,6 @@ export function SessionControls(props: SessionControlsProps) {
 
   createEffect(() => {
     const blocked = !listsKnown() || !!listError() || requests.permissions.length > 0 || requests.questions.length > 0
-    props.onAwaitingDecision?.(blocked)
     props.onSuggestionBlocked?.(blocked || status()?.type !== "idle")
   })
 

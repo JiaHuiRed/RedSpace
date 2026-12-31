@@ -2127,6 +2127,10 @@ export function SessionReader(props: SessionReaderProps) {
       .map((item) => ({ id: item.name, label: `/${item.name}`, detail: item.description }))
   })
 
+  // 已查完且没有文件候选时，@ 只是正文。命令、查询中和读取失败仍需先处理。
+  const passiveMention = () => completion()?.kind === "mention" && !fileFailed() && completionItems()?.length === 0
+  const completing = () => !!completion() && !passiveMention()
+
   function refreshCompletion() {
     if (composing()) return
     if (draftElement) setCompletion(action.literal ? undefined : activeTrigger(draftElement.value, draftElement.selectionStart))
@@ -2317,12 +2321,11 @@ export function SessionReader(props: SessionReaderProps) {
     }
   }
 
-  let awaitingDecision = true
   async function send(intent: "queue" | "normal" | "interrupt" | "confirmed-shell" = "normal") {
     if (inFlight || pendingRoute() || composing()) return
     const interrupt = intent === "interrupt"
-    if (intent === "queue" && (!liveSessionID || props.session?.parentID || awaitingDecision ||
-      !running() || stopping() || direct() || completion() || sending() || unconfirmed())) return
+    if (intent === "queue" && (!liveSessionID || props.session?.parentID ||
+      !running() || stopping() || direct() || completing() || sending() || unconfirmed())) return
     if (interrupt && (!liveSessionID || !running() || stopping())) return
     // 未处理的 A 不能被 B 的 attempt 直接覆盖：先取回或明确放弃。
     const blocked = unconfirmed() ?? readUnconfirmed(unconfirmedKey, props.directory)
@@ -2993,7 +2996,7 @@ export function SessionReader(props: SessionReaderProps) {
     bindShortcut(previousMatchKey, () => stepMatch(-1))
     bindShortcut(nextMatchKey, () => stepMatch(1))
     const stepTurn = (step: number) => {
-      if (!ownsSearch() || !viewport || !liveSessionID || !navigationReady() || completion() || !viewport.getClientRects().length) return false
+      if (!ownsSearch() || !viewport || !liveSessionID || !navigationReady() || completing() || !viewport.getClientRects().length) return false
       const visible = turnAnchor ?? turns().findLast((turn) =>
         (rowWindow.top(turn.user.id) ?? Infinity) <= viewport!.scrollTop + 10)?.user.id ?? turns()[0]?.user.id
       if (visible) void moveTurn?.(visible, step)
@@ -3326,7 +3329,6 @@ export function SessionReader(props: SessionReaderProps) {
           timingNow={timingNow}
           onRunningChange={setRunning}
           onSuggestionBlocked={setSuggestionBlocked}
-          onAwaitingDecision={(value) => { awaitingDecision = value }}
           onStoppingChange={setStopping}
           onRequestResolved={() => {
             if (props.desktop?.displayActive !== false) void jumpLatest()
@@ -3384,7 +3386,7 @@ export function SessionReader(props: SessionReaderProps) {
               data-action="interrupt-and-send"
               data-v2-tooltip={t("reader.interruptHint")}
               aria-busy={interrupting()}
-              disabled={stopping() || sending() || !sendable() || !!unconfirmed() || !!direct() || !!completion()}
+              disabled={stopping() || sending() || !sendable() || !!unconfirmed() || !!direct() || completing()}
               onClick={() => void send("interrupt")}
             >
               {t(interrupting() ? "reader.interrupting" : "reader.interruptSend")}
@@ -3617,6 +3619,7 @@ export function SessionReader(props: SessionReaderProps) {
               active={completionActive()}
               loading={completionItems() === undefined}
               failed={fileFailed()}
+              passive={passiveMention()}
               onPick={pickCompletion}
               onHover={setCompletionActive}
             />
@@ -3682,7 +3685,7 @@ export function SessionReader(props: SessionReaderProps) {
                     </svg>
                   </Show>
                 </button>
-                <Show when={running() && !props.session?.parentID && !direct() && !completion()}>
+                <Show when={running() && !props.session?.parentID && !direct() && !completing()}>
                   <select aria-label={t("compose.timing")} data-action="send-timing" title={shortcutTooltip(t("compose.timingHint"), queueOnceKey)}
                     value={action.queued ? "queue" : "steer"}
                     onChange={(event) => setAction("queued", event.currentTarget.value === "queue")}>

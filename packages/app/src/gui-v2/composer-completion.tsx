@@ -10,6 +10,7 @@ export function ComposerCompletion(props: {
   active: number
   loading: boolean
   failed?: boolean
+  passive: boolean
   onPick: (item: CompletionItem) => void
   onHover: (index: number) => void
 }) {
@@ -18,6 +19,7 @@ export function ComposerCompletion(props: {
       class="composer-completion"
       data-slot="composer-completion"
       data-kind={props.kind}
+      data-passive={props.passive || undefined}
       role="listbox"
       aria-label={props.kind === "command" ? t("reader.command") : t("reader.mention")}
     >
