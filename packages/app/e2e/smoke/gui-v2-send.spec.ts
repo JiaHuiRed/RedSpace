@@ -112,7 +112,7 @@ test("Code home remembers per-model effort when switching and opening a fresh dr
         },
       }),
   )
-  await page.goto("/v2.html")
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
   const home = page.locator('[data-component="workbench-home"]')
   const picker = home.locator('[data-action="choose-model"]')
   const value = home.locator(".mep-effort-head .e-value")

@@ -89,6 +89,8 @@ import {
   notifyDraftChange,
   onDraftChange,
   readDraftIdentity,
+  readParkedDrafts,
+  type ParkedDraft,
   readDraftSession,
   readDraftText,
   readDraftWorktree,
@@ -530,6 +532,7 @@ export function SessionReader(props: SessionReaderProps) {
     workspace: props.session?.workspaceID,
     directory: props.directory,
     storageKey: attachmentsKey,
+    draftKey,
     writeAttachment: props.session?.workspaceID ? undefined : props.writeAttachment,
     localDocumentReferences: props.session?.workspaceID ? undefined : useContext(LocalDocumentReferenceContext),
     code: () => !props.session?.parentID,
@@ -747,6 +750,9 @@ export function SessionReader(props: SessionReaderProps) {
   const [interrupting, setInterrupting] = createSignal(false)
   const [stopping, setStopping] = createSignal(false)
   // 唯一未确认项；存在时禁止下一次发送直接覆盖，必须先取回或明确放弃。
+  const parkedKey = draftKey + ":parked"
+  let parkedRaw = readDraft(parkedKey)
+  const [parked, setParked] = createSignal(readParkedDrafts(parkedRaw, props.directory))
   const [unconfirmed, setUnconfirmed] = createSignal<UnconfirmedSend | undefined>(
     readUnconfirmed(unconfirmedKey, props.directory),
   )
@@ -1199,7 +1205,7 @@ export function SessionReader(props: SessionReaderProps) {
     return !!draftElement && !draftElement.value && !attachments.files().length && !attachments.busy() && !hasNotes()
   }
 
-  function restoreIntoDraft(attempt: SendAttempt) {
+  function restoreIntoDraft(attempt: ParkedDraft) {
     if (!draftCleared()) return false
     draftElement!.value = attempt.text
     draftVersion++
@@ -1207,6 +1213,7 @@ export function SessionReader(props: SessionReaderProps) {
     if (attempt.files?.length) attachments.replace(attempt.files)
     if (attempt.comments?.length) notes?.replace(attempt.comments)
     scheduleDraft(attempt.text)
+    if (attempt.literal) setAction("literal", true)
     return true
   }
 
@@ -1226,12 +1233,39 @@ export function SessionReader(props: SessionReaderProps) {
     return restoreIntoDraft(attempt)
   }
 
-  function recoverUnconfirmed() {
+  function saveParked(list: ParkedDraft[]) {
+    const raw = list.length ? JSON.stringify(list) : ""
+    // Do not overwrite another window's changes or silently drop part of a draft.
+    if (readDraft(parkedKey) !== parkedRaw || !writeDraft(parkedKey, raw, false)) {
+      setSendError(t("reader.parkFailed"))
+      return false
+    }
+    parkedRaw = raw
+    setParked(list)
+    return true
+  }
+
+  function retrieveDraft(item?: ParkedDraft) {
+    if (!draftElement || sending() || attachments.busy() || composing() || pendingRoute()) return
     const stored = unconfirmed()
-    if (!stored || sending()) return
-    // 取回不得覆盖已经写下的下一稿；按钮禁用之外再守一次。
-    if (!recoverAttempt(stored)) return
-    setSendError(null)
+    if (!item && (!stored || stored.voice || !sameAttempt(readUnconfirmed(unconfirmedKey, props.directory), stored))) return
+    const next = item ?? stored
+    if (!next || (item && !parked().includes(item))) return
+    const remaining = parked().filter((draft) => draft !== item)
+    if (!draftCleared()) {
+      const current = { text: draftElement.value, files: attachments.files(), comments: notes?.items(), literal: action.literal }
+      if (boundComposerFiles(current.files).dropped) {
+        setSendError(t("reader.parkFailed"))
+        return
+      }
+      if (!saveParked([current, ...remaining])) return
+      takeDraft()
+    } else if (item && !saveParked(remaining)) return
+    if (!item && stored) clearUnconfirmed(stored)
+    restoreIntoDraft(next)
+    flushDraft()
+    if (!unconfirmed()) setSendError(null)
+    draftElement.focus()
   }
 
   function discardUnconfirmed() {
@@ -1754,7 +1788,7 @@ export function SessionReader(props: SessionReaderProps) {
 
   // 先以目标阅读器的规则验证整稿。源槽留到两项都写成，第二项失败时撤回刚写的正文。
   function moveNextDraft(target: DraftSession) {
-    if (attachments.error()) return false
+    if (attachments.error() || parked().length) return false
     const next = draftElement?.value ?? draft
     const files = attachments.files()
     if (!next && !files.length) return true
@@ -3727,6 +3761,28 @@ export function SessionReader(props: SessionReaderProps) {
               </div>
             )}
           </Show>
+          <Show when={parked().length}>
+            <div class="session-reader-parked" data-slot="parked-draft">
+              <For each={parked()}>{(item) => (
+                <div class="session-reader-unconfirmed">
+                  <p class="session-reader-unconfirmed-label">{t("reader.parked")}</p>
+                  <p class="session-reader-unconfirmed-text">{item.text}</p>
+                  <Show when={item.files?.length}>
+                    <p class="session-reader-unconfirmed-text">{item.files?.map((file) => file.filename).join(", ")}</p>
+                  </Show>
+                  <ReviewCommentList notes={item.comments ?? []} />
+                  <div class="session-reader-unconfirmed-actions">
+                    <button type="button" class="gui-v2-button" data-action="restore-parked"
+                      disabled={sending() || attachments.busy() || composing()} onClick={() => retrieveDraft(item)}>
+                      {hasPayload() ? t("reader.swap") : t("reader.recover")}
+                    </button>
+                    <button type="button" class="gui-v2-button" data-action="discard-parked"
+                      onClick={() => saveParked(parked().filter((draft) => draft !== item))}>{t("reader.discard")}</button>
+                  </div>
+                </div>
+              )}</For>
+            </div>
+          </Show>
           <Show when={unconfirmed() && windowSend(unconfirmedKey)}>
             <div class="session-reader-unconfirmed" data-slot="send-window-only" role="status">
               {t("reader.windowOnly")}
@@ -3758,12 +3814,10 @@ export function SessionReader(props: SessionReaderProps) {
                       type="button"
                       class="gui-v2-button"
                       data-action="recover-send"
-                      disabled={
-                        sending() || hasText() || hasNotes() || !!attachments.files().length || attachments.busy()
-                      }
-                      onClick={recoverUnconfirmed}
+                      disabled={sending() || attachments.busy() || composing()}
+                      onClick={() => retrieveDraft()}
                     >
-                      {t("reader.recover")}
+                      {hasPayload() ? t("reader.parkRecover") : t("reader.recover")}
                     </button>
                   </Show>
                   <button

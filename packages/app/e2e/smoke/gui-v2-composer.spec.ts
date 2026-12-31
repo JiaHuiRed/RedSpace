@@ -258,6 +258,39 @@ test("a tall composer image can be closed over the desktop title bar", async ({ 
   await expect(editor).toHaveValue("keep this draft")
 })
 
+test("an in-flight file read stays with its original draft across a round trip", async ({ page }) => {
+  await mockRedCodeServer(page, { ...fixture, pageMessages: () => ({ items: [] }) })
+  await page.route((url) => url.pathname === "/verify-v2-host.html", (route) => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+  }))
+  await page.goto(`/verify-v2-host.html?local-media=1#code/${fixture.project.id}/${id}`)
+  const editor = page.locator('main [data-slot="draft"]')
+  await editor.fill("original draft")
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer
+    Blob.prototype.arrayBuffer = async function () {
+      if (this instanceof File && this.name === "notes.txt")
+        await new Promise<void>((resume) => { Object.assign(window, { resumeRead: () => resume() }) })
+      return read.call(this)
+    }
+  })
+  await page.locator('main [data-slot="attachment-picker"]').setInputFiles({
+    name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("delay this file"),
+  })
+  await page.waitForFunction(() => "resumeRead" in window)
+  const go = (target: string) => page.evaluate((hash) => { location.hash = hash }, `#code/${fixture.project.id}/${target}`)
+  await go(fixture.targetID)
+  await expect(editor).toHaveValue("")
+  await page.evaluate(() => (window as unknown as { resumeRead(): void }).resumeRead())
+  const tray = page.locator('main [data-slot="attachment"]')
+  await expect(tray).toHaveCount(0)
+  await go(id)
+  await expect(editor).toHaveValue("original draft")
+  await expect(tray).toHaveCount(1)
+  await expect(tray).toContainText("notes.txt")
+})
+
 test("local recording picker and workspace mentions send references, not raw audio or video", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
@@ -514,7 +547,7 @@ test("home quick actions preserve arguments and create a session before running 
   page.on("request", (r) => {
     if (new URL(r.url()).pathname.endsWith("/prompt_async")) calls.push("prompt")
   })
-  await page.goto("/v2.html")
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
   const draft = page.locator('main textarea[data-slot="draft"]')
   await draft.fill("src/main.ts")
   const insert = async () => {
