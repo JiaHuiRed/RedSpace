@@ -78,6 +78,7 @@ import { readerWindow } from "./reader-window"
 import { createReaderTurns, loadReaderProviders, readerTurnEndings } from "./reader-insights"
 import { ReaderCapsules, ReaderContextUsage, ReaderTurnStats } from "./reader-insights-view"
 import { SessionAgentPicker, SessionModelPicker, type ModelSelection } from "./session-model"
+import { companionSelection } from "@redcode-ai/core/util/companion-agent"
 import { createSessionQuota } from "./session-quota"
 import { checksum } from "@redcode-ai/core/util/encode"
 import { sessionView, type SessionViewState } from "./session-view"
@@ -159,7 +160,7 @@ export type SessionReaderProps = {
   onOpenSession?: (session: Session) => void
   onTitleChange?: (id: string, title: string) => void
   // 会话行身份：prompt_async 不会从 session 继承 agent（服务端落到 default agent），
-  // 已有 plan 等身份必须由宿主传回来；未传时保留服务端默认，不强行覆盖。
+  // 已有身份由宿主传回来，Chat 不沿用全局 Code 默认角色。
   agent?: string
   model?: ModelSelection
   variant?: string
@@ -722,10 +723,13 @@ export function SessionReader(props: SessionReaderProps) {
     variant: props.draft ? (storedIdentity?.variant ?? props.variant) : props.variant,
   })
   const computer = useContext(ComputerContext)
+  const sideMode = props.mode ?? props.draft?.mode ?? (props.session?.mode === "chat" ? "chat" : "code")
+  const companion = sideMode === "chat" && !props.session?.parentID
   const selectedAgent = liveSessionID && !props.compact ? computer?.restoredAgent(liveSessionID, props.agent) : undefined
-  const [agent, setAgent] = createSignal(
+  const [role, setRole] = createSignal(
     (props.draft ? storedIdentity?.agent : selectedAgent) ?? props.agent ?? (props.mode === "code" ? "redmind" : undefined),
   )
+  const agent = () => companion ? companionSelection(role()) : role()
   // 已创建但首条消息尚未确认的会话：失败/未知后重试复用它，不另建一条空会话。
   const storedSession = props.draft ? preparedForBucket(bucket, props.draft) : undefined
   const [prepared, setPrepared] = createSignal<DraftSession | undefined>(storedSession)
@@ -1703,8 +1707,8 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function chooseAgent(next: string | undefined) {
-    setAgent(next)
-    rememberIdentity({ ...identity(), agent: next })
+    setRole(next)
+    rememberIdentity({ ...identity(), agent: agent() })
   }
 
   function filesFit(files: readonly ComposerFile[], directory: string) {
@@ -2904,7 +2908,6 @@ export function SessionReader(props: SessionReaderProps) {
 
   // The workspace keys the reader by session. Revoke the side stream on archive,
   // but never recreate it for main-stream tokens, title updates or model changes.
-  const sideMode = props.mode ?? (props.session?.mode === "chat" ? "chat" : "code")
   const showSkills = () => !props.session?.parentID
   const filesOwner = props.session?.companionID ?? (props.draft?.mode === "chat" && props.draft.ownerID)
   const skills = () => (
@@ -3679,10 +3682,11 @@ export function SessionReader(props: SessionReaderProps) {
               onRestore={props.draft?.mode === "chat" ? (resolve) => { restoreModelForSend = resolve } : undefined}
               onSelect={chooseModel}
             />
-            <Show when={!props.compact}>
+            <Show when={!props.compact || companion}>
               <SessionAgentPicker
                 client={props.client}
                 directory={props.directory}
+                mode={companion ? "chat" : "code"}
                 agent={agent()}
                 onSelect={chooseAgent}
               />

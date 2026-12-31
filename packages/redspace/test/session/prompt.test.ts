@@ -42,6 +42,7 @@ import { ModelID, ProviderID } from "../../src/provider/schema"
 import { Question } from "../../src/question"
 import { Todo } from "../../src/session/todo"
 import { Session } from "@/session/session"
+import { SessionTable } from "@/session/session.sql"
 import { Goal } from "../../src/session/goal"
 import { LLM } from "../../src/session/llm"
 import { MessageV2 } from "../../src/session/message-v2"
@@ -103,7 +104,7 @@ import { TaskStatusTool } from "@/tool/task_status"
 import { InstanceRef } from "@/effect/instance-ref"
 import { dropSession, PromptCaches } from "@/session/prompt-caches"
 import { PromptPin } from "@/session/prompt-pin"
-import { noSessionSummary, providerCfg, ref, user, textPart } from "../fixture/session"
+import { assistant, noSessionSummary, providerCfg, ref, user, textPart } from "../fixture/session"
 
 void Log.init({ print: false })
 
@@ -605,6 +606,150 @@ const boot = Effect.fn("test.boot")(function* (input?: { title?: string }) {
   yield* config.get()
   const chat = yield* sessions.create(input ?? { title: "Pinned" })
   return { prompt, run, sessions, chat }
+})
+
+it.live("companion roots retire Plan without promoting explicit or queued read-only work", function* () {
+  const directory = yield* tmpdirScoped()
+  const llm = yield* TestLLMServer
+  yield* Effect.gen(function* () {
+    const { profile } = yield* (yield* Companion.Service).initialize()
+    yield* ensureDir(path.join(profile.directory, ".git"))
+    yield* writeConfig(profile.directory, {
+      ...providerCfg(llm.url), default_agent: "plan",
+      command: { probe: { template: "Read notes", agent: "redmind" } },
+    })
+    yield* Effect.gen(function* () {
+      const { sessions, prompt } = yield* promptServices
+      const binding = { mode: "chat" as const, companionID: profile.id, title: "Daily" }
+      expect(Exit.isFailure(yield* sessions.create({ ...binding, agent: "plan" }).pipe(Effect.exit))).toBe(true)
+      const chat = yield* sessions.create(binding)
+      // Simulate a session saved by a client that still offered Plan.
+      Database.use(db => db.update(SessionTable).set({ agent: "plan" }).where(Database.eq(SessionTable.id, chat.id)).run())
+      expect((yield* sessions.get(chat.id)).agent).toBe("redmind")
+      const input = { sessionID: chat.id, model: ref, parts: [{ type: "text" as const, text: "Read the notes" }] }
+      const rejected = yield* prompt.prompt({ ...input, agent: "plan", noReply: true }).pipe(Effect.exit)
+      expect(Exit.isFailure(rejected)).toBe(true)
+      const command = yield* prompt.command({ sessionID: chat.id, agent: "plan", command: "probe", arguments: "" }).pipe(Effect.exit)
+      expect(Exit.isFailure(command)).toBe(true)
+      const shell = yield* prompt.shell({ sessionID: chat.id, agent: "plan", command: "echo test" }).pipe(Effect.exit)
+      expect(Exit.isFailure(shell)).toBe(true)
+      expect(yield* sessions.messages({ sessionID: chat.id })).toHaveLength(0)
+      const start = yield* prompt.prompt({ ...input, noReply: true })
+      expect(start.info.agent).toBe("redmind")
+      const old = yield* assistant(chat.id, start.info.id, profile.directory)
+      yield* sessions.updateMessage({ ...old, agent: "plan", mode: "plan" })
+      yield* sessions.updatePart(textPart(chat.id, old.id, "Historical plan"))
+      yield* llm.text("Checked")
+      expect((yield* prompt.prompt({ ...input, agent: "auto" })).info.agent).toBe("auto")
+      expect((yield* sessions.get(chat.id)).agent).toBe("auto")
+      const wire = JSON.stringify((yield* llm.inputs)[0])
+      expect(wire).not.toContain("Your operational mode has changed")
+      expect(wire).not.toContain("plan_exit")
+      const child = yield* sessions.create({ parentID: chat.id })
+      expect((yield* prompt.prompt({ ...input, sessionID: child.id, noReply: true })).info.agent).toBe("plan")
+      const queued = yield* user(chat.id, "Previously queued for planning only")
+      yield* sessions.updateMessage({ ...queued, agent: "plan", delivery: "queued" })
+      const result = yield* prompt.loop({ sessionID: chat.id }).pipe(Effect.exit)
+      expect(Exit.isFailure(result)).toBe(true)
+      expect(yield* llm.calls).toBe(1)
+      expect((yield* MessageV2.get({ sessionID: chat.id, messageID: queued.id })).info).toMatchObject({
+        agent: "plan", delivery: "queued",
+      })
+    }).pipe(provideInstance(profile.directory))
+  }).pipe(
+    Effect.provideService(Companion.directory, path.join(directory, "companions")),
+    Effect.provideService(Soul.directory, path.join(directory, "souls")),
+  )
+})
+
+it.live("companion RedMind can read and search used Code directories, not write, run commands or bypass policy", function* () {
+  const home = yield* tmpdirScoped()
+  const project = yield* tmpdirScoped()
+  const other = yield* tmpdirScoped()
+  const llm = yield* TestLLMServer
+  const { sessions, prompt } = yield* promptServices
+  const file = path.join(project, "src", "demo.txt")
+  const outside = path.join(other, "demo.txt")
+  yield* writeText(file, "known-workspace-content")
+  yield* writeText(outside, "not-a-project-yet")
+  yield* writeText(path.join(project, ".env"), "fixture-environment-entry")
+  yield* Effect.promise(() => fs.symlink(other, path.join(project, "alias"), "junction"))
+  const code = yield* Effect.gen(function* () {
+    const session = yield* sessions.create({ title: "Active Code" })
+    yield* user(session.id, "Inspect this project")
+    return session
+  }).pipe(provideInstance(project))
+  yield* Effect.gen(function* () {
+    const empty = yield* sessions.create({})
+    const child = yield* sessions.create({ parentID: empty.id })
+    yield* user(child.id, "Child activity only")
+    const pending = yield* user(empty.id, "Not delivered")
+    yield* sessions.updateMessage({ ...pending, delivery: "queued" })
+    const receipt = yield* user(empty.id, "Background receipt")
+    const [part] = MessageV2.parts(receipt.id)
+    if (part?.type !== "text") throw new Error("Fixture did not save text")
+    yield* sessions.updatePart({ ...part, synthetic: true })
+  }).pipe(provideInstance(other))
+  yield* Effect.gen(function* () {
+    const { profile } = yield* (yield* Companion.Service).initialize()
+    yield* ensureDir(path.join(profile.directory, ".git"))
+    yield* writeConfig(profile.directory, {
+      ...providerCfg(llm.url),
+      permission: { external_directory: { [path.join(project, "always-ask", "*")]: "ask" } },
+    })
+    yield* writeText(path.join(project, "always-ask", "demo.txt"), "explicit rule")
+    yield* Effect.gen(function* () {
+      const binding = { mode: "chat" as const, companionID: profile.id, title: "Daily" }
+      const chat = yield* sessions.create(binding)
+      const permissions = yield* Permission.Service
+      const asked = yield* (yield* Bus.Service).subscribe(Permission.Event.Asked)
+      const cards: string[] = []
+      yield* Stream.runForEach(asked, event => Effect.gen(function* () {
+        cards.push(event.properties.permission)
+        yield* permissions.reply({ requestID: event.properties.id, reply: "once" })
+      })).pipe(Effect.forkScoped)
+      const run = Effect.fnUntraced(function* (sessionID: SessionID, tool: string, args: Record<string, unknown>, agent = "redmind") {
+        cards.length = 0
+        yield* llm.tool(tool, args)
+        yield* llm.text("Done.")
+        yield* prompt.prompt({ sessionID, agent, model: ref, parts: [{ type: "text", text: `Check ${tool}` }] })
+        return [...cards]
+      })
+      expect(yield* run(chat.id, "read", { filePath: file })).toEqual([])
+      expect(JSON.stringify((yield* llm.inputs).at(-1))).toContain("known-workspace-content")
+      expect(yield* run(chat.id, "grep", { pattern: "known-workspace", path: project })).toEqual([])
+      expect(yield* run(chat.id, "glob", { pattern: "src/*.txt", path: project })).toEqual([])
+      expect(wireToolResults((yield* llm.inputs).at(-1) ?? {}).at(-1)?.content).toContain("demo.txt")
+      expect(yield* run(chat.id, "read", { filePath: outside })).toEqual(["external_directory"])
+      expect(yield* run(chat.id, "read", { filePath: path.join(project, "alias", "demo.txt") })).toEqual(["external_directory"])
+      expect(yield* run(chat.id, "read", { filePath: path.join(project, "always-ask", "demo.txt") })).toEqual(["external_directory"])
+      expect(yield* run(chat.id, "grep", { path: project, pattern: "explicit rule" })).toEqual(["external_directory"])
+      expect(yield* run(chat.id, "glob", { path: project, pattern: "always-ask/*.txt" })).toEqual(["external_directory"])
+      expect(yield* run(chat.id, "read", { filePath: path.join(project, ".env") })).toContain("read")
+      expect(yield* run(chat.id, "grep", { pattern: "fixture-environment", path: project })).toContain("read")
+      expect(yield* run(chat.id, "write", { filePath: path.join(project, "created.txt"), content: "test" })).toContain("external_directory")
+      expect(yield* run(chat.id, "bash", { command: "echo test", workdir: project, description: "Check working directory" })).toContain("external_directory")
+      expect(yield* run(chat.id, "read", { filePath: outside }, "auto")).toEqual([])
+      const restricted = yield* sessions.create({
+        ...binding, permission: [{ permission: "external_directory", pattern: "*", action: "ask" }],
+      })
+      expect(yield* run(restricted.id, "read", { filePath: file })).toEqual(["external_directory"])
+      const denied = yield* sessions.create({
+        ...binding, permission: [{ permission: "external_directory", pattern: "*", action: "deny" }],
+      })
+      expect(yield* run(denied.id, "read", { filePath: file })).toEqual([])
+      expect(JSON.stringify((yield* llm.inputs).at(-1))).not.toContain("known-workspace-content")
+      const child = yield* sessions.create({ parentID: chat.id, title: "Child" })
+      expect(yield* run(child.id, "read", { filePath: file })).toEqual(["external_directory"])
+      const regular = yield* sessions.create({ title: "Code here" })
+      expect(yield* run(regular.id, "read", { filePath: file })).toEqual(["external_directory"])
+      yield* sessions.setArchived({ sessionID: code.id, time: Date.now() })
+      expect(yield* run(chat.id, "read", { filePath: file })).toEqual(["external_directory"])
+    }).pipe(provideInstance(profile.directory))
+  }).pipe(
+    Effect.provideService(Companion.directory, path.join(home, "companions")),
+    Effect.provideService(Soul.directory, path.join(home, "souls")),
+  )
 })
 
 it.live("a voice-only companion turn keeps its file receipt and sends audio through the selected Astra alias", function* () {

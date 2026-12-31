@@ -1,4 +1,6 @@
 import path from "path"
+import { realpath } from "node:fs/promises"
+import { Permission } from "@/permission"
 import { Effect } from "effect"
 import * as EffectLogger from "@redcode-ai/core/effect/logger"
 import { InstanceState } from "@/effect/instance-state"
@@ -55,6 +57,12 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
       ? AppFileSystem.normalizePathPattern(path.join(dir, "*"))
       : path.join(dir, "*").replaceAll("\\", "/")
 
+  // An alias or a missing path isn't evidence that the target belongs to
+  // the visited project. Fall back to the usual approval in either case.
+  if (!options?.write && ctx.workspaceRead && !Permission.secret.test(full) && ctx.workspaceRead(dir, glob)) {
+    const real = yield* Effect.tryPromise(() => realpath(full)).pipe(Effect.catch(() => Effect.void))
+    if (real && !path.relative(full, real)) return true
+  }
   yield* ctx.ask({
     permission: "external_directory",
     patterns: [glob],
@@ -69,3 +77,19 @@ export const assertExternalDirectoryEffect = Effect.fn("Tool.assertExternalDirec
 export async function assertExternalDirectory(ctx: Tool.Context, target?: string, options?: Options) {
   return Effect.runPromise(assertExternalDirectoryEffect(ctx, target, options).pipe(Effect.provide(EffectLogger.layer)))
 }
+
+// A workspace search may return hits from separately restricted folders.
+// Recheck each returned directory once, including sensitive content matches.
+export const checkWorkspaceHits = Effect.fnUntraced(function* (
+  ctx: Tool.Context, paths: string[], mode: "names" | "content",
+) {
+  const targets = new Map<string, string>()
+  for (const file of paths) {
+    const dir = path.dirname(file)
+    if (!targets.has(dir) || Permission.secret.test(file)) targets.set(dir, file)
+  }
+  for (const [dir, file] of targets) {
+    if (mode === "names") yield* assertExternalDirectoryEffect(ctx, dir, { kind: "directory" })
+    else yield* assertExternalDirectoryEffect(ctx, file)
+  }
+})

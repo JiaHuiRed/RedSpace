@@ -131,6 +131,12 @@ export class Service extends Context.Service<Service, Interface>()("@redcode/Age
 
 export const use = serviceUse(Service)
 
+// Permission.merge preserves rule identity. An explicit user/agent/session
+// "ask" must be distinguishable from this fallback, even with pattern "*".
+export const defaultExternalDirectory: Permission.Rule = {
+  permission: "external_directory", pattern: "*", action: "ask",
+}
+
 export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
@@ -157,15 +163,13 @@ export const layer = Layer.effect(
           ...Object.fromEntries(whitelistedDirs.map((dir) => [dir, "allow"])),
         } satisfies Record<string, "allow" | "ask" | "deny">
 
-        const defaults = Permission.fromConfig({
+        const defaults = Permission.merge(Permission.fromConfig({
           "*": "allow",
           destructive: "ask",
           run_code: "ask",
           doom_loop: "ask",
-          external_directory: {
-            "*": "ask",
-            ...Object.fromEntries(whitelistedDirs.map((dir) => [dir, "allow"])),
-          },
+        }), [defaultExternalDirectory], Permission.fromConfig({
+          external_directory: Object.fromEntries(whitelistedDirs.map((dir) => [dir, "allow"])),
           question: "deny",
           plan_enter: "deny",
           plan_exit: "deny",
@@ -178,7 +182,7 @@ export const layer = Layer.effect(
             "*.env.*": "ask",
             "*.env.example": "allow",
           },
-        })
+        }))
 
         const user = Permission.fromConfig(cfg.permission ?? {})
 

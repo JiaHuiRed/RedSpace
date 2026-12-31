@@ -191,7 +191,7 @@ interface State {
 
 // Match the paths the tool is actually about to write, not the text of a patch.
 // A move includes both paths and a multi-file patch needs only one decision.
-const secret = /(?:^|[\\/])(?:(?:\.env|credentials|id_rsa|id_ed25519)(?:\.|[\\/]|$)|[^\\/]+\.(?:pem|key|p12|pfx|p8)(?:\.|$))/i
+export const secret = /(?:^|[\\/])(?:(?:\.env|credentials|id_rsa|id_ed25519)(?:\.|[\\/]|$)|[^\\/]+\.(?:pem|key|p12|pfx|p8)(?:\.|$))/i
 const qualityConfig = /(?:^|[\\/])(?:\.(?:oxlint|eslint|prettier|stylelint|markdownlint)rc(?:\.(?:jsonc?|[cm]?js|ya?ml|toml))?|(?:eslint|prettier|stylelint)\.config\.(?:[cm]?[jt]s|json)|\.?ruff\.toml|biome\.jsonc?|\.biomerc|\.markdownlint(?:-cli2)?\.(?:jsonc?|ya?ml)|\.editorconfig)$/i
 
 export function evaluate(permission: string, pattern: string, ...rulesets: Ruleset[]): Rule {

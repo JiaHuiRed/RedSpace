@@ -1,6 +1,7 @@
 import { expired, RunOwner } from "./run-owner"
 import { createLiveWindow } from "./live-window"
 import { profileDirectory } from "@redcode-ai/core/profile"
+import { companionSelection, isCompanionAgent } from "@redcode-ai/core/util/companion-agent"
 import { Slug } from "@redcode-ai/core/util/slug"
 import { serviceUse } from "@/effect/service-use"
 import path from "path"
@@ -107,7 +108,8 @@ export function fromRow(row: SessionRow): Info {
     path: row.path ?? undefined,
     parentID: row.parent_id ?? undefined,
     title: row.title,
-    agent: row.agent ?? undefined,
+    agent: row.mode === "chat" && row.companion_id && !row.parent_id
+      ? companionSelection(row.agent ?? undefined) : row.agent ?? undefined,
     client: row.client ?? undefined,
     soul: row.soul ?? undefined,
     soulBodyHash: row.soul_body_hash ?? undefined,
@@ -736,7 +738,8 @@ export const layer: Layer.Layer<
         workspaceID: input.workspaceID,
         parentID: input.parentID,
         title: input.title ?? createDefaultTitle(!!input.parentID),
-        agent: input.agent,
+        agent: input.mode === "chat" && input.companionID && !input.parentID
+          ? companionSelection(input.agent) : input.agent,
         client: flags.client,
         soul: input.soul,
         soulBodyHash: input.soulBodyHash,
@@ -1148,6 +1151,8 @@ export const layer: Layer.Layer<
         return yield* new InvalidCompanion({ companionID, message: "A companion can only be bound to a Chat session" })
       if (mode === "chat" && !companionID)
         return yield* new InvalidCompanion({ message: "A Chat session requires a companion" })
+      if (mode === "chat" && !parent && input?.agent && input.agent !== "build" && !isCompanionAgent(input.agent))
+        return yield* new InvalidCompanion({ companionID, message: "Choose RedMind or Auto for a companion conversation" })
       const companion = mode === "chat" && !parent ? yield* resolveCompanion(companionID!) : undefined
       if (companion && path.relative(companion.directory, ctx.directory) !== "")
         return yield* new InvalidCompanion({ companionID, message: "Open Chat in the companion's personal workspace" })
@@ -1677,6 +1682,38 @@ function userMessagesCondition(db: TxOrDb, withUserMessages: boolean) {
       and(eq(MessageTable.session_id, SessionTable.id), sql`json_extract(${MessageTable.data}, '$.role') = 'user'`),
     )
   return withUserMessages ? exists(query) : notExists(query)
+}
+
+// Use the actual directory opened in Code, never the shared project ID,
+// parent of a checkout, or the global/non-Git volume root.
+export function usedCodeDirectory(target: string) {
+  const candidates: string[] = []
+  for (let dir = target; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (!path.relative(Global.Path.home, dir)) break
+    candidates.push(dir)
+    if (process.platform === "win32") candidates.push(dir.replaceAll("\\", "/"))
+  }
+  if (!candidates.length) return
+  return Database.use((db) => db.select({ directory: SessionTable.directory }).from(SessionTable)
+    .where(and(
+      inArray(SessionTable.directory, candidates),
+      eq(SessionTable.mode, "code"),
+      isNull(SessionTable.companion_id),
+      isNull(SessionTable.parent_id),
+      isNull(SessionTable.time_archived),
+      // A draft, background receipt or pending message alone isn't a visit.
+      exists(db.select({ id: MessageTable.id }).from(MessageTable)
+        .innerJoin(PartTable, eq(PartTable.message_id, MessageTable.id))
+        .where(and(
+          eq(MessageTable.session_id, SessionTable.id),
+          sql`json_extract(${MessageTable.data}, '$.role') = 'user'`,
+          sql`coalesce(json_extract(${MessageTable.data}, '$.delivery'), '') not in ('queued', 'pending_steer')`,
+          sql`json_extract(${PartTable.data}, '$.synthetic') is not 1`,
+          sql`json_extract(${PartTable.data}, '$.ignored') is not 1`,
+          sql`json_extract(${PartTable.data}, '$.type') in ('text', 'file')`,
+        ))),
+    ))
+    .orderBy(sql`length(${SessionTable.directory}) desc`).limit(1).get()?.directory)
 }
 
 function* listByProject(

@@ -7,7 +7,7 @@ import { Effect, Equal, Option, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "../file/ripgrep"
-import { assertExternalDirectoryEffect } from "./external-directory"
+import { assertExternalDirectoryEffect, checkWorkspaceHits } from "./external-directory"
 import { escapeTerm } from "./rci-context"
 import DESCRIPTION from "./grep.md" with { type: "text" }
 import * as Tool from "./tool"
@@ -150,7 +150,7 @@ function filePage(entries: [string, number][], count: boolean, incomplete: boole
     if (left < 0) break
     output.push(text)
   }
-  return { shown: output.length, output: output.join("\n"), paths: [], clipped: false }
+  return { shown: output.length, output: output.join("\n"), paths: entries.slice(0, output.length).map(([file]) => file), clipped: false }
 }
 
 export const GrepTool = Tool.define(
@@ -197,7 +197,7 @@ export const GrepTool = Tool.define(
           const requested = AppFileSystem.resolveFrom(ins.directory, params.path ?? ".")
           yield* reference.ensure(requested)
           const requestedInfo = yield* fs.stat(requested).pipe(Effect.catch(() => Effect.succeed(undefined)))
-          yield* assertExternalDirectoryEffect(ctx, requested, {
+          const workspaceRead = yield* assertExternalDirectoryEffect(ctx, requested, {
             bypass: yield* reference.contains(requested),
             kind: requestedInfo?.type === "Directory" ? "directory" : "file",
           })
@@ -328,7 +328,8 @@ export const GrepTool = Tool.define(
             const order = stable || rescan ? "s" : matches[0]?.priority ? "d" : "n"
             if (next < size) nextCursor = `${next}.${order}.${fingerprint}`
           }
-          if (radius && page.paths.length && !omitted) yield* askRead(page.paths)
+          if (workspaceRead && directory) yield* checkWorkspaceHits(ctx, page.paths, "content")
+          if ((radius || workspaceRead) && page.paths.length && !omitted) yield* askRead(page.paths)
           const found = `${total}${incomplete ? "+" : ""}`
           const fileCount = `${counts.size}${incomplete ? "+" : ""}`
           const output = [

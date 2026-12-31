@@ -264,7 +264,7 @@ async function mount(
   props: Partial<
     Pick<
       SessionReaderProps,
-      "agent" | "model" | "variant" | "mode" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession" | "session" | "soul"
+      "agent" | "model" | "variant" | "mode" | "compact" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession" | "session" | "soul"
     >
   > = {},
   clipboard?: IslandClipboard,
@@ -1671,6 +1671,55 @@ test("an empty ready session focuses the draft only when the page has no focus",
   }
 })
 
+for (const [mode, agent, expected] of [
+  ["chat", "plan", "redmind"],
+  ["chat", "custom", "redmind"],
+  ["chat", "auto", "auto"],
+  ["code", "custom", "custom"],
+] as const) {
+  test(`${mode} restores ${agent} as ${expected} for both the picker and prompt`, async () => {
+    resetReaderStorage()
+    const { client, prompts } = sendClient({ lookup: () => storedUser(prompts[0]!) })
+    const view = await mount(fakeFeed({ rows }), client, { mode, agent })
+    try {
+      expect(view.root.querySelector('[data-action="choose-agent"]')?.textContent?.toLowerCase()).toContain(expected)
+      typeDraft(view.root, "send with restored role")
+      sendButton(view.root).click()
+      await waitFor(() => prompts.length === 1, "sent")
+      expect(prompts[0]!.agent).toBe(expected)
+    } finally {
+      view.dispose()
+    }
+  })
+}
+
+test("compact daily Chat navigates only RedMind and Auto and sends the chosen role", async () => {
+  resetReaderStorage()
+  const { client, prompts } = sendClient({ lookup: () => storedUser(prompts[0]!) })
+  Object.assign(client, { app: { agents: async () => ({
+    data: ["redmind", "plan", "custom", "auto"].map((name) => ({ name, mode: "primary" })),
+  }) } })
+  const view = await mount(fakeFeed({ rows }), client, { mode: "chat", compact: true, agent: "plan" })
+  try {
+    const details = view.root.querySelector<HTMLDetailsElement>(".gui-v2-agent-picker")!
+    details.open = true
+    details.dispatchEvent(new Event("toggle"))
+    await waitFor(() => !!details.querySelector("[data-agent-id]"), "chat agent options")
+    const choices = [...details.querySelectorAll<HTMLButtonElement>("[data-agent-id]")]
+    expect(choices.map((item) => item.dataset.agentId)).toEqual(["redmind", "auto"])
+    expect(choices[0]!.getAttribute("aria-pressed")).toBe("true")
+    choices[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }))
+    expect(document.activeElement).toBe(choices[1]!)
+    choices[1]!.click()
+    typeDraft(view.root, "send with Auto")
+    sendButton(view.root).click()
+    await waitFor(() => prompts.length === 1, "sent")
+    expect(prompts[0]!.agent).toBe("auto")
+  } finally {
+    view.dispose()
+  }
+})
+
 test("an explicit model pick overrides the session model and drops its variant", async () => {
   resetReaderStorage()
   const stored = new Map<string, PromptPayload>()
@@ -1687,7 +1736,7 @@ test("an explicit model pick overrides the session model and drops its variant",
     }),
   })
   const view = await mount(fakeFeed({ rows }), client, {
-    agent: "plan", model: { providerID: "session-prov", modelID: "session-model" }, variant: "high",
+    mode: "code", agent: "plan", model: { providerID: "session-prov", modelID: "session-model" }, variant: "high",
   })
   try {
     await chooseSessionModel(view.root, "prov", "m1")
@@ -2903,6 +2952,7 @@ for (const variant of [undefined, "retired", "high", "default"]) {
 
 test("a Chat draft creates with the companion and never passes a Soul", async () => {
   resetDraftBucket(draftCompanion, "chat")
+  writeDraftIdentity(draftBucket(draftCompanion, "chat"), { agent: "plan" })
   const stored = new Map<string, PromptPayload>()
   const draft = makeDraftClient({
     prompt: (payload) => {
@@ -2919,7 +2969,8 @@ test("a Chat draft creates with the companion and never passes a Soul", async ()
     sendButton(view.root).click()
     await waitFor(() => view.created.length === 1, "chat draft created")
     expect(draft.creates).toHaveLength(1)
-    expect(draft.creates[0]).toMatchObject({ directory: draftDirectory, mode: "chat", companionID: draftCompanion })
+    expect(draft.creates[0]).toMatchObject({ directory: draftDirectory, mode: "chat", companionID: draftCompanion, agent: "redmind" })
+    expect(draft.prompts[0]!.agent).toBe("redmind")
     expect(draft.creates[0]!.soul).toBeUndefined()
     expect(view.created[0]!.mode).toBe("chat")
   } finally {

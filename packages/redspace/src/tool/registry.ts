@@ -154,7 +154,11 @@ function memoryTools(sessionID: SessionID | undefined) {
   )
   const chat = session?.mode === "chat" && !!session.companionID && !session.parentID
   const partner = session?.mode === "code" && !session.parentID && !!PromptCaches.souls.get(sessionID)?.partner?.file
-  return (id: string) => id === "partner_history" ? partner : !COMPANION_TOOLS.has(id) || chat
+  return (id: string) => {
+    if (id === "partner_history") return partner
+    if (id === PlanExitTool.id) return !chat
+    return !COMPANION_TOOLS.has(id) || chat
+  }
 }
 
 function boundedPluginMetadata(metadata: Record<string, unknown>, id: string) {

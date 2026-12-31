@@ -7,8 +7,7 @@ import { SessionID, MessageID, PartID } from "../schema"
 import { ProviderID, ModelID } from "../../provider/schema"
 import { MessageV2 } from "../message-v2"
 import * as Session from "../session"
-import { Agent } from "../../agent/agent"
-import { Bus } from "../../bus"
+import type { Agent } from "../../agent/agent"
 import { Plugin } from "../../plugin"
 import { SessionRevert } from "../revert"
 import { Config } from "@/config/config"
@@ -17,21 +16,19 @@ import { ShellID } from "@/tool/shell/id"
 import { ShellOutput } from "@/tool/shell/output"
 import type { Truncate } from "@/tool/truncate"
 import { InstanceState } from "@/effect/instance-state"
-import { NamedError } from "@redcode-ai/core/util/error"
 import type { ShellInput } from "../prompt"
 
 export function makeShell(deps: {
   truncate: Truncate.Interface
   sessions: Context.Service.Shape<typeof Session.Service>
   revert: Context.Service.Shape<typeof SessionRevert.Service>
-  agents: Context.Service.Shape<typeof Agent.Service>
-  bus: Context.Service.Shape<typeof Bus.Service>
+  turnAgent: (session: Session.Info, requested: string) => Effect.Effect<Agent.Info>
   config: Context.Service.Shape<typeof Config.Service>
   plugin: Context.Service.Shape<typeof Plugin.Service>
   spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]
   currentModel: (sessionID: SessionID) => Effect.Effect<{ providerID: ProviderID; modelID: ModelID; variant?: string }>
 }) {
-  const { sessions, revert, agents, bus, config, plugin, spawner, currentModel } = deps
+  const { sessions, revert, turnAgent, config, plugin, spawner, currentModel } = deps
 
   const shellImpl = Effect.fn("SessionPrompt.shellImpl")(function* (input: ShellInput, ready?: Latch.Latch) {
     return yield* Effect.uninterruptibleMask((restore) =>
@@ -40,16 +37,9 @@ export function makeShell(deps: {
         const { msg, part, cwd } = yield* Effect.gen(function* () {
           const ctx = yield* InstanceState.context
           const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+          const agent = yield* turnAgent(session, input.agent)
           if (session.revert) {
             yield* revert.cleanup(session)
-          }
-          const agent = yield* agents.get(input.agent)
-          if (!agent) {
-            const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
-            const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-            const error = new NamedError.Unknown({ message: `Agent not found: "${input.agent}".${hint}` })
-            yield* bus.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-            throw error
           }
           const model = input.model ?? agent.model ?? (yield* currentModel(input.sessionID))
           const userMsg: MessageV2.User = {

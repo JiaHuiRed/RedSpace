@@ -1,4 +1,5 @@
 import { isImeKey } from "@redcode-ai/ui/hooks"
+import { isCompanionAgent } from "@redcode-ai/core/util/companion-agent"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Capsule } from "@redcode-ai/ui/capsule"
 import { Icon } from "@redcode-ai/ui/icon"
@@ -524,6 +525,7 @@ export function SessionModelPicker(props: {
 export function SessionAgentPicker(props: {
   client: OpencodeClient
   directory: string
+  mode?: "code" | "chat"
   agent?: string
   onSelect: (agent: string | undefined) => void
 }) {
@@ -541,9 +543,9 @@ export function SessionAgentPicker(props: {
   })
   createEffect(() => { if (state.status === "ready") picker.focusWhenReady() })
   const currentAgent = () => props.agent || "redmind"
+  const label = (agent: string) => agent === "redmind" ? "RedMind" : props.mode === "chat" && agent === "auto" ? "Auto" : agent
   const name = () =>
-    state.agents.find((row) => row.name === currentAgent())?.displayName ||
-    (currentAgent() === "redmind" ? "RedMind" : currentAgent())
+    state.agents.find((row) => row.name === currentAgent())?.displayName || label(currentAgent())
   const choose = (agent: string) => {
     props.onSelect(agent)
     picker.close(true)
@@ -561,6 +563,7 @@ export function SessionAgentPicker(props: {
           status: "ready",
           agents: data
             .filter((a) => !a.hidden && a.mode !== "subagent")
+            .filter((a) => props.mode !== "chat" || isCompanionAgent(a.name))
             .map(({ name, displayName }) => ({ name, displayName })),
         })
     } catch {
@@ -599,7 +602,7 @@ export function SessionAgentPicker(props: {
                      aria-pressed={currentAgent() === a.name}
                     onClick={() => choose(a.name)}
                   >
-                    {a.displayName || a.name}
+                    {a.displayName || label(a.name)}
                      <Show when={currentAgent() === a.name}>
                       <Icon name="check" />
                     </Show>

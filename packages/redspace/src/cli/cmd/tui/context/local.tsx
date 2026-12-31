@@ -2,14 +2,15 @@ import { createStore } from "solid-js/store"
 import { createSimpleContext } from "./helper"
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js"
 import { useRenderer } from "@opentui/solid"
-import type { CompanionInfo } from "@redcode-ai/sdk/v2"
+import type { Agent, CompanionInfo, Session } from "@redcode-ai/sdk/v2"
 import { useSync } from "@tui/context/sync"
 import { useTheme } from "@tui/context/theme"
-import { useRoute } from "@tui/context/route"
+import { useRoute, type Route } from "@tui/context/route"
 import { useEvent } from "@tui/context/event"
 import { uniqueBy } from "remeda"
 import path from "path"
 import { Global } from "@redcode-ai/core/global"
+import { companionSelection, isCompanionAgent } from "@redcode-ai/core/util/companion-agent"
 import { iife } from "@/util/iife"
 import { useToast } from "../ui/toast"
 import { useArgs } from "./args"
@@ -25,6 +26,51 @@ export function parseModel(model: string) {
   return {
     providerID: providerID,
     modelID: rest.join("/"),
+  }
+}
+
+export function primaryAgents<T extends Pick<Agent, "name" | "mode" | "hidden">>(
+  source: () => T[],
+  route: Route,
+  session: (id: string) => Pick<Session, "mode" | "parentID" | "companionID"> | undefined,
+  missing: (name: string) => void,
+) {
+  const chat = createMemo(() => {
+    if (route.type === "home") return !!route.companionID
+    if (route.type !== "session") return false
+    const info = session(route.sessionID)
+    return info?.mode === "chat" && !!info.companionID && !info.parentID
+  })
+  const primary = createMemo(() => source().filter((x) => x.mode !== "subagent" && !x.hidden))
+  const list = createMemo(() =>
+    chat() ? primary().filter((x) => isCompanionAgent(x.name)) : primary(),
+  )
+  const [selected, select] = createStore<{ code?: string; chat?: string }>({})
+  function isPrimary(name: string) {
+    return (chat() && name === "plan") || primary().some((x) => x.name === name)
+  }
+  function current() {
+    if (!chat()) return list().find((x) => x.name === selected.code) ?? list()[0]
+    // 不用过滤后列表的第一项兜底：默认 Plan 或旧会话的 Plan 不能被动升级到 Auto。
+    const name = companionSelection(selected.chat)
+    return (name === "auto" && list().find((x) => x.name === "auto")) || list().find((x) => x.name === "redmind")
+  }
+  function set(name: string) {
+    if (!isPrimary(name)) return missing(name)
+    select(chat() ? "chat" : "code", name)
+  }
+  return {
+    list,
+    current,
+    set,
+    isPrimary,
+    move(direction: 1 | -1) {
+      const agents = list()
+      if (!agents.length) return
+      const value = current()
+      const index = value ? agents.indexOf(value) : -1
+      set(agents[(index + direction + agents.length) % agents.length].name)
+    },
   }
 }
 
@@ -54,11 +100,13 @@ export const {
     }
 
     const agent = iife(() => {
-      const agents = createMemo(() => sync.data.agent.filter((x) => x.mode !== "subagent" && !x.hidden))
+      const selection = primaryAgents(
+        () => sync.data.agent,
+        useRoute().data,
+        sync.session.get,
+        (name) => toast.show({ variant: "warning", message: `Agent not found: ${name}`, duration: 3000 }),
+      )
       const visibleAgents = createMemo(() => sync.data.agent.filter((x) => !x.hidden))
-      const [agentStore, setAgentStore] = createStore({
-        current: undefined as string | undefined,
-      })
       const { theme } = useTheme()
       const colors = createMemo(() => [
         theme.secondary,
@@ -70,32 +118,7 @@ export const {
         theme.info,
       ])
       return {
-        list() {
-          return agents()
-        },
-        current() {
-          return agents().find((x) => x.name === agentStore.current) ?? agents().at(0)
-        },
-        set(name: string) {
-          if (!agents().some((x) => x.name === name))
-            return toast.show({
-              variant: "warning",
-              message: `Agent not found: ${name}`,
-              duration: 3000,
-            })
-          setAgentStore("current", name)
-        },
-        move(direction: 1 | -1) {
-          batch(() => {
-            const current = this.current()
-            if (!current) return
-            let next = agents().findIndex((x) => x.name === current.name) + direction
-            if (next < 0) next = agents().length - 1
-            if (next >= agents().length) next = 0
-            const value = agents()[next]
-            setAgentStore("current", value.name)
-          })
-        },
+        ...selection,
         // 260828 cc agent 的展示名只有 displayName 是权威的：redmind 的 displayName 是
         // "RedMind"，而 titlecase("redmind") 会得到 "Redmind"。输入框走的是
         // `displayName ?? titlecase(name)`，消息头与会话记录导出却直接 titlecase，

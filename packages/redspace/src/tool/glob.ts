@@ -5,7 +5,7 @@ import fuzzysort from "fuzzysort"
 import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "../file/ripgrep"
-import { assertExternalDirectoryEffect } from "./external-directory"
+import { assertExternalDirectoryEffect, checkWorkspaceHits } from "./external-directory"
 import DESCRIPTION from "./glob.md" with { type: "text" }
 import * as Tool from "./tool"
 import { Reference } from "@/reference/reference"
@@ -64,11 +64,13 @@ export const GlobTool = Tool.define(
           // Do not let fuzzy scans through an in-scope directory alias reach an unauthorized target.
           const physical = params.fuzzy || params.inventory ? yield* fs.realPath(search) : search
           const targets = process.platform !== "win32" && physical !== search ? [search, physical] : [physical]
+          let workspaceRead = false
           for (const target of targets) {
-            yield* assertExternalDirectoryEffect(ctx, target, {
+            const granted = yield* assertExternalDirectoryEffect(ctx, target, {
               bypass: yield* reference.contains(target),
               kind: "directory",
             })
+            if (granted) workspaceRead = true
           }
 
           let partial = false
@@ -128,6 +130,7 @@ export const GlobTool = Tool.define(
               if ((pathBytes -= Buffer.byteLength(full) + 1) < 0) break
               output.push(full)
             }
+            if (workspaceRead) yield* checkWorkspaceHits(ctx, output, "names")
             const count = output.length
             const truncated = partial || scanLimited || ranked.length > count
             if (!count) output.push(truncated ? "No files to show." : "No files found. Try a different filename query.")
@@ -166,6 +169,7 @@ export const GlobTool = Tool.define(
           if (scanLimited) files.length = 100
           files.sort((a, b) => b.mtime - a.mtime)
           if (displayLimited) files.length = limit
+          if (workspaceRead) yield* checkWorkspaceHits(ctx, files.map((file) => file.path), "names")
 
           const truncated = partial || displayLimited
           const notes = []

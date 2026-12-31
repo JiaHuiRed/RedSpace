@@ -10,6 +10,8 @@ import { recordMcpCall } from "./flight-mcp"
 import * as Recovery from "./recovery"
 import { pauseToolTiming, ToolBatch } from "./tool-batch"
 import { isCompanionChat } from "./companion"
+import { Companion } from "@/companion/companion"
+import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { ToolDiscovery } from "./tool-discovery"
 import * as WebQaPreview from "./webqa-preview"
 import { Agent } from "@/agent/agent"
@@ -185,6 +187,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   const lastUser = input.messages.findLast((message) => message.info.role === "user")?.info
   const explicit = lastUser?.role === "user" ? lastUser.tools : undefined
   const rules = Permission.merge(input.agent.permission, input.session.permission ?? [])
+  const homes = isCompanionChat(input.session) && input.agent.name === "redmind" ? yield* Companion.directory : undefined
   const catalog = new McpCatalog(
     (id) =>
       explicit?.[id] !== false &&
@@ -421,6 +424,22 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
             )
           }
           const ctx = context(item.id, args, options, preview?.oldString)
+          if (homes && !preview && !options.context?.programmatic &&
+              "builtinExecution" in item && item.builtinExecution?.kind === "read" &&
+              (item.id === "read" || item.id === "grep" || item.id === "glob")) {
+            // A grep page checks the directories of its hits too. Reuse the
+            // visit only for this call; an archive must affect the next call.
+            let visited: string | undefined
+            ctx.workspaceRead = (directory, pattern) => {
+              if (Permission.evaluate("external_directory", pattern, rules) !== Agent.defaultExternalDirectory ||
+                  AppFileSystem.overlaps(homes, directory)) return false
+              if (visited && AppFileSystem.contains(visited, directory)) return true
+              const workspace = Session.usedCodeDirectory(directory)
+              if (!workspace || Permission.evaluate("session_query", workspace, rules).action !== "allow") return false
+              visited = directory
+              return true
+            }
+          }
           const blocked = yield* checkToolUse(item.id, args, ctx)
           if (blocked) return blocked
           options.abortSignal?.throwIfAborted()

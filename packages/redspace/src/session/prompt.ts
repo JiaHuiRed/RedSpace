@@ -113,6 +113,7 @@ import { recordDreamActivity } from "@/companion/dream-state"
 import { Commitment } from "@/companion/commitment"
 import { companionContinuity, companionWorkspace, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-continuity"
 import { companionAgent, isCompanionChat } from "./companion"
+import { companionSelection, isCompanionAgent } from "@redcode-ai/core/util/companion-agent"
 import { makeShell } from "./prompt/shell"
 import { Shell } from "@/shell/shell"
 import { ShellPrompt } from "@/tool/shell/prompt"
@@ -406,14 +407,18 @@ export const layer = Layer.effect(
     // `throw yield* agentNotFound({ … })`。
     const agentNotFound = Effect.fn("SessionPrompt.agentNotFound")(function* (input: {
       sessionID: SessionID
+      companion?: boolean
       // 260820 cc 收 `string | undefined` 是为了与原样等价，不是疏忽：createUserMessage 与
       // command 那两处传的是可选的 input.agent，模板插值出来就是字面量 "undefined"
       // （`Agent not found: "undefined"`）。这次只做去重，不顺手改文案——改了就不是等价变换。
       name: string | undefined
     }) {
-      const available = (yield* agents.list()).filter((a) => !a.hidden).map((a) => a.name)
+      const available = (yield* agents.list())
+        .filter((a) => !a.hidden && (!input.companion || (a.mode !== "subagent" && isCompanionAgent(a.name))))
+        .map((a) => a.name)
       const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-      const error = new NamedError.Unknown({ message: `Agent not found: "${input.name}".${hint}` })
+      const reason = input.companion ? "Agent unavailable in companion chat" : "Agent not found"
+      const error = new NamedError.Unknown({ message: `${reason}: "${input.name}".${hint}` })
       yield* bus.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
       return error
     })
@@ -923,26 +928,29 @@ export const layer = Layer.effect(
     // 260630 Red P1-b: getModel + currentModel moved to prompt/shared.ts
     const { getModel, currentModel } = makeShared({ provider, bus, sessions })
 
-    // 260630 Red P1-b: shellImpl moved to prompt/shell.ts
+    // A saved selection may fall back to RedMind. An explicit request or a queued
+    // turn must never silently gain write access because Plan was retired.
+    const turnAgent = Effect.fnUntraced(function* (session: Session.Info, requested?: string) {
+      const companion = isCompanionChat(session)
+      const name = companion ? requested || companionSelection(session.agent) : requested
+      const agent = name ? yield* agents.get(name) : yield* agents.defaultInfo()
+      if (!agent || (companion && (!isCompanionAgent(agent.name) || agent.hidden || agent.mode === "subagent")))
+        throw yield* agentNotFound({ sessionID: session.id, name, companion })
+      return agent
+    })
+
     const { shellImpl } = makeShell({
       truncate,
       sessions,
       revert,
-      agents,
-      bus,
+      turnAgent,
       config,
       plugin,
       spawner,
       currentModel,
     })
 
-    const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (input: PromptInput) {
-      const agentName = input.agent
-      const ag = agentName ? yield* agents.get(agentName) : yield* agents.defaultInfo()
-      if (!ag) {
-        throw yield* agentNotFound({ sessionID: input.sessionID, name: agentName })
-      }
-
+    const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (input: PromptInput, ag: Agent.Info) {
       const current = Database.use((db) =>
         db
           .select({ agent: SessionTable.agent, model: SessionTable.model })
@@ -1579,8 +1587,9 @@ export const layer = Layer.effect(
       "SessionPrompt.prompt",
     )(function* (input: PromptInput) {
       const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+      const agent = yield* turnAgent(session, input.agent)
       yield* revert.cleanup(session)
-      const message = yield* createUserMessage(input)
+      const message = yield* createUserMessage(input, agent)
       const pending = activeInputs.get(input.sessionID)
       if (pending && message.info.delivery === "pending_steer") pending.revision++
       yield* sessions.touch(input.sessionID)
@@ -1995,11 +2004,8 @@ export const layer = Layer.effect(
         // 响：与 createUserMessage / 命令入口同一份 agentNotFound（发布 Session.Event.Error，
         // 带可用 agent 清单），消息保持 queued 等用户修正后显式重跑——与「preparation
         // failure releases a queued reservation」锁定的恢复舞步一致。
-        const agentInfo = yield* agents.get(lastUser.agent)
-        if (!agentInfo) {
-          throw yield* agentNotFound({ sessionID, name: lastUser.agent })
-        }
         const sessionInfo = yield* sessions.get(sessionID).pipe(Effect.orDie)
+        const agentInfo = yield* turnAgent(sessionInfo, lastUser.agent)
         if (
           step === 1 &&
           !sessionInfo.parentID &&
@@ -2108,9 +2114,6 @@ export const layer = Layer.effect(
           continue
         }
 
-        if (!stepSettings.agent) {
-          throw yield* agentNotFound({ sessionID, name: stepSettings.user.agent })
-        }
         const agent = companionAgent(stepSettings.agent, stepSettings.session)
         const personalChat = isCompanionChat(stepSettings.session)
         const chatMode = stepSettings.session.mode === "chat"
@@ -2223,7 +2226,7 @@ export const layer = Layer.effect(
               ?.parts.flatMap((part) => (part.type === "text" && !part.synthetic && !part.ignored ? [part.text] : []))
               .join("\n")
           : undefined
-        msgs = yield* SessionReminders.apply({ messages: msgs, agent, session: stepSettings.session }).pipe(
+        if (!personalChat) msgs = yield* SessionReminders.apply({ messages: msgs, agent, session: stepSettings.session }).pipe(
           Effect.provideService(RuntimeFlags.Service, flags),
           Effect.provideService(AppFileSystem.Service, fsys),
           Effect.provideService(Session.Service, sessions),
@@ -3492,8 +3495,10 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
     const summarize = Effect.fn("SessionPrompt.summarize")(function* (input: SummarizeInput) {
       const { sessionID, model, auto } = input
       const prepare = Effect.gen(function* () {
-        yield* revert.cleanup(yield* sessions.get(sessionID))
-        const agent = (yield* MessageV2.lastUserAgent(sessionID)) ?? (yield* agents.defaultAgent())
+        const session = yield* sessions.get(sessionID)
+        yield* revert.cleanup(session)
+        const agent = isCompanionChat(session) ? companionSelection(session.agent)
+          : (yield* MessageV2.lastUserAgent(sessionID)) ?? (yield* agents.defaultAgent())
         return { sessionID, model, agent, auto }
       })
 
@@ -3557,7 +3562,9 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
         yield* bus.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
         throw error
       }
-      const agentName = cmd.agent ?? input.agent
+      const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
+      const primary = isCompanionChat(session) ? (yield* turnAgent(session, input.agent)).name : input.agent
+      const agentName = cmd.agent ?? primary
 
       // 261105 Red shell 块先改写再替换参数：解析期不再执行 shell（原实现绕过权限层且 UI
       // 不可见），块转交模型的 Bash 工具调用，由权限层决定放行/询问/拒绝。改写在前，用户
@@ -3624,7 +3631,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           ]
         : [...templateParts, ...(input.parts ?? [])]
 
-      const userAgent = isSubtask ? (input.agent ?? (yield* agents.defaultInfo()).name) : agent.name
+      const userAgent = isSubtask ? (primary ?? (yield* agents.defaultInfo()).name) : agent.name
       const userModel = isSubtask
         ? input.model
           ? Provider.parseModel(input.model)
