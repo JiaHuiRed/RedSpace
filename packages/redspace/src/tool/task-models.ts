@@ -11,6 +11,10 @@ export function modelTiers(config: TaskModelConfig | undefined, agent: string) {
   return pair === "inherit" ? undefined : pair
 }
 
+export function tierLabel(pair: NonNullable<ReturnType<typeof modelTiers>>) {
+  return `model_tier: light=${pair.light} (default), strong=${pair.strong}.`
+}
+
 export function selectTaskModel(pair: Exclude<TaskModelConfig["explore"], "inherit" | undefined>, tier: ModelTier = "light") {
   const select = (tier: ModelTier) => ({ model: Provider.parseModel(pair[tier]), variant: pair[`${tier}_variant`], tier })
   const selected = select(tier)

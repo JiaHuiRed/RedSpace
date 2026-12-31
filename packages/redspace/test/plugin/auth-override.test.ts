@@ -18,6 +18,7 @@ const it = testEffect(Layer.mergeAll(CrossSpawnSpawner.defaultLayer, AppFileSyst
 
 function layer(directory: string, plugins: string[]) {
   return ProviderAuth.layer.pipe(
+    Layer.provide(TestConfig.layer()),
     Layer.provide(Auth.defaultLayer),
     Layer.provide(
       Plugin.layer.pipe(
@@ -72,7 +73,7 @@ describe("plugin.auth-override", () => {
         },
       }]),
     })
-    const layer = ProviderAuth.layer.pipe(Layer.provide(Layer.succeed(Plugin.Service, hooks)))
+    const layer = ProviderAuth.layer.pipe(Layer.provide(Layer.succeed(Plugin.Service, hooks)), Layer.provide(TestConfig.layer()))
     yield* Effect.gen(function* () {
       const auth = yield* Auth.Service
       const service = yield* ProviderAuth.Service

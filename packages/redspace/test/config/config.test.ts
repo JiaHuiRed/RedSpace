@@ -189,7 +189,7 @@ const withConfigTree = <A, E, R>(
 ) =>
   Effect.gen(function* () {
     const root = yield* tmpdirScoped()
-    const global = yield* tmpdirScoped()
+    const global = path.join(yield* tmpdirScoped(), ".redcode")
     const directory = path.join(root, "project")
     yield* Effect.all(
       [
@@ -989,6 +989,17 @@ it.effect("merges plugin arrays from global and local configs", () =>
       expect(
         plugins.filter((p) => p.includes("global-plugin") || p.includes("local-plugin")).length,
       ).toBeGreaterThanOrEqual(3)
+    }),
+  ),
+)
+
+it.effect("global edits refresh inherited keys and keep project overrides", () =>
+  withConfigTree(
+    { global: { default_agent: "auto" }, project: { default_agent: "plan" } },
+    Effect.gen(function* () {
+      expect((yield* Config.use.get()).default_agent).toBe("plan")
+      yield* Config.use.updateGlobal({ default_agent: "redmind", busy_enter: "queue" })
+      expect(yield* Config.use.get()).toMatchObject({ default_agent: "plan", busy_enter: "queue" })
     }),
   ),
 )

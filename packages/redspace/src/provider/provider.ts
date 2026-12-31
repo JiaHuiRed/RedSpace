@@ -1752,6 +1752,8 @@ export const layer = Layer.effect(
       }),
     )
 
+    yield* Config.refreshOn(config, ["provider", "enabled_providers", "disabled_providers", "plugin"], state)
+
     // A cached SDK can close over a key. Retire the whole directory catalog
     // lazily after a login change, even if it happened during initialization.
     // Invalidate by identity so concurrent readers share the replacement.

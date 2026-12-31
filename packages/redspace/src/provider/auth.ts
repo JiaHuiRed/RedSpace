@@ -2,6 +2,7 @@ import type { AuthOAuthResult, Hooks } from "@redcode-ai/plugin"
 import { serviceUse } from "@/effect/service-use"
 import { Auth } from "@/auth"
 import { authRevision } from "@/auth/revision"
+import { Config } from "@/config/config"
 import { InstanceState } from "@/effect/instance-state"
 import { optionalOmitUndefined } from "@redcode-ai/core/schema"
 import { Plugin } from "../plugin"
@@ -113,9 +114,10 @@ export class Service extends Context.Service<Service, Interface>()("@redcode/Pro
 
 export const use = serviceUse(Service)
 
-export const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service> = Layer.effect(
+export const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service | Config.Service> = Layer.effect(
   Service,
   Effect.gen(function* () {
+    const config = yield* Config.Service
     const auth = yield* Auth.Service
     const plugin = yield* Plugin.Service
     const state = yield* InstanceState.make<State>(
@@ -135,6 +137,8 @@ export const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service> =
         }
       }),
     )
+
+    yield* Config.refreshOn(config, ["plugin"], state)
 
     const decode = Schema.decodeUnknownSync(Methods)
     const methods = Effect.fn("ProviderAuth.methods")(function* () {
@@ -242,7 +246,7 @@ export const layer: Layer.Layer<Service, never, Auth.Service | Plugin.Service> =
 )
 
 export const defaultLayer = Layer.suspend(() =>
-  layer.pipe(Layer.provide(Auth.defaultLayer), Layer.provide(Plugin.defaultLayer)),
+  layer.pipe(Layer.provide(Auth.defaultLayer), Layer.provide(Plugin.defaultLayer), Layer.provide(Config.defaultLayer)),
 )
 
 export * as ProviderAuth from "./auth"

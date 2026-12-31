@@ -459,6 +459,8 @@ export const layer = Layer.effect(
       }),
     )
 
+    yield* Config.refreshOn(config, ["agent", "mode", "permission", "tools", "skills", "plugin"], state)
+
     return Service.of({
       get: Effect.fn("Agent.get")(function* (agent: string) {
         return yield* InstanceState.useEffect(state, (s) => s.get(agent))

@@ -112,6 +112,9 @@ import { Commitment } from "@/companion/commitment"
 import { companionContinuity, companionWorkspace, MAX_PERSONAL_CONTEXT_BYTES } from "./companion-continuity"
 import { companionAgent, isCompanionChat } from "./companion"
 import { makeShell } from "./prompt/shell"
+import { Shell } from "@/shell/shell"
+import { ShellPrompt } from "@/tool/shell/prompt"
+import { modelTiers, tierLabel } from "@/tool/task-models"
 import { SessionReminders } from "./reminders"
 import { projectNotice } from "./webqa-preview"
 import { ToolDiscovery } from "./tool-discovery"
@@ -226,6 +229,36 @@ export interface Interface {
 }
 
 export class Service extends Context.Service<Service, Interface>()("@redcode/SessionPrompt") {}
+
+// Keep the pinned declarations byte-stable. Only differences relevant to the next call
+// belong at the request tail, including after restoring a pin from disk.
+function toolSettingsNotice(
+  cfg: Config.Info,
+  tools: Record<string, AITool>,
+  pinned: (name: string) => string | undefined,
+) {
+  const changes: string[] = []
+  const task = tools.task?.description
+  const prior = pinned("task")
+  if (typeof task === "string" && prior && task !== prior) {
+    for (const role of ["explore", "execute"] as const) {
+      const entry = (text: string) => text.split(`\n- ${role}:`)[1]?.split("\n- ")[0]
+      const current = entry(task)
+      const old = entry(prior)
+      if (!current || current === old) continue
+      const pair = modelTiers(cfg.subagent_models, role)
+      if (pair && current.includes(tierLabel(pair))) changes.push(`${role} ${tierLabel(pair)}`)
+      else if (!pair && old?.includes("model_tier:")) changes.push(`${role}: omit model_tier.`)
+    }
+  }
+  const bash = tools.bash?.description
+  const previous = pinned("bash")
+  if (typeof bash === "string" && previous && bash !== previous) {
+    const { name } = Shell.agentDefault(cfg)
+    if (!previous.includes(`(Shell: ${name})`)) changes.push(`Default shell: ${name}. ${ShellPrompt.execution(name)}`)
+  }
+  return changes.length ? "[System notice] Updated tool settings for new calls. " + changes.join(" ") : undefined
+}
 
 export const layer = Layer.effect(
   Service,
@@ -2308,6 +2341,9 @@ export const layer = Layer.effect(
           // The skill description follows the permission-scoped catalog above.
           // Fix: pin descriptions + schemas from the first step, overlay on subsequent steps.
           // 261017 Red StructuredOutput 除外——它的 schema 跟随本轮 format（见 overlayToolDefs）。
+          const settingsNotice = toolSettingsNotice(
+            nativeConfig, sortedTools, (name) => cachedTools?.defs.get(name)?.description ?? coldPin?.tools[name]?.description,
+          )
           const isLive = (name: string) => MCP.toolServerName(sortedTools[name]) !== undefined
           let definitionsChanged = false
           if (cachedTools) definitionsChanged = overlayToolDefs(sortedTools, cachedTools.defs, isLive)
@@ -2930,6 +2966,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
             sessionID, step, version: 1, source: "desktop", bytes: Buffer.byteLength(page), position: "requestTail",
           })
           const requestTail: ModelMessage[] = [
+            ...(settingsNotice ? [{ role: "user" as const, content: settingsNotice }] : []),
             ...(overnight ? [{ role: "user" as const, content: `[System notice] Today's date: ${today}.` }] : []),
             ...(exits ? [{ role: "user" as const, content: exits.text }] : []),
             ...(personalContext ? [{ role: "user" as const, content: personalContext }] : []),

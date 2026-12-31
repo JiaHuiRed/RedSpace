@@ -346,6 +346,8 @@ export const layer = Layer.effect(
       return stats
     })
 
+    yield* Config.refreshOn(config, ["lsp", "plugin"], state)
+
     const init = Effect.fn("LSP.init")(function* () {
       yield* InstanceState.get(state)
     })

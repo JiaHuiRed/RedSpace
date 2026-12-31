@@ -2,6 +2,7 @@ import { projectRoot } from "@/project/root"
 import { bundledResources, profileDirectory, profileName } from "@redcode-ai/core/profile"
 import * as Log from "@redcode-ai/core/util/log"
 import { serviceUse } from "@/effect/service-use"
+import { attach } from "@/effect/run-service"
 import path from "path"
 import { pathToFileURL } from "url"
 import os from "os"
@@ -20,7 +21,7 @@ import { isRecord } from "@/util/record"
 import type { ConsoleState } from "./console-state"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { InstanceState } from "@/effect/instance-state"
-import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Option, Result, Schema, ScopedCache, Semaphore } from "effect"
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Option, Result, Schema, ScopedCache, Scope, Semaphore } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { EffectFlock } from "@redcode-ai/core/util/effect-flock"
 import { containsPath, type InstanceContext } from "../project/instance-context"
@@ -568,7 +569,13 @@ type State = {
   consoleState: ConsoleState
 }
 
+type Setting = keyof Info | "compaction.native.enabled"
+type Refresh = { keys: readonly Setting[]; run: Effect.Effect<void> }
+type Configure = (config: Info) => Effect.Effect<void>
+
 export interface Interface {
+  readonly onChange: (keys: readonly Setting[], run: Effect.Effect<void>) => Effect.Effect<void, never, Scope.Scope>
+  readonly onLoad: (configure: Configure) => Effect.Effect<void, never, Scope.Scope>
   readonly get: () => Effect.Effect<Info>
   readonly getGlobal: () => Effect.Effect<Info>
   // 261106 Red 自审计：全局配置加载失败时 getGlobal 仍降级返回 {}（保启动），
@@ -589,10 +596,19 @@ export class Service extends Context.Service<Service, Interface>()("@redcode/Con
 
 export const use = serviceUse(Service)
 
-// Only this patch can be applied without disposing live sessions and their tools.
-export function isThresholdPatch(patch: Info) {
-  return patch.compaction?.model_thresholds !== undefined &&
-    Object.keys(patch).length === 1 && Object.keys(patch.compaction).length === 1
+// Cache owners opt in. Never dispose an instance (and its runners, approvals or jobs) for a settings write.
+export function refreshOn<A, E, R>(config: Interface, keys: readonly Setting[], state: InstanceState.InstanceState<A, E, R>) {
+  return config.onChange(keys, ScopedCache.invalidateAll(state.cache))
+}
+
+// Bootstrap-only services need a replacement in the same directory, even without a subsequent request.
+// Register from inside the entry scope, so eviction also removes the subscription.
+export function restartOn<A>(config: Interface, key: Setting, current: () => InstanceState.InstanceState<A>) {
+  return config.onChange([key], attach(Effect.gen(function* () {
+    const state = current()
+    yield* InstanceState.invalidate(state)
+    yield* InstanceState.get(state)
+  })))
 }
 
 function globalConfigFile() {
@@ -896,6 +912,8 @@ export const layer = Layer.effect(
       }
     })
 
+    // Re-reading preferences must not launch another dependency install in every open project.
+    const installations = yield* InstanceState.make(() => Effect.sync(() => new Map<string, Fiber.Fiber<void>>()))
     const loadInstanceState = Effect.fn("Config.loadInstanceState")(
       function* (ctx: InstanceContext) {
         const auth = yield* authSvc.all().pipe(Effect.orDie)
@@ -1011,13 +1029,12 @@ export const layer = Layer.effect(
         }
 
         const deps: Fiber.Fiber<void>[] = []
+        const installed = yield* InstanceState.get(installations)
 
         for (const dir of directories) {
-          if (path.basename(dir) === profileDirectory() || dir === Flag.REDCODE_CONFIG_DIR) {
-            // 260805 Red 本地覆盖层必须也列在这里：这个循环对每个 .redcode 目录（含家目录
-            // 自身）会把 redcode.json(c) 再读一遍，时序在 loadGlobal 之后。只在 loadGlobal
-            // 里加 redcode.local.* 的话，同步层会在这里把本地层重新盖回去（实测：本地层
-            // 独有的键生效、同名键失效）。顺序保持"本地在后"，项目级 .redcode 同样适用。
+          // loadGlobal already merged the home files (including .local) before the project.
+          // Keep the directory for commands, roles, plugins and dependencies, but don't apply it twice.
+          if (dir !== Global.Path.config && (path.basename(dir) === profileDirectory() || dir === Flag.REDCODE_CONFIG_DIR)) {
             for (const file of [`${profileName()}.json`, `${profileName()}.jsonc`, `${profileName()}.local.json`, `${profileName()}.local.jsonc`]) {
               const source = path.join(dir, file)
               log.debug(`loading config from ${source}`)
@@ -1030,9 +1047,12 @@ export const layer = Layer.effect(
 
           yield* ensureGitignore(dir).pipe(Effect.orDie)
 
+          const existing = installed.get(dir)
           const lastFailure = depInstallFailureAt.get(dir)
           if (Flag.REDCODE_DISABLE_PLUGIN_DEP_INSTALL) {
             log.debug("skipping background dependency install, disabled by flag", { dir })
+          } else if (existing && lastFailure === undefined) {
+            deps.push(existing)
           } else if (lastFailure !== undefined && Date.now() - lastFailure < DEP_INSTALL_RETRY_COOLDOWN_MS) {
             log.debug("skipping background dependency install, still in cooldown after last failure", { dir })
           } else {
@@ -1063,6 +1083,7 @@ export const layer = Layer.effect(
                 Effect.asVoid,
                 Effect.forkDetach,
               )
+            installed.set(dir, dep)
             deps.push(dep)
           }
 
@@ -1206,9 +1227,31 @@ export const layer = Layer.effect(
       Effect.provideService(AppFileSystem.Service, fs),
     )
 
+    const listeners = new Set<Refresh>()
+    const onChange: Interface["onChange"] = (keys, run) =>
+      Effect.gen(function* () {
+        const listener = { keys, run }
+        listeners.add(listener)
+        yield* Effect.addFinalizer(() => Effect.sync(() => listeners.delete(listener)))
+      })
+
+    // Plugins may extend the merged config. Keep their hooks bound to the plugin's own directory and lifetime.
+    const hooks = new Map<string, Configure>()
+    const onLoad: Interface["onLoad"] = (configure) =>
+      Effect.gen(function* () {
+        const directory = yield* InstanceState.directory
+        hooks.set(directory, configure)
+        yield* Effect.addFinalizer(() => Effect.sync(() => {
+          if (hooks.get(directory) === configure) hooks.delete(directory)
+        }))
+      })
+
     const state = yield* InstanceState.make<State>(
       Effect.fn("Config.state")(function* (ctx) {
-        return yield* loadInstanceState(ctx).pipe(Effect.orDie)
+        const next = yield* loadInstanceState(ctx).pipe(Effect.orDie)
+        const configure = hooks.get(ctx.directory)
+        if (configure) yield* configure(next.config)
+        return next
       }),
     )
 
@@ -1248,18 +1291,38 @@ export const layer = Layer.effect(
       yield* invalidateGlobal
     })
 
-    // Two pickers can patch different models concurrently. Serialize the read-modify-write.
+    const refresh = Effect.fn("Config.refresh")(function* (changed: Set<Setting>) {
+      yield* invalidate()
+      if (!changed.size) return
+      if (changed.has("plugin")) {
+        hooks.clear()
+        yield* ScopedCache.invalidateAll(installations.cache)
+      }
+      // Resolve the usual global, local, project and managed layers again on next read.
+      yield* ScopedCache.invalidateAll(state.cache)
+      // A running listener may replace itself when its scope closes.
+      for (const listener of [...listeners]) {
+        if (!listeners.has(listener) || !listener.keys.some((key) => changed.has(key))) continue
+        // A broken workspace must not prevent other workspaces from refreshing their policy.
+        yield* listener.run.pipe(Effect.catchCause((cause) => Effect.sync(() => {
+          log.error("config refresh failed", { keys: listener.keys, error: Cause.pretty(cause) })
+        })))
+      }
+    })
+
+    // Patches and deletions share a read-modify-write lock, including publication of the change.
     const writes = yield* Semaphore.make(1)
     const updateGlobal = Effect.fn("Config.updateGlobal")(function* (config: Info) {
       invalidateMobileApprovalPolicy()
       const file = globalConfigFile()
       const before = (yield* readConfigFile(file)) ?? "{}"
       const patch = writableGlobal(config)
+      const raw = ConfigParse.jsonc(before, file)
 
       let next: Info
       let changed: boolean
       if (!file.endsWith(".jsonc")) {
-        const existing = ConfigParse.schema(Info, ConfigParse.jsonc(before, file), file)
+        const existing = ConfigParse.schema(Info, raw, file)
         const merged = mergeConfig(writable(existing), patch)
         // JSON 与 JSONC 使用相同的字典替换语义，其余未编辑高级字段仍保留。
         for (const [name, value] of Object.entries(patch.mcp ?? {})) {
@@ -1274,8 +1337,7 @@ export const layer = Layer.effect(
         if (changed) yield* fs.writeFileStringAtomic(file, serialized).pipe(Effect.orDie)
         next = merged
       } else {
-        const raw: unknown = patch.permission === undefined ? undefined : ConfigParse.jsonc(before, file)
-        const permission = isRecord(raw) ? raw.permission : undefined
+        const permission = patch.permission !== undefined && isRecord(raw) ? raw.permission : undefined
         const normalized =
           typeof permission === "string" ? patchJsonc(before, { "*": permission }, ["permission"], true) : before
         const updated = patchJsonc(normalized, patch)
@@ -1285,74 +1347,62 @@ export const layer = Layer.effect(
       }
 
       if (changed) {
-        yield* invalidate()
-        if (isThresholdPatch(config)) yield* ScopedCache.invalidateAll(state.cache)
+        // Compare persisted values, including deletions. Permission rule order is significant.
+        const previous = isRecord(raw) ? raw : {}
+        const keys = new Set<Setting>()
+        for (const key of Object.keys(patch) as (keyof Info)[]) {
+          if (JSON.stringify(previous[key]) !== JSON.stringify(next[key])) keys.add(key)
+        }
+        const native = isRecord(previous.compaction) ? previous.compaction.native : undefined
+        const wasNative = isRecord(native) && native.enabled === true
+        if (keys.has("compaction") && wasNative !== (next.compaction?.native?.enabled === true)) {
+          keys.add("compaction.native.enabled")
+        }
+        yield* refresh(keys)
       }
       return { info: next, changed }
     }, writes.withPermits(1))
 
-    // 261031 Red GUI 的 MCP 面板要能真正删掉服务器，而 updateGlobal 做不到两件事：
-    // ① patchJsonc 删键靠 undefined，REST 请求体传不了 undefined；
-    // ② MCP 常写在本地覆盖层（redcode.local.jsonc）而不是同步层，只改主文件等于没删。
-    // 这里逐个候选文件确认「确实定义了该键」才改写，避免给没有 mcp 段的文件凭空插入。
-    const removeGlobalMCP = Effect.fn("Config.removeGlobalMCP")(function* (name: string) {
+    // REST can't send undefined. Delete the exact key wherever a global or machine-local
+    // file defines it. A scalar permission is a wildcard and has no individual override.
+    const removeOverride = Effect.fn("Config.removeOverride")(function* (section: "permission" | "mcp", key: string) {
       const files: string[] = []
-      for (const file of [
+      const candidates = [
         `${profileName()}.jsonc`,
         `${profileName()}.json`,
         "config.json",
         `${profileName()}.local.jsonc`,
         `${profileName()}.local.json`,
-      ].map((file) => path.join(Global.Path.config, file))) {
-        if (!existsSync(file)) continue
+      ]
+      yield* Effect.forEach(candidates, (name) => Effect.gen(function* () {
+        const file = path.join(Global.Path.config, name)
         const before = yield* readConfigFile(file)
-        if (!before) continue
+        if (!before) return
         const parsed = ConfigParse.jsonc(before, file)
-        if (!isRecord(parsed) || !isRecord(parsed.mcp) || !(name in parsed.mcp)) continue
-        const updated = patchJsonc(before, { mcp: { [name]: undefined } })
-        if (updated === before) continue
+        const group = isRecord(parsed) ? parsed[section] : undefined
+        if (!isRecord(group) || !Object.hasOwn(group, key)) return
+        const updated = patchJsonc(before, { [section]: { [key]: undefined } })
+        if (updated === before) return
         yield* fs.writeFileStringAtomic(file, updated).pipe(Effect.orDie)
         files.push(file)
-      }
-      if (files.length > 0) yield* invalidate()
+      }), { discard: true }).pipe(
+        // If a later file is malformed, already committed removals must still take effect.
+        Effect.ensuring(Effect.suspend(() => files.length ? refresh(new Set([section])) : Effect.void)),
+      )
       return { files }
-    })
-
-    // 261208 A07：权限覆盖可能写在同步层或本地覆盖层；只删除确实定义了该键的文件。
-    // 字符串形态的 permission 是整层覆盖（"*"），没有单键可删，保持原样。
-    const removeGlobalPermission = Effect.fn("Config.removeGlobalPermission")(function* (key: string) {
-      const files: string[] = []
-      for (const file of [
-        "redcode.jsonc",
-        "redcode.json",
-        "config.json",
-        "redcode.local.jsonc",
-        "redcode.local.json",
-      ].map((file) => path.join(Global.Path.config, file))) {
-        if (!existsSync(file)) continue
-        const before = yield* readConfigFile(file)
-        if (!before) continue
-        const parsed = ConfigParse.jsonc(before, file)
-        if (!isRecord(parsed) || !isRecord(parsed.permission)) continue
-        if (!(key in parsed.permission)) continue
-        const updated = patchJsonc(before, { permission: { [key]: undefined } })
-        if (updated === before) continue
-        yield* fs.writeFileStringAtomic(file, updated).pipe(Effect.orDie)
-        files.push(file)
-      }
-      if (files.length > 0) yield* invalidate()
-      return { files }
-    })
+    }, writes.withPermits(1))
 
     return Service.of({
+      onChange,
+      onLoad,
       get,
       getGlobal,
       getGlobalError,
       getConsoleState,
       update,
       updateGlobal,
-      removeGlobalMCP,
-      removeGlobalPermission,
+      removeGlobalMCP: (name) => removeOverride("mcp", name),
+      removeGlobalPermission: (key) => removeOverride("permission", key),
       invalidate,
       directories,
       waitForDependencies,

@@ -4,6 +4,8 @@ import { Effect, Layer, Option } from "effect"
 
 export function make(overrides: Partial<Config.Interface> = {}) {
   return Config.Service.of({
+    onChange: () => Effect.void,
+    onLoad: () => Effect.void,
     get: () => Effect.succeed({}),
     getGlobal: () => Effect.succeed({}),
     getGlobalError: () => Effect.succeed(Option.none()),
