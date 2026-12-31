@@ -38,6 +38,7 @@ import { LLMEvent, Usage } from "@redcode-ai/llm"
 import { NgramDetector } from "./text-loop-detection"
 import * as XmlToolCall from "./xml-tool-call"
 import * as InstructionEcho from "./instruction-echo"
+import * as SummaryImages from "./summary-images"
 import * as RepeatToolReminder from "./repeat-tool-reminder"
 import * as RepeatToolResults from "./repeat-tool-results"
 import { ToolInputLoop } from "./tool-input-loop"
@@ -118,6 +119,7 @@ export interface Handle {
 }
 
 type Input = {
+  summaryImages?: boolean
   baby?: BabyObserver
   batch?: ToolBatch
   assistantMessage: MessageV2.Assistant
@@ -300,6 +302,7 @@ export const layer = Layer.effect(
       // Summary streams have no executable tools and reject every tool call.
       // Ordinary turns still capture before the SDK can run any side effects.
       const capture = !input.assistantMessage.summary
+      const privateSummary = input.assistantMessage.summary && input.summaryImages
       const initialSnapshot = capture ? yield* snapshot.track() : undefined
       const snapshotMs = Math.round(performance.now() - snapshotStartedAt)
       const cfg = yield* config.get()
@@ -793,6 +796,7 @@ export const layer = Layer.effect(
             ctx.reasoningNgramDetector.reset()
             ctx.reasoningNgramTripped = false
             ctx.reasoningNgramTextLen = 0
+            if (privateSummary) return
             ctx.reasoningMap[value.id] = {
               id: PartID.ascending(),
               messageID: ctx.assistantMessage.id,
@@ -808,6 +812,10 @@ export const layer = Layer.effect(
           case "reasoning-delta":
             // 261113 Red 估算口径按「已消费的模型输出字节」计（与 adapter 的 reasoningBytes 同义）。
             ctx.streamedReasoningBytes += byteLength(value.text)
+            if (privateSummary) {
+              if (ctx.reasoningNgramDetector.feed(value.text)) ctx.reasoningNgramTripped = true
+              return
+            }
             // Match dev: silently drop orphan deltas (no preceding reasoning-start).
             if (!(value.id in ctx.reasoningMap)) return
             ctx.reasoningMap[value.id].text += value.text
@@ -1246,9 +1254,9 @@ export const layer = Layer.effect(
               type: "text",
               text: "",
               time: { start: Date.now() },
-              metadata: value.providerMetadata,
+              metadata: privateSummary ? undefined : value.providerMetadata,
             }
-            yield* session.updatePart(ctx.currentText)
+            if (!privateSummary) yield* session.updatePart(ctx.currentText)
             return
 
           case "text-delta": {
@@ -1293,7 +1301,7 @@ export const layer = Layer.effect(
                 const prefix = cut.text.startsWith(ctx.currentText.text) ? cut.text.slice(ctx.currentText.text.length) : ""
                 ctx.currentText.text = cut.text
                 ctx.leakHold = InstructionEcho.summaryBodyAnchor(cut.hold) ?? cut.hold
-                if (prefix) {
+                if (prefix && !privateSummary) {
                   markFirstText()
                   yield* session.updatePartDelta({
                     sessionID: ctx.currentText.sessionID,
@@ -1303,7 +1311,7 @@ export const layer = Layer.effect(
                     delta: prefix,
                   })
                 }
-                yield* session.updatePart(ctx.currentText)
+                if (!privateSummary) yield* session.updatePart(ctx.currentText)
                 slog.warn("leak.dcp-reminder", { sessionID: ctx.sessionID, textLen: ctx.currentText.text.length })
                 delta = ""
                 continue
@@ -1320,9 +1328,9 @@ export const layer = Layer.effect(
            // （换行分片）不算正文——标记与换行分片交替到货时不能打断连续性。
            if (/\S/.test(delta)) ctx.referenceMarkers = 0
             ctx.currentText.text += delta
-            if (value.providerMetadata) ctx.currentText.metadata = value.providerMetadata
+            if (!privateSummary && value.providerMetadata) ctx.currentText.metadata = value.providerMetadata
             markFirstText()
-            yield* session.updatePartDelta({
+            if (!privateSummary) yield* session.updatePartDelta({
               sessionID: ctx.currentText.sessionID,
               messageID: ctx.currentText.messageID,
               partID: ctx.currentText.id,
@@ -1348,7 +1356,7 @@ export const layer = Layer.effect(
             if (ctx.leakPending) {
               ctx.currentText.text += ctx.leakPending
               markFirstText()
-              yield* session.updatePartDelta({
+              if (!privateSummary) yield* session.updatePartDelta({
                 sessionID: ctx.currentText.sessionID,
                 messageID: ctx.currentText.messageID,
                 partID: ctx.currentText.id,
@@ -1359,6 +1367,7 @@ export const layer = Layer.effect(
             }
             // 260728 Red 先摘掉文本态工具调用，再交给 plugin / canary / 落库，
             // 三者看到的都应该是干净正文
+            if (privateSummary) ctx.currentText.text = SummaryImages.redact(ctx.currentText.text)
             salvageToolCalls(ctx.currentText, "text")
             stripInstructionEcho(ctx.currentText, "text")
             // oxlint-disable-next-line no-self-assign -- reactivity trigger
@@ -1387,7 +1396,8 @@ export const layer = Layer.effect(
             // 260630 Red restore text-part finalize accidentally dropped by canary commit 1220d25af:
             // persist final (plugin-transformed) text + text-end providerMetadata, then reset currentText.
             // Without this, interleaved text→tool→text within one step lost the first part's final text.
-            if (value.providerMetadata) ctx.currentText.metadata = value.providerMetadata
+            if (privateSummary) ctx.currentText.text = SummaryImages.redact(ctx.currentText.text)
+            else if (value.providerMetadata) ctx.currentText.metadata = value.providerMetadata
             yield* session.updatePart(ctx.currentText)
             ctx.currentText = undefined
             return
@@ -1406,6 +1416,8 @@ export const layer = Layer.effect(
 
       const cleanup = Effect.fn("SessionProcessor.cleanup")(function* () {
         const cleanupStartedAt = compactionTiming ? performance.now() : undefined
+        // An interrupted image summary has not passed the whole-part filter.
+        if (privateSummary) ctx.currentText = undefined
         if (ctx.currentText) {
           if (ctx.leakPending) {
             ctx.currentText.text += ctx.leakPending
@@ -1834,7 +1846,7 @@ export const layer = Layer.effect(
                 // 过一道函数取值彻底断开。
                 const tail = (): MessageV2.TextPart | undefined => ctx.currentText
                 const text = tail()
-                if (text) {
+                if (text && !privateSummary) {
                   text.text += "\n\n（模型连续复述历史引用标记，自动重试一次后仍未停止，本轮到此为止。可直接重发消息继续。）"
                   yield* session.updatePart(text)
                 }

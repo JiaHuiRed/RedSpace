@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **[首次自动摘要](docs/notes/implemented/feature/2026-10-10-native-compaction.md#首次自动摘要的用户图片)**　OpenCode Go 的 DeepSeek V4.1 Flash 可沿用选段内已经实际发送、仍在保留窗口内的同一张用户图片，避免文字占位提前打断缓存前缀。含图摘要只保存过滤后的正文，不保留推理过程。
 
 ### [1.4.5] - 2026-12-31
 - **[长任务缓存](docs/notes/implemented/feature/2026-11-17-prompt-pin-messages.md#通知在请求里的位置)**　后台命令退出后，回执留在模型第一次收到它的位置。网页状态等提醒不变时也不再跟着每步移动。启用原生自动压缩时，默认等压缩成功再清理旧图，图片大小限制仍生效。

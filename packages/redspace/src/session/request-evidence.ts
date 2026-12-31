@@ -7,6 +7,7 @@ import type { Provider } from "@/provider/provider"
 import { MAX_SESSIONS, SESSION_TTL_MS, sessionEvictor } from "@/util/session-evictor"
 import { ConfigRequestEvidence } from "@/config/request-evidence"
 import { OutputWindow } from "./step-timing"
+import * as SummaryImages from "./summary-images"
 
 const log = Log.create({ service: "request-evidence" })
 // 261012 Red 中间件与 native 只强制 capture；transport 与 providerUsage 是按观察器
@@ -79,6 +80,7 @@ export function correlatedResponseRequestID(headers: unknown): string | undefine
 export type Runtime = "ai-sdk" | "native"
 
 export type Context = {
+  readonly onImageReceipt?: (receipt: SummaryImages.Receipt | undefined) => void
   readonly sessionID: string
   readonly modelKey: string
   readonly runtime: Runtime
@@ -937,6 +939,11 @@ export function create(
       if (projected.system.length > limits.maxMessages || projected.tools.length > limits.maxMessages) {
         return unsupported("field-limit")
       }
+      const model = context.model
+      if (source === "transport" && scoped?.observer === observer && context.onImageReceipt && model?.api.url &&
+          scoped.route?.endpoint === identity(model.api.url.replace(/\/$/, "") + "/chat/completions")) {
+        notify(() => context.onImageReceipt?.(SummaryImages.receipt(model, decoded)))
+      }
       const cache = new Map<unknown, Entry>()
       const system = sequence(projected.system, cache)
       const tools = sequence(projected.tools, cache)
@@ -1052,6 +1059,7 @@ export function create(
       notify(() => hooks?.providerUsage?.(observation, output))
     },
     started(requestID, startedAt) {
+      notify(() => context.onImageReceipt?.(undefined))
       notify(() => hooks?.started?.(requestID, startedAt))
     },
     responded(requestID, respondedAt, status) {

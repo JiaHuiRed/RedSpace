@@ -35,6 +35,7 @@ import { Wildcard } from "@/util/wildcard"
 import { SessionID, MessageID } from "@/session/schema"
 import { Auth } from "@/auth"
 import { authRevision } from "@/auth/revision"
+import * as SummaryImages from "./summary-images"
 import { EffectBridge } from "@/effect/bridge"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { LLMAISDK } from "./llm/ai-sdk"
@@ -79,6 +80,8 @@ export type StreamInput = {
   prefixRoute?: LLMRequestPrep.PrefixRoute
   onPrefixMismatch?: () => void
   onPreparedTools?: (prepared: LLMRequestPrep.PreparedTools) => void
+  onImageReceipt?: RequestEvidence.Context["onImageReceipt"]
+  summaryImageRoute?: string
   // The SDK can start execution before the processor consumes the corresponding tool-call.
   onToolExecutionStart?: (id: string) => void
   retries?: number
@@ -249,6 +252,7 @@ const live: Layer.Layer<
 
       const tResolveStart = performance.now()
       const login = authRevision("openai")
+      const imageRoute = input.onImageReceipt && SummaryImages.route(input.model)
 
       const [language, cfg, item, credentials, providers] = yield* Effect.all(
         [
@@ -261,6 +265,9 @@ const live: Layer.Layer<
         { concurrency: "unbounded" },
       )
       const info = credentials[input.model.providerID]
+      if (input.summaryImageRoute && (input.summaryImageRoute !== SummaryImages.route(input.model) ||
+          (item.options.baseURL && item.options.baseURL !== input.model.api.url)))
+        return yield* Effect.fail(new Error("Summary image recipient changed before dispatch."))
       if (input.voiceRoute && (login !== authRevision("openai") || voiceRoute(item.models[input.model.id]) !== input.voiceRoute))
         return yield* Effect.fail(new Error("Voice recipient changed before dispatch."))
       const scope = !flags.disableCodexCompaction && (input.codexTrigger || input.codexReplay)
@@ -529,6 +536,7 @@ const live: Layer.Layer<
           modelKey: `${input.model.providerID}/${input.model.id}`,
           runtime: "ai-sdk",
           model: input.model,
+          onImageReceipt: imageRoute ? value => input.onImageReceipt?.(value?.route === imageRoute ? value : undefined) : undefined,
           lastCompactionAt: input.lastCompactionAt,
         },
         evidenceLimits,
@@ -636,6 +644,8 @@ const live: Layer.Layer<
                 specificationVersion: "v3" as const,
                 async transformParams(args) {
                   if (args.type === "stream") {
+                    if (input.summaryImageRoute && input.summaryImageRoute !== SummaryImages.route(input.model))
+                      throw new Error("Summary image recipient changed before dispatch.")
                     // @ts-expect-error
                     args.params.prompt = ProviderTransform.message(
                       args.params.prompt,

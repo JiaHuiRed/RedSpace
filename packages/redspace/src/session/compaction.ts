@@ -10,7 +10,8 @@ import { Token } from "@/util/token"
 import { estimateModelMessages } from "./image-tokens"
 import * as Log from "@redcode-ai/core/util/log"
 import { SessionProcessor } from "./processor"
-import { requestSnapshot } from "./prompt-caches"
+import { PromptCaches, requestSnapshot } from "./prompt-caches"
+import * as SummaryImages from "./summary-images"
 import { Agent } from "@/agent/agent"
 import { Plugin } from "@/plugin"
 import { Config } from "@/config/config"
@@ -703,9 +704,11 @@ export const layer = Layer.effect(
           stripMedia: true,
           evictionInput: evictionScope(view),
         }
-        const instruction = (context?: string) => ({
+        const instruction = (context?: string, images = false) => ({
           role: "user" as const,
-          content: [{ type: "text" as const, text: [context, NativeContext.summaryPrompt(spec.summaryMaxTokens), SUMMARY_TEMPLATE].filter(Boolean).join("\n\n") }],
+          content: [{ type: "text" as const, text: [
+            context, NativeContext.summaryPrompt(spec.summaryMaxTokens), images && SummaryImages.instruction, SUMMARY_TEMPLATE,
+          ].filter(Boolean).join("\n\n") }],
         })
         const sent = requestSnapshot(input.sessionID, `${model.providerID}/${model.id}`, userMessage.model.variant, route.search)
         const inputBudget = usable({ cfg, model, outputTokenMax: flags.outputTokenMax })
@@ -713,12 +716,26 @@ export const layer = Layer.effect(
         // 只对齐已发送的编号。不能从 pin 重放插件内容、附件或选段外的普通消息。
         const align = (rows: MessageV2.WithParts[]) => sent?.unreferenced
           ? NativeContext.withoutMessageReferences(rows, sent.unreferenced) : rows
-        const segment = yield* MessageV2.toModelMessagesEffect(align(head), model, media)
-        let messages = [...segment, instruction(background)]
+        // Only the first automatic selection starts at the same history prefix.
+        // Rebuild from that selection, never from pinned messages or an older window.
+        let summaryImages: ReadonlySet<string> | undefined
+        if (input.auto && !active.length && !route.codex && sent?.images && knownWindow && inputBudget > 0 &&
+            sent.images.route === SummaryImages.route(model)) {
+          const evicted = MessageV2.markEvictedMedia(media.evictionInput, media.keepRecentMedia)
+          for (const id of PromptCaches.msgPin.get(input.sessionID)?.evicted ?? []) evicted.add(id)
+          summaryImages = SummaryImages.select(sent.images, head, evicted)
+        }
+        const segment = yield* MessageV2.toModelMessagesEffect(align(head), model, { ...media, summaryImages })
+        let messages = [...segment, instruction(background, !!summaryImages?.size)]
         let replay = merged ? CodexCompaction.inHistory(segment, codexReplay) : undefined
         let size = knownWindow ? estimateModelMessages(messages, model) + (replay?.item.tokens ?? 0) : 0
         const fixed = sent ? Token.estimate([sent.agent.prompt ?? SystemPrompt.provider(model).join("\n\n"),
           ...sent.system, sent.userSystem ?? ""].join("\n")) + Token.estimate(JSON.stringify(sent.tools)) : 0
+        if (summaryImages?.size && size + fixed > inputBudget) {
+          summaryImages = undefined
+          messages = [...yield* MessageV2.toModelMessagesEffect(align(head), model, media), instruction(background)]
+          size = estimateModelMessages(messages, model)
+        }
         // 长工具轮的当前请求可能在锚点左侧。只取账本锚点和受保护的开头，不能补发中间原文。
         let carried = false
         if (sent && previous) {
@@ -769,7 +786,9 @@ export const layer = Layer.effect(
           }
         }
         mark("processor_setup")
-        const processor = yield* processors.create({ assistantMessage: msg, sessionID: input.sessionID, model })
+        const processor = yield* processors.create({
+          assistantMessage: msg, sessionID: input.sessionID, model, summaryImages: !!summaryImages?.size,
+        })
         modelTiming = processor.compactionTiming
         mark("request")
         requestStartedAt = checkpoint
@@ -791,6 +810,7 @@ export const layer = Layer.effect(
           tools: snapshot?.tools ?? {},
           prefixRoute: route,
           toolChoice: "none",
+          summaryImageRoute: summaryImages?.size ? snapshot?.images?.route : undefined,
           codexReplay: !reduction ? replay : undefined,
           codexTrigger: route.codex &&
             !reduction && (!previous || carried) && portableLimit >= 128 && messages.length > 1

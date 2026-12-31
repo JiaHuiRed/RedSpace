@@ -7,6 +7,7 @@ import type { Snapshot as SoulSnapshot } from "./soul"
 import type { StreamInput } from "./llm"
 import type { SearchProvider } from "./llm/tool-search"
 import type { NoticePosition } from "./request-notices"
+import type * as SummaryImages from "./summary-images"
 
 const log = Log.create({ service: "prompt-caches" })
 
@@ -47,6 +48,8 @@ export type RequestSnapshot = {
   search?: SearchProvider
   /** Only the reference layout, never the original text, plugin additions or attachments. */
   unreferenced?: ReadonlySet<string>
+  /** Only acknowledged user image fingerprints. Never retain attachment bytes. */
+  images?: SummaryImages.Snapshot
   /** 主请求实际使用的 agent：压缩沿用它，最终 system 的第一段才与主请求一致。 */
   agent: StreamInput["agent"]
   permission?: StreamInput["permission"]

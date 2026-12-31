@@ -27,7 +27,7 @@ import { Session as SessionNs } from "@/session/session"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { SessionStatus } from "../../src/session/status"
-import { ModelID } from "../../src/provider/schema"
+import { ModelID, ProviderID } from "../../src/provider/schema"
 import type { Provider } from "@/provider/provider"
 import * as SessionProcessorModule from "../../src/session/processor"
 import { SessionPrompt } from "../../src/session/prompt"
@@ -47,6 +47,8 @@ import { Snippet } from "@/session/snippet"
 import * as ContextCompaction from "../../src/session/context-compaction"
 import { Database } from "../../src/storage/db"
 import { dropSession, PromptCaches, recordRequest } from "../../src/session/prompt-caches"
+import { RequestEvidence } from "@/session/request-evidence"
+import * as SummaryImages from "@/session/summary-images"
 import { noSessionSummary, providerCfg, ref, textPart } from "../fixture/session"
 
 void Log.init({ print: false })
@@ -727,6 +729,88 @@ describe("session.compaction.process", () => {
     }).pipe(withCompaction({
       llm: responses.layer,
       config: cfg({ native: nativeSettings() }),
+    }))
+  })
+
+  itCompaction.instance("automatic summary reuses only acknowledged image bytes and keeps split screenshot codes out of storage", () => {
+    const model = createModel({ context: 100_000, output: 32_000, npm: "@ai-sdk/openai-compatible" })
+    model.providerID = ProviderID.make("opencode-go")
+    model.api.url = "https://opencode.ai/inference/go/openai/v1"
+    model.api.id = "deepseek-v4.1-flash"
+    model.capabilities.input.image = true
+    const route = { providerID: model.providerID, modelID: model.id }
+    expect(SummaryImages.route({ ...model, api: { ...model.api, url: "https://other.invalid/v1" } })).toBeUndefined()
+    const responses = llm(Stream.make(
+      LLMEvent.reasoningStart({ id: "reason" }),
+      LLMEvent.reasoningDelta({ id: "reason", text: "temporary 987654" }),
+      LLMEvent.reasoningEnd({ id: "reason" }),
+      LLMEvent.textStart({ id: "text" }),
+      LLMEvent.textDelta({ id: "text", text: "Keep the task. Port 4097, year 2026. 图上是987" }),
+      LLMEvent.textDelta({ id: "text", text: "654。验证码：1234" }),
+      LLMEvent.textEnd({ id: "text" }),
+      LLMEvent.stepFinish({ index: 0, reason: "stop", usage: basicUsage() }),
+      LLMEvent.finish({ reason: "stop", usage: basicUsage() }),
+    ))
+    return Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const ctx = yield* TestInstance
+      const chat = yield* ssn.create({ title: "Summary media receipt" })
+      yield* Effect.addFinalizer(() => Effect.sync(() => dropSession(chat.id)))
+      const first = yield* createUserMessage(chat.id, "Refer to these screenshots.", route)
+      const url = "data:image/png;base64,Zm9v"
+      for (const [filename, data] of [["sent.png", url], ["omitted.png", "data:image/png;base64,YmFy"]]) {
+        yield* ssn.updatePart({
+          id: PartID.ascending(), messageID: first.id, sessionID: chat.id, type: "file",
+          mime: "image/png", filename, url: data,
+        })
+      }
+      const done = yield* createAssistantMessage(chat.id, first.id, ctx.directory)
+      yield* ssn.updatePart(textPart(chat.id, done.id, "Completed implementation evidence. ".repeat(500)))
+      yield* createUserMessage(chat.id, "Current task", route)
+      const modelKey = `${model.providerID}/${model.id}`
+      let receipt: SummaryImages.Receipt | undefined
+      const observer = RequestEvidence.create({
+        sessionID: chat.id, modelKey, runtime: "ai-sdk", model, onImageReceipt: value => { receipt = value },
+      })
+      const body = JSON.stringify({ model: model.api.id, messages: [
+        { role: "user", content: [{ type: "image_url", image_url: { url } }] },
+      ] })
+      observer.capture(body)
+      expect(receipt).toBeUndefined()
+      RequestEvidence.withRequest(observer, () => RequestEvidence.observeDispatch(model.api.url + "/chat/completions", undefined, body))
+      expect(receipt).toBeDefined()
+      const rows = yield* ssn.messages({ sessionID: chat.id })
+      const snapshot = SummaryImages.acknowledge(receipt, rows, new Set())
+      const sent = rows[0].parts.find(p => p.type === "file" && p.url === url)
+      if (!snapshot || sent?.type !== "file") throw new Error("Expected one attested image")
+      expect(SummaryImages.select(snapshot, rows, new Set([sent.id])).size).toBe(0)
+      const altered = { info: rows[0].info, parts: [{ ...sent, url: "data:image/png;base64,YmFy" }] }
+      expect(SummaryImages.select(snapshot, [altered], new Set()).size).toBe(0)
+      const duplicate = { info: rows[0].info, parts: [{ ...sent, id: PartID.ascending() }] }
+      expect(SummaryImages.acknowledge(receipt, [...rows, duplicate], new Set())).toBeUndefined()
+      RequestEvidence.withRequest(observer, () => RequestEvidence.observeDispatch("https://other.invalid/chat/completions", undefined, body))
+      expect(receipt).toBeUndefined()
+      expect([...snapshot.parts.values()]).toEqual([expect.stringMatching(/^[a-f0-9]{64}$/)])
+      recordRequest({
+        sessionID: chat.id, modelKey, images: snapshot,
+        agent: { name: "build", mode: "primary", permission: [], options: {} }, system: [], tools: {},
+      })
+      yield* SessionCompaction.use.create({ sessionID: chat.id, agent: "build", model: route, auto: true })
+      const input = compactionInput(chat.id, yield* ssn.messages({ sessionID: chat.id }), "auto")
+      expect(yield* SessionCompaction.use.process(input)).toBe("continue")
+      const wire = JSON.stringify(responses.inputs[0].messages)
+      expect(wire).toContain(url)
+      expect(wire).not.toContain("YmFy")
+      const saved = summaryFor(yield* ssn.messages({ sessionID: chat.id }), input.parentID)
+      expect(saved.parts.some(p => p.type === "reasoning")).toBe(false)
+      expect(JSON.stringify(saved)).not.toContain("987654")
+      const block = ContextCompaction.list(chat.id)[0]
+      expect(block.summary).toContain("Keep the task")
+      expect(block.summary).toContain("Port 4097, year 2026")
+      expect(block.summary).not.toContain("1234")
+      expect(block.summary).not.toContain("987654")
+    }).pipe(withCompaction({
+      llm: responses.layer, provider: ProviderTest.fake({ model }), config: cfg({ native: nativeSettings() }),
     }))
   })
 

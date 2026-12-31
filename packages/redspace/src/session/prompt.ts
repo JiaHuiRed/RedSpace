@@ -22,6 +22,7 @@ import { isDeepStrictEqual } from "node:util"
 import { SessionID, MessageID, PartID } from "./schema"
 import { MessageV2 } from "./message-v2"
 import { ImageTokens } from "./image-tokens"
+import * as SummaryImages from "./summary-images"
 import { overlayToolDefs, PromptCaches, recordRequest, settlePromptCaches, touchSession } from "./prompt-caches"
 import { PromptPin } from "./prompt-pin"
 import { ContextSnapshot } from "./context-snapshot"
@@ -3081,6 +3082,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
           const sentClaim = ownership.claim
           let acknowledged = false
           let sent: LLMRequestPrep.PreparedTools = { tools: availableTools, search: prefixRoute?.search }
+          let images: SummaryImages.Receipt | undefined
           const result = yield* handle.process(
             {
               user: stepSettings.user,
@@ -3102,7 +3104,11 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               voiceRoute: routeID,
               tools: offered,
               prefixRoute,
-              onPreparedTools: (prepared) => { sent = prepared },
+              onPreparedTools: (prepared) => {
+                sent = prepared
+                images = undefined
+              },
+              onImageReceipt: nativeSpec.enabled && SummaryImages.route(model) ? value => { images = value } : undefined,
               model: stepSettings.model,
               toolChoice: format.type === "json_schema" ? "required" : undefined,
             },
@@ -3118,6 +3124,7 @@ Handle simple tasks directly. For complex tasks, resolve the key uncertainties t
               // 只存压缩消费的字段，不深拷贝活对象（见 prompt-caches.ts recordRequest 注释）。
               recordRequest({
                 sessionID,
+                images: SummaryImages.acknowledge(images, modelHistory, evicted),
                 modelKey: `${stepSettings.model.providerID}/${stepSettings.model.id}`,
                 variant: stepSettings.user.model.variant,
                 unreferenced: nativeSpec.enabled ? new Set(modelHistory

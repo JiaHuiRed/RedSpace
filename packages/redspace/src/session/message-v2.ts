@@ -963,6 +963,8 @@ export interface UIMessagesWithTools {
 // 占位符对不上，摘要请求从第一张图起失配。传整段投影即可逐字节对齐，不多发字节。
 export type ModelMessageOptions = {
   stripMedia?: boolean
+  /** Exception for user images attested on the actual previous request, never tool media. */
+  summaryImages?: ReadonlySet<string>
   voiceScope?: string
   toolOutputMaxChars?: number
   keepRecentMedia?: number
@@ -1190,7 +1192,7 @@ export const toUIMessages = Effect.fn("Message.toUIMessages")(function* (
               type: "text",
               text: `[Historical ${part.mime === "audio/wav" ? "audio" : "image"} removed: ${part.filename ?? part.mime}]`,
             })
-          } else if (options?.stripMedia && isMedia(part.mime)) {
+          } else if (options?.stripMedia && isMedia(part.mime) && !options.summaryImages?.has(part.id)) {
             userMessage.parts.push({
               type: "text",
               text: `[Attached ${part.mime}: ${part.filename ?? "file"}]`,
