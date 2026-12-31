@@ -3156,10 +3156,11 @@ export function SessionReader(props: SessionReaderProps) {
                       type="button"
                       class="gui-v2-button session-reader-older"
                       data-slot="older"
+                      aria-live="polite"
                       disabled={feed.loadingOlder || feed.status !== "ready"}
                       onClick={() => void loadOlder()}
                     >
-                      {feed.loadingOlder ? t("reader.loadingOlder") : t("reader.older")}
+                      {feed.loadingOlder ? t("reader.loadingOlder") : feed.olderFailed ? t("reader.olderFailed") : t("reader.older")}
                     </button>
                   </Show>
                 </div>

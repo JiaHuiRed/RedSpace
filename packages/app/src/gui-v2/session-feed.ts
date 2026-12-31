@@ -75,6 +75,7 @@ export type SessionFeed = {
   rememberVersions?(groups: MessageVersionGroup[] | undefined): void
   readonly more: boolean
   readonly loadingOlder: boolean
+  readonly olderFailed?: boolean
   readonly newer: boolean
   readonly lastError: SessionFeedError | undefined
   loadOlder(): Promise<void>
@@ -95,6 +96,7 @@ type FeedState = {
   status: SessionFeedStatus
   more: boolean
   loadingOlder: boolean
+  failedBefore?: string
   newer: boolean
   lastError: SessionFeedError | undefined
 }
@@ -974,8 +976,9 @@ export function createSessionFeed(
         commitRows(capped.rows)
         if (capped.removed > 0) setState("newer", true)
         setState("more", !!page.cursor)
-      } catch {
-        // 旧页失败时保留窗口和游标，允许重试。
+      } catch (error) {
+        // Keep the same cursor and rows. A replacement navigation owns its own status.
+        if (lease.isCurrent() && !isAbortError(error)) setState("failedBefore", before)
       } finally {
         resetLive()
         endAuthoritative()
@@ -985,13 +988,14 @@ export function createSessionFeed(
       olderPromise = undefined
       setState("loadingOlder", false)
     })
-    setState("loadingOlder", true)
+    setState({ loadingOlder: true, failedBefore: undefined })
     return olderPromise
   }
 
   // 搜索定位和回到最新都在入队前抢占旧页与补拉。迟到的响应不能覆盖新窗口。
   const replaceWindow = <T>(read: (lease: ReadLease) => Promise<T>, signal?: AbortSignal) => {
     olderReads.abort()
+    setState("failedBefore", undefined)
     cancelCatchUp()
     const lease = windowReads.begin(signal)
     return exclusive(async () => {
@@ -1167,6 +1171,9 @@ export function createSessionFeed(
     },
     get more() {
       return state.more
+    },
+    get olderFailed() {
+      return !!state.failedBefore && state.failedBefore === state.rows[0]?.info.id
     },
     get loadingOlder() {
       return state.loadingOlder

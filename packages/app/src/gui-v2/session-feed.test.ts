@@ -1190,6 +1190,31 @@ describe("createSessionFeed", () => {
     harness.dispose()
   })
 
+  test("an older-page failure preserves the cursor and only successful retry prepends rows", async () => {
+    const rows = historyOf(3)
+    const cursors: string[] = []
+    const harness = setup({
+      messages: async (query) => {
+        if (!query.before) return page(rows.slice(1), "older")
+        cursors.push(query.before)
+        if (cursors.length === 1) throw new Error("offline")
+        return page(rows.slice(0, 1))
+      },
+    })
+    try {
+      await waitFor(() => harness.feed.status === "ready")
+      await harness.feed.loadOlder()
+      expect(harness.feed.olderFailed).toBe(true)
+      expect(harness.feed.more).toBe(true)
+      expect(harness.feed.rows[0]?.info.id).toBe("msg_002")
+      await harness.feed.loadOlder()
+      expect(cursors).toEqual(["msg_002", "msg_002"])
+      expect(harness.feed.olderFailed).toBe(false)
+      expect(harness.feed.rows[0]?.info.id).toBe("msg_001")
+      expect(harness.feed.more).toBe(false)
+    } finally { harness.dispose() }
+  })
+
   test("loads older pages without duplicates and never resurrects a message removed while the page was in flight", async () => {
     const { harness, history, older } = setupOlderPage()
 
@@ -1460,6 +1485,7 @@ describe("createSessionFeed", () => {
     const first = harness.feed.loadLatest()
     const second = harness.feed.loadLatest()
     await older
+    expect(harness.feed.olderFailed).toBe(false)
     const firstResult = await settled(first)
     const secondResult = await settled(second)
 
