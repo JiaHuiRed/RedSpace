@@ -8,6 +8,7 @@ import { CODEX_VIDEO_REFERENCE_MIME, MEDIA_REFERENCE_MIME } from "@redcode-ai/co
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/http"
 import { expect, setSystemTime, spyOn } from "bun:test"
+import { dynamicTool, jsonSchema, type Tool } from "ai"
 import { Database as SqliteDatabase } from "bun:sqlite"
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option } from "effect"
 import * as Stream from "effect/Stream"
@@ -52,6 +53,7 @@ import { SessionVerification } from "../../src/session/verification"
 import { Instruction } from "../../src/session/instruction"
 import { SessionProcessor } from "../../src/session/processor"
 import { SessionPrompt } from "../../src/session/prompt"
+import { installProjectPage } from "../../src/session/webqa-preview"
 import * as Recovery from "../../src/session/recovery"
 import { SessionRevert } from "../../src/session/revert"
 import { SessionRunState } from "../../src/session/run-state"
@@ -2024,6 +2026,33 @@ it.instance("a turn continuing past midnight receives the current date after its
 })
 const toolDescription = (body: WireBody, name: string) =>
   (body.tools ?? []).find((tool) => tool.function?.name === name)?.function?.description
+
+it.instance("shared WebQA status is not a new user instruction after every tool result", function* () {
+  const { llm } = yield* useServerConfig(providerCfg)
+  const { prompt, chat } = yield* boot()
+  const tools = spyOn(yield* MCP.Service, "tools").mockImplementation(() => {
+    const live: Record<string, Tool> = {}
+    MCP.registerTool(live, "webqa", "webqa_interact", dynamicTool({
+      description: "Control the current page.",
+      inputSchema: jsonSchema({ type: "object", properties: {} }),
+      execute: async () => ({ content: [] }),
+    }), true)
+    return Effect.succeed(live)
+  })
+  yield* Effect.addFinalizer(() => Effect.sync(() => tools.mockRestore()))
+  const remove = installProjectPage(async () => { throw Error("unexpected page operation") },
+    (scope) => scope.sessionID === chat.id ? "shared" : undefined)
+  yield* Effect.addFinalizer(() => Effect.sync(remove))
+  yield* llm.tool("todoread", {})
+  yield* llm.text("Done.")
+  yield* prompt.prompt(buildPrompt(chat.id, "Check the WebQA task list.", { model: ref }))
+  yield* llm.text("Ready.")
+  yield* prompt.prompt(buildPrompt(chat.id, "Check the same page.", { model: ref }))
+  const notices = (yield* llm.hits).map((hit) =>
+    wireBody(hit).messages.filter((m) => m.role === "user" && JSON.stringify(m.content).includes("[WebQA]")).length,
+  )
+  expect(notices).toEqual([1, 0, 1])
+})
 
 it.instance("desktop grants change live CUA guidance and tools on the next model request without pinning them", function* () {
   const id = "deepseek-v4.1-flash"

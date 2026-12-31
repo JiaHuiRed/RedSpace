@@ -42,12 +42,12 @@ function string(value: unknown) {
   if (typeof value !== "string") throw Error("Expected a string argument")
   return value
 }
-async function until(ready: () => boolean | Promise<boolean>, ms: number, signal: AbortSignal) {
+async function until(ready: () => boolean | Promise<boolean>, ms: number, signal: AbortSignal, reason?: () => string) {
   const end = Date.now() + ms
   while (true) {
     signal.throwIfAborted()
     if (await ready()) return
-    if (Date.now() >= end) throw Error("WebQA wait timed out. Observe the page before continuing.")
+    if (Date.now() >= end) throw Error("WebQA wait timed out. " + (reason?.() ?? "Observe the page before continuing."))
     await sleep(50, undefined, { signal })
   }
 }
@@ -91,7 +91,49 @@ function interruptible<T>(task: Promise<T>, signal: AbortSignal) {
   })
 }
 
-const observed = new WeakMap<ProjectTab, { key: string; count: number }>()
+type Repeats = WeakMap<ProjectTab, { key: string; count: number }>
+const observed: Repeats = new WeakMap()
+const forms: Repeats = new WeakMap()
+const signInHint =
+  "For sign-in on this page, use the project's authorized test flow or fill and submit non-secret test data. If user input is needed, ask for takeover once. Do not poll for typing or expose credentials."
+
+// Only recognize short status probes, not general page scripts. In particular, never
+// turn the result of an executed login, fetch or click into a retryable failure.
+function formProbe(expr?: string) {
+  if (
+    typeof expr !== "string" || expr.length > 1024 ||
+    !/\bdocument\./.test(expr) || !/\.value\b|password|autofill/i.test(expr)
+  )
+    return false
+  const code = expr.replace(/"[^"\\]*"|'[^'\\]*'/g, "").replace(/\bJSON\.stringify\(/g, "(")
+  if (/[;`]|\+\+|--|\b(?:new|delete|await)\b|(^|[^=!<>])=(?![=>])|(?:\?\.|\]|\))\s*\(/.test(code)) return false
+  for (const call of code.matchAll(/([\w$]+)\s*\(/g)) {
+    if (!/^(?:Boolean|getElementById|querySelectorAll|querySelector|map|some|every|filter|slice)$/.test(call[1])) return false
+  }
+  return true
+}
+
+// Ignore changing property names and extra negative checks. Keep the position
+// of positive answers: [filled, empty] can flip without a native input event.
+function formFlags(json: string) {
+  const flags: boolean[] = []
+  try {
+    JSON.parse(json, (_, part) => {
+      if (typeof part === "boolean") flags.push(part)
+      return part
+    })
+  } catch {
+    return
+  }
+  if (flags.length) return flags.some(Boolean) ? flags : [false]
+}
+
+function repetitions(history: Repeats, tab: ProjectTab, key: string) {
+  const prior = history.get(tab)
+  const count = prior?.key === key ? prior.count + 1 : 1
+  history.set(tab, { key, count })
+  return count
+}
 
 async function batch(
   tab: ProjectTab,
@@ -101,8 +143,13 @@ async function batch(
   run: string,
 ): Promise<PageResult | Error> {
   const page = tab.page
-  const singleRead = steps.length === 1 && steps[0].action === "observe"
-  if (!singleRead) observed.delete(tab)
+  const reads = steps.filter((s) => s.action !== "wait" && !(s.action === "tab" && (!s.tabMode || s.tabMode === "list")))
+  const singleRead = reads.length === 1 && reads[0].action === "observe"
+  const polling = reads.every((s) => s.action === "observe" || (s.action === "eval" && formProbe(s.expr)))
+  if (!polling) {
+    observed.delete(tab)
+    forms.delete(tab)
+  }
   const results: Record<string, unknown>[] = []
   const images: PageResult["content"] = []
   let budget = 2 * 1024 * 1024
@@ -146,9 +193,10 @@ async function batch(
       case "observe": {
         const status = s.diagnostics ? await serviceState(tab, current) : undefined
         check()
-        const { snapshot } = await queryPage(tab, action, s.selector, integer(s.maxChars, 120000, 120000))
+        const { snapshot, password } = await queryPage(tab, action, s.selector, integer(s.maxChars, 120000, 120000))
         const result = {
           ...status,
+          ...(password && !status?.hint && { hint: signInHint }),
           title: tab.state.title,
           ...(s.diagnostics && { diagnostics: tab.errors.slice() }),
           snapshot,
@@ -161,12 +209,10 @@ async function batch(
         const key = createHash("sha256")
           .update(JSON.stringify([run, tab.epoch, s.selector, result]))
           .digest("hex")
-        const prior = observed.get(tab)
-        const count = prior?.key === key ? prior.count + 1 : 1
-        observed.set(tab, { key, count })
+        const count = repetitions(observed, tab, key)
         if (count === 1) return result
         const hint =
-          status?.hint ??
+          result.hint ??
           "Same complete observation. Use the current refs or waitFor the expected change. Increasing maxChars will not reveal more."
         // A persistent loop must reach the session's existing failure budget, even with varying maxChars.
         if (count > 3) return new Error("Repeated WebQA observation made no progress. " + hint)
@@ -212,7 +258,19 @@ async function batch(
         const mode = s.mode ?? "selector"
         if (mode === "selector") {
           const selector = string(s.selector)
-          await until(async () => !!(await queryPage(tab, "waitFor", selector)).found, ms, current)
+          let matched = false
+          await until(
+            async () => {
+              const result = await queryPage(tab, "waitFor", selector)
+              matched = !!result.matched
+              return !!result.found
+            },
+            ms,
+            current,
+            () => matched
+              ? "Element exists but is hidden. Check its container before continuing."
+              : "No matching element. Check the current page and selector.",
+          )
         } else if (mode === "loadState") {
           const state = s.value ?? "networkidle"
           if (!["load", "domcontentloaded", "networkidle"].includes(state)) throw Error("Unknown load state")
@@ -245,7 +303,20 @@ async function batch(
         const value = await page.executeJavaScript(string(s.expr))
         const json = JSON.stringify(value)
         if (json && json.length > 120000) throw Error("Value too large. Narrow the expression.")
-        return { value }
+        // Autofill can change the answer without firing input. Only use status flags
+        // from the requested read, never inspect or fingerprint the actual field values.
+        if (!polling || !json || json.length > 1024) return { value }
+        const flags = formFlags(typeof value === "string" ? value : json)
+        if (!flags) return { value }
+        check()
+        const { edits } = await queryPage(tab, "form")
+        if (edits === undefined) {
+          forms.delete(tab)
+          return { value }
+        }
+        const count = repetitions(forms, tab, JSON.stringify([run, tab.epoch, edits, flags]))
+        if (count > 3) return new Error("Repeated WebQA form checks made no progress. " + signInHint)
+        return count > 1 ? { value, hint: signInHint } : { value }
       }
       case "screenshot": {
         if (s.path !== undefined) throw Error("Shared captures use an automatically assigned temporary path")
