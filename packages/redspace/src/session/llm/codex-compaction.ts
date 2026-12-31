@@ -20,18 +20,32 @@ export type Trigger = {
   accept: (item: Checkpoint) => void
 }
 
-// Do not probe a rejected provider capability on every subsequent step.
-const unsupported = new Set<string>()
+// A rejected item belongs to one ledger. Only a protocol rejection applies to
+// other sessions on this route, and a provider upgrade must be discoverable.
+const unsupported = new Map<string, number>()
+const rejectedItems = new Set<string>()
+const probeAfter = 30 * 60_000
+
+function itemKey(item: Checkpoint) {
+  return JSON.stringify([item.scope, item.itemId])
+}
+
+export function usable(item: Checkpoint) {
+  return !rejectedItems.has(itemKey(item))
+}
 
 export function scope(model: Provider.Model, auth: Auth.Info | undefined) {
   if (auth?.type !== "oauth" || !auth.accountId || model.providerID !== "openai" ||
     model.api.npm !== "@ai-sdk/openai" || !gptAtLeast(model.api.id, 6)) return
   const key = createHash("sha256").update(JSON.stringify([auth.accountId, model.id, model.api.id, model.api.url])).digest("hex")
-  return unsupported.has(key) ? undefined : key
+  const until = unsupported.get(key)
+  if (until && until > Date.now()) return
+  if (until) unsupported.delete(key)
+  return key
 }
 
 export function inHistory(messages: ModelMessage[], replay?: Replay) {
-  if (!replay) return
+  if (!replay || !usable(replay.item)) return
   const present = messages.some(m => (m.role === "assistant" || m.role === "user") &&
     (typeof m.content === "string" ? m.content === replay.text : m.content.some(p => p.type === "text" && p.text === replay.text)))
   if (present) return replay
@@ -58,7 +72,7 @@ function rejected(error: unknown, replayed: boolean) {
   // An unrelated unsupported_parameter must not disable V2 for other sessions.
   const detail = isRecord(error.data) && isRecord(error.data.error) ? error.data.error : undefined
   const param = typeof detail?.param === "string" ? detail.param : ""
-  if (param === "compaction_trigger" || param === "compaction") return true
+  const protocol = param === "compaction_trigger" || param === "compaction"
   const items = isRecord(error.requestBodyValues) && Array.isArray(error.requestBodyValues.input)
     ? error.requestBodyValues.input : []
   // Reasoning items also have encrypted_content. Use the SDK's actual indices,
@@ -67,17 +81,18 @@ function rejected(error: unknown, replayed: boolean) {
   if (indexed) {
     const item = items[Number(indexed[1] ?? indexed[2])]
     if (item?.type !== "compaction" && item?.type !== "compaction_trigger") return false
-    if (indexed[3] === "encrypted_content") return replayed && item.type === "compaction"
-  } else if (param && param !== "input" && param !== "encrypted_content") return false
+    if (indexed[3] === "encrypted_content") return replayed && item.type === "compaction" && "item"
+  } else if (!protocol && param && param !== "input" && param !== "encrypted_content") return false
 
   const message = detail ? error.message : error.responseBody || error.message
   const encrypted = param === "encrypted_content" || detail?.code === "invalid_encrypted_content" ||
     /\bencrypted[ _]content\b/i.test(message)
   if (replayed && encrypted)
-    return !!indexed || !items.some(item => item?.type === "reasoning" && item.encrypted_content)
+    return (!!indexed || !items.some(item => item?.type === "reasoning" && item.encrypted_content)) && "item"
+  if (protocol) return "protocol"
   // Merely listing compaction_trigger among the allowed values is not a rejection.
-  return /\b(?:unsupported|unknown|invalid|unrecognized|unexpected|does not support)(?: (?:input|item|type|value|parameter|argument))*[:\s'"]+compaction(?:_trigger)?\b/i.test(message) ||
-    /\bcompaction(?:_trigger)?\b['"]? (?:is )?(?:unsupported|not supported|invalid|unknown)\b/i.test(message)
+  return (/\b(?:unsupported|unknown|invalid|unrecognized|unexpected|does not support)(?: (?:input|item|type|value|parameter|argument))*[:\s'"]+compaction(?:_trigger)?\b/i.test(message) ||
+    /\bcompaction(?:_trigger)?\b['"]? (?:is )?(?:unsupported|not supported|invalid|unknown)\b/i.test(message)) && "protocol"
 }
 
 // Only an explicit protocol rejection before generation may retry as plain text.
@@ -103,9 +118,15 @@ export function run(input: {
     let accepted: Checkpoint | undefined
     for await (const event of result.stream) {
       if (event.type === "ping" || event.type === "steering-message") continue
-      if (event.type === "error" && !started && !input.signal.aborted && rejected(event.error, restored !== messages)) {
-        if (unsupported.size >= 32) unsupported.clear()
-        unsupported.add(scope)
+      const rejection = event.type === "error" && !started && !input.signal.aborted && rejected(event.error, restored !== messages)
+      if (rejection) {
+        if (rejection === "item" && input.replay) {
+          if (rejectedItems.size >= 256) rejectedItems.delete(rejectedItems.values().next().value!)
+          rejectedItems.add(itemKey(input.replay.item))
+        } else if (rejection === "protocol") {
+          if (unsupported.size >= 32) unsupported.delete(unsupported.keys().next().value!)
+          unsupported.set(scope, Date.now() + probeAfter)
+        }
         input.fallback()
         yield* input.build(messages).stream
         return

@@ -10,7 +10,7 @@ import { ContextCompactionTable as Table } from "./context-compaction.sql"
 import * as Log from "@redcode-ai/core/util/log"
 import { codeLocations } from "./compaction-locations"
 import { blocksCompaction, cleanReferenceEchoes, latestRequestIndex } from "./native-context"
-import type { Checkpoint, Replay } from "./llm/codex-compaction"
+import { usable as usableCheckpoint, type Checkpoint, type Replay } from "./llm/codex-compaction"
 
 const log = Log.create({ service: "session.context-compaction" })
 
@@ -122,7 +122,7 @@ export function sourceIDs(sessionID: SessionID): ReadonlySet<string> | undefined
 function latestCheckpoint(blocks: Block[] | undefined, scope: string | undefined) {
   if (!scope) return
   const latest = blocks?.findLast(b => b.active && b.checkpoint)
-  if (latest?.checkpoint?.scope === scope) return latest
+  if (latest?.checkpoint?.scope === scope && usableCheckpoint(latest.checkpoint)) return latest
 }
 
 export function replay(blocks: Block[] | undefined, scope: string | undefined): Replay | undefined {
