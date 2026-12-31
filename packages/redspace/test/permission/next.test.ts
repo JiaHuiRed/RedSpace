@@ -537,7 +537,7 @@ it.instance("reply - always persists approval and resolves", function* () {
   expect(yield* ask(bashRequest(SessionID.make("session_test2")))).toBeUndefined()
 }, { git: true })
 
-it.instance("reply - reject cancels all pending for same session", function* () {
+it.instance("reply - reject leaves independent requests in the same session pending", function* () {
   const a = yield* ask(bashRequest(SessionID.make("session_same"), {
     id: PermissionID.make("per_test4a"),
   })).pipe(Effect.forkScoped)
@@ -550,11 +550,12 @@ it.instance("reply - reject cancels all pending for same session", function* () 
   yield* waitForPending(2)
   yield* reply({ requestID: PermissionID.make("per_test4a"), reply: "reject" })
 
-  const [ea, eb] = yield* Effect.all([Fiber.await(a), Fiber.await(b)])
+  const ea = yield* Fiber.await(a)
   expect(Exit.isFailure(ea)).toBe(true)
-  expect(Exit.isFailure(eb)).toBe(true)
   if (Exit.isFailure(ea)) expect(Cause.squash(ea.cause)).toBeInstanceOf(Permission.RejectedError)
-  if (Exit.isFailure(eb)) expect(Cause.squash(eb.cause)).toBeInstanceOf(Permission.RejectedError)
+  expect((yield* list).map(item => item.id)).toEqual(["per_test4b"])
+  yield* reply({ requestID: PermissionID.make("per_test4b"), reply: "once" })
+  yield* Fiber.join(b)
 })
 
 it.instance("reply - always resolves matching pending requests in same session", function* () {
@@ -784,8 +785,7 @@ it.instance("real pending source read is the only mobile offer and rejection doe
   invalidateMobileApprovalPolicy()
   expect(yield* svc.mobileReply!({ ...staleCard, sessionID, decision: "once" })).toBe(false)
   expect(yield* svc.mobilePending!(sessionID)).toEqual([])
-  const [cleanup] = yield* svc.list()
-  yield* svc.reply({ requestID: cleanup!.id, reply: "reject" })
+  yield* rejectAll()
   yield* Fiber.await(stale)
   yield* Fiber.await(edited)
   yield* Fiber.await(mocked)

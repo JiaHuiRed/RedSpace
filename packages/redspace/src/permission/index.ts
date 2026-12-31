@@ -317,8 +317,7 @@ export const layer = Layer.effect(
       const proof = card?.proof
       if (!card || !proof || card.ticket !== input.ticket) return false
       if (!(yield* Effect.promise(() => mobileReadMatches(proof)))) return false
-      // After the last asynchronous check, compare and remove in one turn. Do
-      // not use the desktop reply path: its reject cascades to sibling requests.
+      // Bind the proof to this read and settle only its ticket after the last asynchronous check.
       if (
         owner.pending.get(input.requestID) !== item ||
         mobileCurrent(item, owner, directory, input.sessionID) !== card ||
@@ -471,18 +470,6 @@ export const layer = Layer.effect(
           requestID: existing.info.id,
           reply: input.reply,
         })
-
-        for (const [id, item] of pending.entries()) {
-          if (item.info.sessionID !== existing.info.sessionID) continue
-          owners.delete(id)
-          pending.delete(id)
-          yield* Deferred.fail(item.deferred, new RejectedError())
-          yield* bus.publish(Event.Replied, {
-            sessionID: item.info.sessionID,
-            requestID: item.info.id,
-            reply: "reject",
-          })
-        }
         return
       }
 
