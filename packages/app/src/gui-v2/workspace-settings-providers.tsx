@@ -103,14 +103,18 @@ function LoadFailure(props: { onRetry: () => void }) {
   )
 }
 
+// Whitelist the identification fields. URLs, keys and headers never leave the editor.
+export type NewProviderDraft = { entry?: { providerID: string; name: string } }
+
 export function ProvidersSection(props: {
+  draft?: NewProviderDraft
   client?: OpencodeClient
   connectIntent: boolean
   onConnectHandled: () => void
 }) {
   const language = useLanguage()
   const data = useProviderData(props)
-  const [editing, setEditing] = createSignal<string | "new">()
+  const [editing, setEditing] = createSignal<string | undefined>(props.draft?.entry && !props.connectIntent ? "new" : undefined)
   const [connecting, setConnecting] = createSignal<string | "select">()
   const [notice, setNotice] = createSignal<{ tone: "ok" | "warn"; text: string }>()
   const [disconnectState, setDisconnectState] = createStore<{ busy?: string; error?: string }>({})
@@ -123,6 +127,7 @@ export function ProvidersSection(props: {
   })
 
   const reset = () => {
+    if (props.draft) props.draft.entry = undefined
     setEditing(undefined)
     setNotice(undefined)
   }
@@ -315,6 +320,7 @@ export function ProvidersSection(props: {
                 <ProviderEditor
                   client={props.client!}
                   providerID={target() === "new" ? undefined : target()}
+                  draft={target() === "new" ? props.draft : undefined}
                   rawConfig={data.config() ?? {}}
                   catalog={data.catalog()}
                   onCancel={reset}
@@ -349,6 +355,7 @@ export function ProvidersSection(props: {
 }
 
 function ProviderEditor(props: {
+  draft?: NewProviderDraft
   client: OpencodeClient
   providerID?: string
   rawConfig: RawConfig
@@ -358,12 +365,15 @@ function ProviderEditor(props: {
 }) {
   const language = useLanguage()
   const existing = () => (props.providerID ? props.rawConfig.provider?.[props.providerID] : undefined)
-  const [form, setForm] = createStore<FormState>(initProviderForm(props.providerID, existing()))
+  const scratch = props.draft
+  const [form, setForm] = createStore<FormState>({ ...initProviderForm(props.providerID, existing()), ...scratch?.entry })
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal<string>()
 
   const setField = (key: "providerID" | "name" | "baseURL" | "apiKey", value: string) => {
     setForm(key, value)
+    if (scratch && (key === "providerID" || key === "name"))
+      scratch.entry = { providerID: form.providerID, name: form.name }
     if (key !== "apiKey") setForm("err", key, undefined)
   }
 
@@ -384,6 +394,7 @@ function ProviderEditor(props: {
   const save = async (event: SubmitEvent) => {
     event.preventDefault()
     if (busy()) return
+    const submitted = scratch?.entry
     const disabledProviders = props.rawConfig.disabled_providers ?? []
     const existingIDs = new Set([
       ...(props.catalog?.providers ?? []).map((provider) => provider.id),
@@ -425,6 +436,7 @@ function ProviderEditor(props: {
       // Same-window signal for the model picker: it re-reads the provider
       // catalog instead of guessing when a save has settled.
       window.dispatchEvent(new Event("gui-v2:catalog-changed"))
+      if (scratch && scratch.entry === submitted) scratch.entry = undefined
       props.onSaved(result.name, savedKeyShadowedByConfig(existing(), result.key))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
