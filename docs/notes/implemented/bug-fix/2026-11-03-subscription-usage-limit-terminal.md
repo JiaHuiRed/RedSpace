@@ -43,6 +43,7 @@ AI SDK 把所有 429 都标成 `isRetryable: true`，`SessionRetry.policy` 据�
 - 返回 `isRetryable: false`，沿用现有 `halt` 路径：本轮立刻以错误结束，会话转 idle，UI 错误卡片与桌宠 error 状态都会出现。
 - 错误 message 直接写清哪个窗口、何时重置、该做什么：ChatGPT 从 `limit_window_minutes` + `resets_at` / `resets_in_seconds` 组装；GLM 保留供应商原文并追加「已停止自动重试」。
 - 瞬时限流保持可重试：GLM `1302`（rate limit for requests）、`1305`（overloaded）、普通 5xx、断流/首事件超时都不受影响。
+- [阅读器的实时提示与历史消息](../../../../packages/app/src/gui-v2/turn-failure.ts)优先识别用量窗口，避免把附带「余额不足」的额度错误归为充值问题，或把所有 429 都说成请求过频。保留服务端已给出的窗口、重置时间和停止重试状态，不在回看时按当前时间重算，也不回显原始响应体。显示分类不参与重试决策。
 
 判定放在错误解析层而不是 `SessionRetry.retryable()`：原始 `APICallError` 与归一化后的 `APIError` 都会经过 `MessageV2.fromError`，解析层改一次就能让生产路径的两道判定一致；测试同时守住原始错误和归一化结果。
 

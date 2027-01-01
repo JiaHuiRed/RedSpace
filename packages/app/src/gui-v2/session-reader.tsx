@@ -3,6 +3,7 @@ import { workspaceAppearance } from "./workspace-settings-state"
 import { HISTORY_MIME, useReaderActions } from "./reader-actions"
 import { composerIntent, runDirect, type DirectAction } from "./composer-intent"
 import { errorDetail, responseStatus } from "./session-error"
+import { describeTurnError } from "./turn-failure"
 import { SideDock } from "./side-dock"
 import { SideChatEntry, SideSelection } from "./side-chat-entry"
 import { SideChatPanel } from "./side-chat"
@@ -58,7 +59,7 @@ import { ProjectPanel, WorkspaceFileReview } from "./project-panel"
 import { CLIPBOARD_MIME, clipboardText, useIslandClipboard, type ClipboardItem } from "./island-clipboard"
 import { commentContext, createReviewDraft, type ReviewAnchor, type ReviewComment } from "./review-comments"
 import { ReviewCommentList } from "./review-comment-list"
-import { SessionMessageContent, type SessionMessageActions } from "./session-content"
+import { SessionMessageContent, TurnErrorNotice, type SessionMessageActions } from "./session-content"
 import { ComposerCompletion, type CompletionItem } from "./composer-completion"
 import { activeTrigger, replaceTrigger, type Trigger } from "./composer-triggers"
 import { insertSkillText, SkillDeck, type SkillCommand } from "./skill-deck"
@@ -707,6 +708,15 @@ export function SessionReader(props: SessionReaderProps) {
   // 发送态与草稿版本分开：确认期间继续输入的新草稿不能被迟到的受理结果清掉。
   const [sending, setSending] = createSignal(false)
   const [sendError, setSendError] = createSignal<string | null>(null)
+  const sessionError = createMemo(() => {
+    const live = feed.lastError
+    if (!live?.failure || !stuck() || feed.newer || feed.preview) return live
+    // The same failure can arrive on both SSE and the saved assistant row.
+    // Keep the banner when reading history, not twice at the live edge.
+    const last = feed.rows.at(-1)?.info
+    if (last?.role === "assistant" && last.error && describeTurnError(last.error).message === live.message) return
+    return live
+  })
   const [action, setAction] = createStore({
     prefix: /^[!/]/.test(initialDraft) ? initialDraft : "",
     literal: false,
@@ -1769,7 +1779,7 @@ export function SessionReader(props: SessionReaderProps) {
     input: { attempt: SendAttempt; version: number },
     postAccepted: boolean,
     error: unknown,
-    detail = errorDetail(error),
+    detail = describeTurnError(error).message,
   ) {
     // 最后一次对账期间可能已收到回执、撤回消息或换稿。
     if (!ownsAttempt(input.attempt)) return
@@ -3904,12 +3914,8 @@ export function SessionReader(props: SessionReaderProps) {
               </p>
             )}
           </Show>
-          <Show when={!sendError() && feed.lastError}>
-            {(error) => (
-              <p class="session-reader-error" data-slot="session-error" role="alert">
-                {error().message}
-              </p>
-            )}
+          <Show when={!sendError() && sessionError()}>
+            {(notice) => <TurnErrorNotice slot="session-error" error={notice()} />}
           </Show>
         </div>
         </Show>
@@ -3919,7 +3925,7 @@ export function SessionReader(props: SessionReaderProps) {
   )
   if (!liveSessionID || !props.session || props.session.parentID) return reader
   return (
-    <div class="side-chat-host">
+    <div class="side-chat-host" data-side-chat={sideChatOpen() || undefined}>
       {reader}
       <Show when={sideChat()} keyed>
         {(store) => <Show when={!paired() && store.visible()}>{panel(store)}</Show>}

@@ -376,7 +376,6 @@ export function WorkspaceSplit(props: {
         data-view={compact() ? reading() ? "reader" : "side" : undefined}
         data-stacked={(!!pane() && stacked()) || undefined}
         ref={frame}
-        style={{ "--side-share": `${share() * 100}%` }}
       >
         <Show when={compact()}>
           <button type="button" class="gui-v2-button gui-v2-split-toggle" data-action="switch-split-view"
@@ -387,6 +386,7 @@ export function WorkspaceSplit(props: {
           <aside
             class="gui-v2-side"
             ref={aside}
+            style={{ "flex-basis": `${share() * 100}%` }}
             aria-label={
               activeChild()
                 ? labels.child

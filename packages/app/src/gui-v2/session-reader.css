@@ -447,6 +447,18 @@
   white-space: nowrap;
 }
 
+/* Child and parent receipts are independent. Keep both readable on narrow panes. */
+.session-reader-toggle[data-nested-issue] {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.session-reader-toggle[data-nested-issue] .session-reader-tool-title {
+  flex: 1 1 10em;
+}
+.session-reader-toggle[data-nested-issue] .session-reader-status + .session-reader-status {
+  margin-left: 0;
+}
+
 /* Chat bubbles must fit the pane even when a tool title is one long file path. */
 :where(.gui-v2-main[data-workspace="chat"], .daily-dock) .gui-v2-tool-head .session-reader-toggle {
   flex-wrap: wrap;
@@ -684,6 +696,17 @@
 .session-reader-jump:hover:not(:focus-visible) {
   outline: 1px solid var(--v2-theme-accent);
   outline-offset: -1px;
+}
+
+/* Only the two siblings below the transcript consume its live width.
+   Do not propagate a fresh inherited value down every message on each drag. */
+@property --session-reader-compose-width {
+  syntax: "<length-percentage>";
+  inherits: false;
+  initial-value: 100%;
+}
+[data-component="session-reader"] > :is(.session-reader-compose-shell, .session-recovery) {
+  --session-reader-compose-width: inherit;
 }
 
 .session-reader-compose-shell {
@@ -1068,6 +1091,14 @@
   font-size: var(--v2-type-secondary);
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.session-reader-error > strong {
+  display: block;
+  color: color-mix(in srgb, var(--v2-state-fg-danger) 80%, var(--v2-text-text-base));
+  font-weight: 600;
+}
+.session-reader-error > span {
+  color: var(--v2-text-text-base);
 }
 
 /* 唯一未确认发送：原文单独展示，取回/放弃都必须显式操作。 */
@@ -1597,7 +1628,7 @@
 .side-chat-host {
   display: contents;
 }
-.side-chat-host:has(> [data-slot="side-chat"]) {
+.side-chat-host[data-side-chat] {
   container: side-chat-host / inline-size;
   position: relative;
   display: flex;
@@ -1663,7 +1694,7 @@
   cursor: default;
 }
 
-.gui-v2-split .side-chat-host:has(> [data-slot="side-chat"]) [data-component="reader-capsules"] {
+.gui-v2-split .side-chat-host[data-side-chat] [data-component="reader-capsules"] {
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;

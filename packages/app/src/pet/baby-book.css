@@ -28,11 +28,6 @@ section.bean-book {
   font: inherit;
   user-select: text;
 }
-/* The close button may overlap the Electron title bar on short windows. */
-[data-component="gui-v2"]:has(.bean-book-dialog:modal) .gui-v2-header,
-[data-component="gui-v2"]:has(.bean-book-dialog:modal) .gui-v2-header * {
-  -webkit-app-region: no-drag;
-}
 .bean-book-dialog::backdrop {
   background: color-mix(in srgb, #14121d 62%, transparent);
   backdrop-filter: blur(2px);

@@ -134,7 +134,7 @@ button.gui-v2-byline-avatar {
   line-height: 16px;
 }
 /* 标签已经占走头部左侧的弹性空隙；用量的 auto margin 再分一次会把头像推到中间。 */
-.session-reader-row-head:has(> .session-reader-delivery) .session-reader-usage {
+.session-reader-row[data-delivery] > .session-reader-row-head .session-reader-usage {
   margin-inline-start: 0;
 }
 /* 模型正文里的远程图片：点击引用后才在这里出现，不自动请求。 */

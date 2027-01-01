@@ -127,7 +127,8 @@ for (const method of ["mouse", "keyboard"] as const)
     await expect.poll(gap).toBeLessThan(2)
     await expect(latest).toBeHidden()
     await emit([event("session.error", { sessionID, error: { name: "ProviderAuthError", data: { message: "New error" } } })])
-    await expect(banner).toHaveText("New error")
+    await expect(banner).toContainText(/authentication failed.*Sign in|鉴权失败.*登录/)
+    await expect(banner).not.toContainText("New error")
   })
 
 for (const withDeliverable of [false, true]) {
