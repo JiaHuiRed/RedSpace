@@ -18,6 +18,7 @@ import { join, dirname } from "path"
 import { fileURLToPath } from "url"
 import { existsSync, readFileSync } from "fs"
 import { parse as parseJsonc, printParseErrorCode, type ParseError } from "jsonc-parser"
+import { MAX_TOKENS } from "../packages/redspace/src/config/native-compaction"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const root = join(__dirname, "..")
@@ -126,6 +127,21 @@ if (suggestions !== undefined) {
   }
   for (const field of Object.keys(suggestions)) {
     LOCAL_OVERRIDES.set(`composer_suggestions.${field}`, "下一步联想由用户在工程页按账号偏好设置")
+  }
+}
+// 模型 ID 可以含点和斜杠。按原始映射校验并登记，不能从扁平键反推，更不能放行整个 compaction。
+const thresholds = isRecord(config.compaction) ? config.compaction.model_thresholds : undefined
+if (thresholds !== undefined) {
+  if (!isRecord(thresholds)) {
+    console.error("[check-config-shadowing] 无效的 compaction.model_thresholds 配置")
+    process.exit(1)
+  }
+  for (const [id, value] of Object.entries(thresholds)) {
+    if (!/^[^/\s]+\/\S+$/.test(id) || typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > MAX_TOKENS) {
+      console.error("[check-config-shadowing] 压缩阈值应为 provider/model 对应的 0 至 " + MAX_TOKENS + " 整数")
+      process.exit(1)
+    }
+    LOCAL_OVERRIDES.set(`compaction.model_thresholds.${id}`, "模型选择器按个人可用窗口保存压缩阈值，0 表示恢复默认")
   }
 }
 if (seedDiff.includes("shell") && typeof main.shell === "string") {

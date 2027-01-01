@@ -39,6 +39,29 @@ test("两个角色恢复继承仍能通过", () => {
   expect(check({ subagent_models: { explore: "inherit", execute: "inherit" } }).code).toBe(0)
 })
 
+test("模型选择器保存和重置个人压缩阈值不阻断推送", () => {
+  const model_thresholds = {
+    "openai/gpt-6.3-astra": 300_000,
+    "openai/gpt-6.3-astra-fast": 300_000,
+    "gateway/organization/model": 2_000_000,
+    "deepseek/deepseek-flash": 0,
+  }
+  expect(check({ compaction: { ...seed.compaction, model_thresholds } }).code).toBe(0)
+  const result = check({ compaction: { ...seed.compaction, model_thresholds, model_threshholds: 42 } })
+  expect(result.code).toBe(1)
+  expect(result.output).toContain("只在 jsonc：compaction.model_threshholds")
+  expect(result.output).not.toContain("只在 jsonc：compaction.model_thresholds.")
+})
+
+test("压缩阈值只认可按供应商和模型保存的整数，不放过畸形键值", () => {
+  for (const model_thresholds of [
+    { model: 100 }, { "provider/": 100 }, { "provider/id": { nested: 1 } },
+    ...[-1, 0.5, 2_000_001, "300000", null, []].map((value) => ({ "provider/id": value })),
+  ]) {
+    expect(check({ compaction: { ...seed.compaction, model_thresholds } }).code).toBe(1)
+  }
+})
+
 test("不完整的双档配置和未知的继承值不算个人偏好", () => {
   const result = check({ subagent_models: { explore: { light: pair.light }, execute: "auto" } })
   expect(result.code).toBe(1)
