@@ -1261,6 +1261,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
   })
 
   const readerActions = createReaderActions()
+  const dockClient = () => dock.state.open && hasDock() && client()
   return (
     <SideDock.Provider value={dock}>
     <ReaderActions.Provider value={readerActions}>
@@ -1467,10 +1468,10 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
         <VoiceContext.Provider value={props.voice}>
         <SelectedFilePathContext.Provider value={props.pathForSelectedFile}>
         <Show when={dock.state.notice}><div class="side-dock-notice" role="status">{dock.state.notice}</div></Show>
-        <div class="gui-v2-panes">
+        <div class="gui-v2-panes" data-daily-dock={dockClient() ? "" : undefined}>
         <WorkspaceSplit
           dailyDock={
-            <Show when={dock.state.open && hasDock() && client()} keyed>
+            <Show when={dockClient()} keyed>
               {(api) => (
                 <SideDockPanel dock={dock} client={api} companions={companions()} onSelect={(id) => setHome("companionID", id)}>
                   <Show when={dailyOwner()} keyed>

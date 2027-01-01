@@ -325,10 +325,10 @@
 }
 @container gui-v2-split (width < 960px) {
   .workbench-home .daily-conversation { container: daily / inline-size; }
-  .gui-v2-split:has(+ .daily-dock) .gui-v2-main[data-reader] { padding-inline: 10px; }
+  .gui-v2-panes[data-daily-dock] .gui-v2-main[data-reader] { padding-inline: 10px; }
 }
 @container workspace-panes (width < 740px) {
-  .gui-v2-split:has(+ .daily-dock) { display: none; }
+  .gui-v2-panes[data-daily-dock] > .gui-v2-split { display: none; }
   .daily-dock { flex: 1; padding: 8px; }
 }
 @media (max-width: 700px) {

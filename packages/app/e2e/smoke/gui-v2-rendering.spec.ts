@@ -193,6 +193,9 @@ test("V2 virtual reader keeps a reading anchor across capped prepend and reveals
     return { id: visible.dataset.rowId, offset: visible.getBoundingClientRect().top - top }
   })
   await page.setViewportSize({ width: 880, height: 720 })
+  // ResizeObserver switches the desktop dock to a closed overlay. Measure
+  // the final width rather than racing the disappearing collapse button.
+  await expect(page.locator('[data-component="reader-capsules"]')).toHaveAttribute("data-open", "false")
   const readingRow = viewport.locator(`[data-row-id="${reading.id}"]`)
   await expect(readingRow).toBeInViewport()
   await expect
@@ -209,8 +212,6 @@ test("V2 virtual reader keeps a reading anchor across capped prepend and reveals
     )
     .toBeLessThan(5)
   expect(await viewport.locator(row).count()).toBeLessThan(40)
-  const collapse = page.locator('[data-action="collapse-capsules"]')
-  if (await collapse.isVisible()) await collapse.click()
   await page.locator('[data-component="session-reader"] [data-slot="latest"]').click({ timeout: 5000 })
   const tail = viewport.getByText(fixture.sample.expected.tailText, { exact: true })
   await expect(tail).toBeAttached()

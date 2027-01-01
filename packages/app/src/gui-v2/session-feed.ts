@@ -1,7 +1,7 @@
 import { messageForDisplay } from "@redcode-ai/core/util/message-display"
 import { displaySuffix, replayDelta, retainStreamPrefix, type DisplayWindow, type DisplayDelta } from "./stream-replay"
 import { partForDisplay } from "@redcode-ai/core/util/tool-diagnostics"
-import type { Event, EventSessionError, Message, MessageVersionGroup, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
+import type { Event, Message, MessageVersionGroup, OpencodeClient, Part } from "@redcode-ai/sdk/v2/client"
 import { batch, createEffect, createMemo, on, onCleanup } from "solid-js"
 import { createStore, produce, reconcile, unwrap } from "solid-js/store"
 import { createEventBatch } from "@/context/global-sync/event-batch"
@@ -26,6 +26,7 @@ import { createReaderFrame } from "./reader-frame"
 import { createReadSlot, type ReadLease } from "./reader-requests"
 import { createEventSource, type SessionEventSource } from "./session-event-source"
 import { responseStatus, retryableRead } from "./session-error"
+import { describeTurnError } from "./turn-failure"
 import { sessionWindowCache } from "./session-window-cache"
 export type { SessionEventSource } from "./session-event-source"
 
@@ -53,7 +54,7 @@ const CATCH_UP_RETRY_MS = [500, 1000]
 export type SessionFeedStatus = "loading" | "ready" | "error"
 export type SessionFeedRow = { info: Message; parts: Part[] }
 // session.error 是当前执行的临时提示，历史失败仍由对应的消息行展示。
-export type SessionFeedError = { id: string; message: string }
+export type SessionFeedError = { id: string } & ReturnType<typeof describeTurnError>
 
 // 视口读取意图的最小投影：following=true 表示用户还贴着尾部（可以丢最旧边），
 // false 表示用户已上翻读历史（满窗时必须保住已有行，标 newer 等显式回底）。
@@ -116,13 +117,6 @@ const abortError = () => new DOMException("superseded", "AbortError")
 const isMissingMessageError = (error: unknown) => {
   const status = responseStatus(error)
   return status === 400 || status === 404
-}
-
-function sessionErrorMessage(error: NonNullable<EventSessionError["properties"]["error"]>) {
-  const data = "data" in error ? error.data : undefined
-  const message =
-    data && typeof data === "object" && "message" in data && typeof data.message === "string" ? data.message.trim() : ""
-  return message || error.name
 }
 
 const byRowTime = (a: SessionFeedRow, b: SessionFeedRow) => compareTime(a.info, b.info)
@@ -524,7 +518,7 @@ export function createSessionFeed(
       }
       case "session.error": {
         if (payload.properties.sessionID !== sessionID || !payload.properties.error) return
-        setState("lastError", { id: payload.id, message: sessionErrorMessage(payload.properties.error) })
+        setState("lastError", { id: payload.id, ...describeTurnError(payload.properties.error) })
         return
       }
       case "session.deleted": {

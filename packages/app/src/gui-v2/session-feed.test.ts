@@ -343,7 +343,7 @@ function partRemoved(messageID: string, partID: string) {
 function sessionError(id: string, target: string, message: string) {
   return event({
     id, type: "session.error",
-    properties: { sessionID: target, error: { name: "ProviderAuthError", data: { providerID: "test", message } } },
+    properties: { sessionID: target, error: { name: "UnknownError", data: { message } } },
   })
 }
 
@@ -1991,16 +1991,24 @@ describe("createSessionFeed", () => {
 
     const seen: string[] = []
     const off = harness.feed.subscribe((payload) => seen.push(payload.type))
-    harness.stream()!.push("/gui-v2/session-feed", sessionError("evt_err", "ses_feed", "bad key"))
-    await waitFor(() => harness.feed.lastError?.message === "bad key")
-    expect(harness.feed.lastError?.id).toBe("evt_err")
+    harness.stream()!.push("/gui-v2/session-feed", event({
+      id: "evt_err", type: "session.error",
+      properties: { sessionID: "ses_feed", error: { name: "ProviderAuthError", data: { providerID: "test", message: "bad key" } } },
+    }))
+    await waitFor(() => harness.feed.lastError?.id === "evt_err")
+    expect(harness.feed.lastError?.message).toMatch(/Sign in|登录/)
+    expect(harness.feed.lastError?.message).not.toContain("bad key")
     // 错误不改消息窗口。
     expect(harness.feed.rows.map((row) => row.info.id)).toEqual(["msg_1"])
 
     // 其他会话的错误不能覆盖本会话状态。
     harness.stream()!.push("/gui-v2/session-feed", sessionError("evt_other", "ses_other", "other error"))
     await flushTick()
-    expect(harness.feed.lastError?.message).toBe("bad key")
+    expect(harness.feed.lastError?.id).toBe("evt_err")
+    harness.stream()!.push("/gui-v2/session-feed", sessionError("evt_next", "ses_feed", "file not found"))
+    await waitFor(() => harness.feed.lastError?.id === "evt_next")
+    expect(harness.feed.lastError?.message).toBe("file not found")
+    expect(harness.feed.lastError?.failure).toBeUndefined()
     expect(seen).toContain("session.error")
     off()
     harness.dispose()

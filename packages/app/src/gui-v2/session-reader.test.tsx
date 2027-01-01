@@ -13,6 +13,7 @@ import { createStore, reconcile } from "solid-js/store"
 import { render } from "solid-js/web"
 import * as realFeed from "./session-feed"
 import type { SessionFeed, SessionFeedError, SessionFeedRow } from "./session-feed"
+import { describeTurnError } from "./turn-failure"
 import { readerDraftKey, readerUnconfirmedKey, SessionReader, type SessionReaderProps } from "./session-reader"
 import { SessionTurnRail } from "./session-turn-rail"
 import { clearSessionViews, sessionView } from "./session-view"
@@ -209,13 +210,7 @@ function fakeFeed(seed: {
     },
     pushEvent(event) {
       if (event.type === "session.error" && event.properties.sessionID === sessionID && event.properties.error) {
-        const error = event.properties.error
-        const data = "data" in error ? error.data : undefined
-        const message =
-          data && typeof data === "object" && "message" in data && typeof data.message === "string"
-            ? data.message
-            : error.name
-        setLastError({ id: event.id, message })
+        setLastError({ id: event.id, ...describeTurnError(event.properties.error) })
       }
       for (const listener of [...subscribers]) listener(event)
     },
@@ -1403,6 +1398,25 @@ test("a 4xx rejection restores the original only into an empty draft", async () 
     expect(sendButton(second.root).disabled).toBe(false)
   } finally {
     second.dispose()
+  }
+})
+
+test("provider guidance does not imply an unconfirmed send was rejected or retry it", async () => {
+  resetReaderStorage()
+  const error = { name: "ProviderAuthError", data: { providerID: "test", message: "private diagnostic" } }
+  const { client, prompts } = sendClient({ prompt: () => Promise.reject(error), lookup: () => undefined })
+  const view = await mount(fakeFeed({ rows }), client)
+  try {
+    typeDraft(view.root, "keep until confirmed")
+    sendButton(view.root).click()
+    const warning = () => view.root.querySelector('[data-slot="send-error"]')?.textContent
+    await waitFor(() => !!warning(), "delivery status")
+    expect(warning()).toMatch(/Delivery not confirmed.*Sign in/)
+    expect(view.root.textContent).not.toContain("private diagnostic")
+    expect(view.root.querySelector('[data-slot="unconfirmed"]')?.textContent).toContain("keep until confirmed")
+    expect(prompts).toHaveLength(1)
+  } finally {
+    view.dispose()
   }
 })
 

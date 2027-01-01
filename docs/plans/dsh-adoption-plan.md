@@ -28,11 +28,18 @@ RedSpace 独立演进。参考 [DeepSeek Harness](https://github.com/deepseek-ai
 | 已验收 | [拖入草稿引用](https://github.com/deepseek-ai/deepseek-harness/commit/305c7ecd86570b2c8c60359927f4b1c228c2bf73) | [浏览器回归](../../packages/app/e2e/smoke/gui-v2-search.spec.ts)验证拖标题引用会话，拖命中引用预览片段。都保留已有草稿，不切会话、不发送、不改权限。撤销恢复原文和「改发文字」选择；首页不会因此创建会话。 |
 | 已验收 | [局部复制 Markdown](https://github.com/deepseek-ai/deepseek-harness/commit/087f4e17649be1d89dd0b40e55f9a40357d74332) | 在同一条旧回复里从链接选到表格末尾，剪贴板只含选中的列表、链接、行内代码和表格。[只选部分表格](../../packages/app/src/gui-v2/selection-markdown.test.tsx)时保留列位置，不带入未选中的表头。 |
 
+### 第四批：长会话和工具反馈
+
+| 状态 | 问题与来源 | RedSpace 验收结果 |
+| --- | --- | --- |
+| 已验收 | [样式重算基准](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/benchmarks/transcript-restyle-browser/README.zh.md#L13) | [500 回合样本](../notes/implemented/bug-fix/2026-12-06-gui-v2-virtual-reader.md#旧消息样式重算)中，输入、草稿增高、流式追加和侧栏移动影响的旧消息从 7 条降至 0 条，纯 DOM 对照从 39 条降至 0 条。拖柄按下和松开时的重算单列。 |
+| 已验收 | [工具活动摘要](https://github.com/deepseek-ai/deepseek-harness/commit/b4b1ef5acb4fd357459edaab9537ee2efe7b7bff) | 同类内置读搜全部完成才显示「读取 × 6」或「搜索 × 6」。混合调用保留完成数；[外层成功、子调用失败](../../packages/app/e2e/smoke/gui-v2-reader-feedback.spec.ts)时，折叠仍提示异常，展开可定位失败项。 |
+| 已验收 | [错误指引](https://github.com/deepseek-ai/deepseek-harness/commit/43d08a3062eb59ff8b2a12443d7d6eccaea2a90f) | 实时提示与历史消息共用[错误分类和操作建议](../../packages/app/src/gui-v2/turn-failure.ts)。区分鉴权、余额、用量上限、瞬时限流和上下文过长，保留已知重置或重试时间。跟随最新消息时，同一错误只显示一次。 |
+
 ### 后续批次
 
 | 批次 | 先做什么 | 如何判断值得保留 |
 | --- | --- | --- |
-| 四：长会话和工具反馈 | [样式重算基准](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/benchmarks/transcript-restyle-browser/README.zh.md#L13)、[工具活动摘要](https://github.com/deepseek-ai/deepseek-harness/commit/b4b1ef5acb4fd357459edaab9537ee2efe7b7bff)、[错误指引](https://github.com/deepseek-ai/deepseek-harness/commit/43d08a3062eb59ff8b2a12443d7d6eccaea2a90f) | 输入一个字、撑高草稿、拖动侧栏和流式追加时，除了测帧耗时，还要查哪些旧消息被重算。只在子调用同类时显示「读取 × 6」，失败可查。鉴权、余额、限流和上下文不足各有下一步。 |
 | 五：压缩与模型评测 | 借鉴[实验审查器的指令摘要](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/experimental/auto-review/src/policy.ts#L59)，不引入审批代理 | 「按第二个来，先别推」须还原具体动作、对象、范围和仍生效的限制。不能把助手建议、工具输出或过期指令变成用户授权。进度说明看是否讲清关键发现、阻塞和转向，不按条数打分。 |
 
 零散候选按需求再排：只归档已结束的会话，推荐选项显示徽标但不代选，电脑操作目标窗显示暂停状态，导入其他客户端 MCP 时先预览、去重并逐项确认。

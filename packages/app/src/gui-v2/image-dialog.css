@@ -23,12 +23,6 @@
   grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
 }
 
-/* Electron hit-tests the native title bar before the modal receives a mouse event. */
-[data-component="gui-v2"]:has(.gui-v2-image-dialog:modal) .gui-v2-header,
-[data-component="gui-v2"]:has(.gui-v2-image-dialog:modal) .gui-v2-header * {
-  -webkit-app-region: no-drag;
-}
-
 .gui-v2-image-dialog::backdrop {
   background: rgb(0 0 0 / 55%);
 }

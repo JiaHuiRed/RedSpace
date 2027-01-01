@@ -5,7 +5,7 @@ import { toolReceipt } from "@redcode-ai/core/util/tool-receipt"
 import { SessionConfirm } from "./session-confirm"
 import { bindDraftEscape } from "./workspace-shortcuts"
 import { ImageDialog } from "./image-dialog"
-import { errorDetail } from "./session-error"
+import { describeTurnError } from "./turn-failure"
 import { formatElapsed } from "@redcode-ai/core/util/session-format"
 import { DOCUMENT_REFERENCE_MIME, documentReferenceKind } from "@redcode-ai/core/util/document-reference"
 import { CODEX_VIDEO_REFERENCE_MIME, isCodexVideoFile, isMediaReferenceMime, mediaReferenceKind } from "@redcode-ai/core/util/media-reference"
@@ -67,6 +67,9 @@ const local = {
     openHtml: "Preview HTML",
     tools: (n: number) => n === 1 ? "1 tool" : `${n} tools`,
     reads: (n: number) => `Reads: ${n}`,
+    activityRead: "Read",
+    activitySearch: "Search",
+    childIssue: "Check child calls",
     edits: (n: number) => `Edits: ${n}`,
     failures: (n: number) => `Failed: ${n}`,
   },
@@ -92,6 +95,9 @@ const local = {
     openHtml: "预览网页",
     tools: (n: number) => `${n} 个工具`,
     reads: (n: number) => `读取 ${n} 次`,
+    activityRead: "读取",
+    activitySearch: "搜索",
+    childIssue: "子调用异常",
     edits: (n: number) => `改动 ${n} 次`,
     failures: (n: number) => `${n} 个失败`,
   },
@@ -136,17 +142,37 @@ const childLabels = {
   "not-started": "reader.tool.queuedCancel",
 } as const
 
+function readActivity(tool: string): LocalTextKey | undefined {
+  if (tool === "read") return "activityRead"
+  if (tool === "grep" || tool === "glob") return "activitySearch"
+}
+
 function programChildren(part: ToolPart) {
-  if (part.tool !== "run_code" || part.state.status === "pending") return []
-  const group = part.state.metadata?.nestedCalls as { parent?: unknown; children?: unknown } | undefined
-  if (group?.parent !== part.callID || !Array.isArray(group.children)) return []
-  return group.children.slice(0, 64).flatMap((row) => {
-    if (!row || typeof row.callID !== "string" || !row.callID.startsWith(part.callID + ":rc") ||
+  if (part.tool !== "run_code" || part.state.status === "pending") return
+  const meta = part.state.metadata
+  const group = meta?.nestedCalls as { parent?: unknown; children?: unknown } | undefined
+  if (!part.callID || group?.parent !== part.callID || !Array.isArray(group.children) || !group.children.length) return
+  const prefix = part.callID + ":rc"
+  const ids = new Set<string>()
+  const children = group.children.slice(0, 64).flatMap((row) => {
+    if (!row || typeof row.callID !== "string" || !row.callID.startsWith(prefix) ||
+        !/^[1-9]\d*$/.test(row.callID.slice(prefix.length)) || ids.has(row.callID) ||
         typeof row.tool !== "string" || !/^[a-zA-Z0-9_.-]{1,80}$/.test(row.tool) ||
         typeof row.state !== "string" || !Object.hasOwn(childLabels, row.state)) return []
+    ids.add(row.callID)
     const state = row.state as keyof typeof childLabels
-    return [{ tool: String(row.tool), state, label: t(childLabels[state]), checked: row.effect === "write-checked" }]
+    // Only the bound built-in can attest a read. A custom tool may have the same name.
+    const activity = row.started === true && row.effect === "read" ? readActivity(row.tool) : undefined
+    return [{ tool: String(row.tool), state, activity, checked: row.effect === "write-checked" }]
   })
+  const completed = children.filter((item) => item.state === "completed").length
+  const issue = completed !== group.children.length || (meta?.calls !== undefined && meta.calls !== group.children.length)
+  const activity = children[0]?.activity
+  const summary = !issue && activity && toolOutcome(part) === "completed" && meta?.calls === children.length &&
+    meta.truncated === false && children.every((item) => item.activity === activity)
+    ? `${text(activity)} × ${children.length}` : undefined
+  const count = `${completed}/${children.length}`
+  return { children, issue, count: summary ?? count, label: summary ?? `${t("reader.tool.children")} · ${t("reader.tool.completed")} ${count}` }
 }
 
 // A background launch is not a successful check, but waiting for its receipt
@@ -770,7 +796,8 @@ function ToolFold(props: {
   return (
     <div class="session-reader-fold" data-slot="tool" data-part-id={props.part.id} data-status={status()}>
       <div class="gui-v2-tool-head">
-        <button type="button" class="session-reader-toggle" aria-expanded={open()} onClick={toggle}>
+        <button type="button" class="session-reader-toggle" data-nested-issue={nested()?.issue || undefined}
+          aria-expanded={open()} onClick={toggle}>
           <ToolGlyph tool={props.part.tool} />
           <span class="session-reader-tool-name">
             {props.part.tool === "workspace_visit" ? (guiV2Locale === "zh" ? "查看工作区" : "Visit workspace") : props.part.tool}
@@ -778,11 +805,17 @@ function ToolFold(props: {
           <Show when={props.part.tool !== "workspace_visit" && title()}>
             <span class="session-reader-tool-title">{title()}</span>
           </Show>
-          <Show when={nested().length}>
-            <span class="session-reader-tool-count" data-slot="nested-count"
-              aria-label={t("reader.tool.children") + " · " + t("reader.tool.completed")}>
-              {nested().filter((item) => item.state === "completed").length}/{nested().length}
-            </span>
+          <Show when={nested()}>
+            {(program) => <>
+              <Show when={program().children.length}>
+                <span class="session-reader-tool-count" data-slot="nested-count" aria-label={program().label}>
+                  {program().count}
+                </span>
+              </Show>
+              <Show when={program().issue}>
+                <span class="session-reader-status" data-status="error" data-slot="nested-issue">{text("childIssue")}</span>
+              </Show>
+            </>}
           </Show>
           <Show when={attachments().length > 0}>
             <span class="session-reader-tool-count">
@@ -839,14 +872,14 @@ function ToolFold(props: {
       </Show>
       <Show when={open()}>
         <div class="session-reader-fold-body">
-          <Show when={nested().length}>
+          <Show when={nested()?.children.length}>
             <ol class="gui-v2-program-children" aria-label={t("reader.tool.children")}>
-              <For each={nested()}>
+              <For each={nested()?.children}>
                 {(item, index) => (
                   <li data-slot="nested-call" data-state={item.state}>
                     <span>{index() + 1}</span>
                     <code>{item.tool}</code>
-                    <span>{item.checked ? item.label + " · " + t("reader.tool.checked") : item.label}</span>
+                    <span>{t(childLabels[item.state])}{item.checked && " · " + t("reader.tool.checked")}</span>
                   </li>
                 )}
               </For>
@@ -1072,10 +1105,12 @@ function ToolGroup(props: { parts: readonly ToolPart[]; id: string; render: (par
     let reads = 0
     let edits = 0
     let failures = 0
+    let childIssue = false
     let background = 0
     let stopped = 0
     for (const part of props.parts) {
       const outcome = toolOutcome(part)
+      if (bundled() && part.tool === "run_code") childIssue ||= !!programChildren(part)?.issue
       if (outcome === "background") background++
       if (outcome === "stopped") stopped++
       if (outcome === "error" || outcome === "blocked" || outcome === "unknown") failures++
@@ -1083,7 +1118,7 @@ function ToolGroup(props: { parts: readonly ToolPart[]; id: string; render: (par
       if (part.tool === "read") reads++
       if (FILE_EDIT_TOOLS.has(part.tool)) edits++
     }
-    return { reads, edits, failures, background, stopped }
+    return { reads, edits, failures, background, stopped, childIssue }
   })
   return (
     <div class="session-reader-tool-group" data-slot="tool-group" data-grouped={bundled() ? "" : undefined}>
@@ -1120,6 +1155,9 @@ function ToolGroup(props: { parts: readonly ToolPart[]; id: string; render: (par
           </Show>
           <Show when={counts().failures}>
             <span class="session-reader-tool-failures" data-slot="tool-group-failures">{labels().failures(counts().failures)}</span>
+          </Show>
+          <Show when={counts().childIssue}>
+            <span class="session-reader-tool-failures" data-slot="tool-group-nested-issue">{text("childIssue")}</span>
           </Show>
         </button>
       </Show>
@@ -1252,6 +1290,19 @@ function ReplyActions(props: {
   )
 }
 
+export function TurnErrorNotice(props: {
+  slot: "message-error" | "session-error"
+  error: ReturnType<typeof describeTurnError>
+}) {
+  return (
+    <p class="session-reader-error" data-slot={props.slot} role="alert">
+      <Show when={props.error.failure} fallback={props.error.message}>
+        {(failure) => <><strong>{failure().title}</strong> <span>{failure().hint}</span></>}
+      </Show>
+    </p>
+  )
+}
+
 export function SessionMessageContent(props: SessionMessageContentProps) {
   let body!: HTMLDivElement
   const user = () => props.row.info.role === "user"
@@ -1307,7 +1358,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
   // provider 失败可能只留下 assistant 行上的 error，没有可显示的 part；不能因此整行空白。
   const error = createMemo(() => {
     const info = props.row.info
-    return info.role === "assistant" && info.error ? (errorDetail(info.error) ?? info.error.name) : undefined
+    return info.role === "assistant" && info.error ? describeTurnError(info.error) : undefined
   })
   const version = createMemo(() =>
     user() && props.actions?.versions ? props.actions.versions(props.row.info.id) : undefined,
@@ -1358,11 +1409,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
             }}
           </For>
           <Show when={error()}>
-            {(message) => (
-              <p class="session-reader-error" data-slot="message-error" role="alert">
-                {message()}
-              </p>
-            )}
+            {(notice) => <TurnErrorNotice slot="message-error" error={notice()} />}
           </Show>
         </div>
         <Show when={!user() && parts().some((item) => item.type === "text" && !item.synthetic)}>

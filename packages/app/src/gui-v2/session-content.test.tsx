@@ -426,6 +426,92 @@ test("reasoning and tool bodies stay collapsed until expanded", async () => {
   }
 })
 
+function receipts(...tools: string[]) {
+  return tools.map((tool, i) => ({
+    callID: `call:rc${i + 1}`, tool, started: true, state: "completed", effect: "read",
+  }))
+}
+
+function program(children: unknown[], metadata: Record<string, unknown> = {}) {
+  return {
+    id: "prt_nested", sessionID, messageID: "msg_nested", type: "tool", callID: "call", tool: "run_code",
+    state: {
+      status: "completed", input: { description: "Inspect files" }, title: "run_code: Inspect files",
+      time: { start: 1, end: 2 }, output: "PROGRAM_OUTPUT",
+      metadata: { calls: children.length, truncated: false, nestedCalls: { parent: "call", children }, ...metadata },
+    },
+  } satisfies ToolPart
+}
+
+test("run_code summarizes only final, homogeneous built-in receipts and keeps the original card", async () => {
+  const info = base("msg_nested", "assistant")
+  const reads = program(receipts("read", "read", "read", "read", "read", "read"))
+  const view = mount(row(info, [{
+    ...reads, state: { status: "running", input: {}, time: { start: 1 }, metadata: reads.state.metadata },
+  }]))
+  const count = () => view.root.querySelector('[data-slot="nested-count"]')?.textContent
+  try {
+    expect(count()).not.toContain("×")
+    view.setRow(row(info, [program(receipts("grep", "glob"))]))
+    expect(count()).toMatch(/^(Search|搜索) × 2$/)
+    view.setRow(row(info, [reads]))
+    expect(count()).toMatch(/^(Read|读取) × 6$/)
+    expect(view.root.querySelector(".session-reader-tool-name")?.textContent).toBe("run_code")
+    expect(view.root.querySelector(".session-reader-tool-title")?.textContent).toBe("run_code: Inspect files")
+    expect(view.root.querySelector('[data-slot="nested-call"]')).toBeNull()
+    expect(view.root.textContent).not.toContain("PROGRAM_OUTPUT")
+    expandTool(view.root)
+    await Promise.resolve()
+    expect(view.root.querySelectorAll('[data-slot="nested-call"]')).toHaveLength(6)
+    expect(view.root.querySelector('[data-slot="tool-output"]')?.textContent).toBe("PROGRAM_OUTPUT")
+  } finally { view.dispose() }
+})
+
+test("run_code never infers an activity from a subset, shadowed name, or incomplete receipt", () => {
+  const info = base("msg_nested", "assistant")
+  const [a, b] = receipts("read", "read")
+  const view = mount(row(info, [program([a, b])]))
+  try {
+    for (const part of [
+      program([]), program(receipts("read", "glob")), program(receipts("read", "other")),
+      program([a, { ...b, effect: "unverified" }]), program([a, { ...b, started: false }]),
+      program([a, null]), program([a, a]), program([a, { ...b, callID: "call:rc?" }]),
+      program([a, { ...b, callID: "other:rc2" }]), program([a], { calls: 2 }),
+      program([a], { calls: undefined }), program([a], { truncated: true }), program([a], { truncated: undefined }),
+      program([a], { isError: true }), program([a], { blocked: true }),
+      program(receipts(...Array(65).fill("read"))), program([a], { nestedCalls: undefined }),
+    ]) {
+      view.setRow(row(info, [part]))
+      expect(view.root.textContent).not.toContain("×")
+    }
+  } finally { view.dispose() }
+})
+
+test("a successful program cannot hide child issues in collapsed groups or cards", async () => {
+  const info = base("msg_nested", "assistant")
+  const [a, b] = receipts("read", "read")
+  const sibling = { ...program([]), id: "prt_sibling", callID: "other", tool: "bash" }
+  const view = mount(row(info, [program([a, b]), sibling]))
+  const issue = () => view.root.querySelector('[data-slot="tool-group-nested-issue"]')
+  try {
+    expect(issue()).toBeNull()
+    for (const state of ["failed", "blocked", "unknown", "not-started"]) {
+      const child = { ...b, state, started: state !== "not-started", effect: state === "failed" ? "read" : "none" }
+      view.setRow(row(info, [program([a, child]), sibling]))
+      expect(issue()?.textContent).toMatch(/Check child calls|子调用异常/)
+      expect(view.root.querySelector('[data-slot="tool-group-failures"]')).toBeNull()
+      expect(view.root.querySelector('[data-slot="nested-issue"]')).not.toBeNull()
+      expect(view.root.querySelector('[data-slot="nested-count"]')?.textContent).toBe("1/2")
+    }
+    view.root.querySelector<HTMLButtonElement>('[data-action="toggle-tool-group"]')!.click()
+    expandTool(view.root)
+    await Promise.resolve()
+    expect(view.root.querySelector('[data-slot="nested-call"][data-state="not-started"]')).not.toBeNull()
+    view.setRow(row(info, [program([a, b]), sibling]))
+    expect(issue()).toBeNull()
+  } finally { view.dispose() }
+})
+
 test("interrupted run_code shows each child receipt, never another program's results or raw metadata", async () => {
   const children = ["completed", "completed", "blocked", "not-started", "unknown"].map((state, i) => ({
     callID: "call:rc" + (i + 1), tool: ["read", "edit", "bash", "write", "docs_lookup"][i], state,
@@ -962,6 +1048,10 @@ test("the live assistant row streams text updates and an error-only row keeps th
   )
   try {
     expect(failed.root.querySelector('[data-slot="message-error"]')?.textContent).toContain("provider exploded")
+    const error = { name: "ContextOverflowError", data: { message: "raw provider response" } }
+    failed.setRow(row(base("msg_failed", "assistant", { error }), []))
+    expect(failed.root.querySelector('[data-slot="message-error"]')?.textContent).toMatch(/new session|新会话/)
+    expect(failed.root.textContent).not.toContain("raw provider response")
   } finally {
     failed.dispose()
   }

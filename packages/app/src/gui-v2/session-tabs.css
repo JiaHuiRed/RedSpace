@@ -20,7 +20,7 @@
   box-shadow: var(--v2-elevation-floating);
 }
 
-.session-reader-stage:has(> .gui-v2-session-tabs) > .session-reader-viewport {
+.session-reader-stage > .gui-v2-session-tabs ~ .session-reader-viewport {
   flex: 1 1 0;
   min-inline-size: 0;
 }
@@ -379,7 +379,7 @@
     overflow-y: clip;
   }
   .session-reader-stage > .gui-v2-session-tabs { grid-area: 1 / 1; }
-  .session-reader-stage:has(> .gui-v2-session-tabs) > :is(.session-reader-viewport, [data-component="reader-capsules"]) {
+  .session-reader-stage > .gui-v2-session-tabs ~ :is(.session-reader-viewport, [data-component="reader-capsules"]) {
     grid-area: 2 / 1;
   }
   .gui-v2-session-tabs {
@@ -457,10 +457,10 @@
 @container gui-v2-split (width >= 1200px) {
   [data-component="session-reader"]:has(> .session-reader-stage > .gui-v2-session-tabs) {
     --session-tabs-inline-size: min(234px, 28%);
+    --session-tabs-indent: calc(var(--session-tabs-inline-size) + 8px);
   }
-  [data-component="session-reader"]:has(> .session-reader-stage > .gui-v2-session-tabs) >
-    :is(.session-reader-compose-shell, [data-component="session-controls"]) {
-    margin-inline-start: calc(var(--session-tabs-inline-size) + 8px);
+  [data-component="session-reader"] > :is(.session-reader-compose-shell, [data-component="session-controls"]) {
+    margin-inline-start: var(--session-tabs-indent, 0);
   }
   /* The inspector reduces the reader width, even on large monitors. */
   .gui-v2-split[data-pane]:not([data-stacked]) [data-component="session-reader"] {
@@ -478,7 +478,7 @@
    Follow the sidebar edge instead of the centered transcript. Keep the
    in-flow layout when a file drawer or an inspector takes that space. */
 @container gui-v2-split (min-width: 1840px) {
-  .gui-v2-split:not([data-pane], :has(> [data-component="project-panel-shell"][data-open]))
+  .gui-v2-split:not([data-pane]) > .gui-v2-main:not([data-component="project-panel-shell"][data-open] ~ *)
     .session-reader-stage > .gui-v2-session-tabs {
     position: fixed;
     inset-block-start: 64px;
@@ -488,10 +488,9 @@
     z-index: 3;
   }
 
-  .gui-v2-split:not([data-pane], :has(> [data-component="project-panel-shell"][data-open]))
-    [data-component="session-reader"]:has(> .session-reader-stage > .gui-v2-session-tabs) >
-    :is(.session-reader-compose-shell, [data-component="session-controls"]) {
-    margin-inline-start: 0;
+  .gui-v2-split:not([data-pane]) > .gui-v2-main:not([data-component="project-panel-shell"][data-open] ~ *)
+    [data-component="session-reader"] {
+    --session-tabs-indent: 0px;
   }
 }
 
