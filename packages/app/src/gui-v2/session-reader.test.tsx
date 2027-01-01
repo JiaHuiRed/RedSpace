@@ -264,7 +264,7 @@ async function mount(
   props: Partial<
     Pick<
       SessionReaderProps,
-      "agent" | "model" | "variant" | "mode" | "compact" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession" | "session" | "soul"
+      "agent" | "model" | "variant" | "mode" | "compact" | "dailyHistory" | "titleRow" | "writeAttachment" | "desktop" | "registerHandoff" | "onOpenSession" | "session" | "soul"
     >
   > = {},
   clipboard?: IslandClipboard,
@@ -927,7 +927,7 @@ test("the hidden turn rail cancels stale reads and resumes only the latest unfin
   }
 })
 
-test("the left turn rail opens a user message outside the loaded history window", async () => {
+test.each(["main", "daily"])("the %s turn navigator opens a message outside the loaded history window", async (mode) => {
   const geometry = mockGeometry({ msg_rail_old: [0, 160], msg_rail_new: [160, 840] })
   const feed = fakeFeed({
     rows: [row("msg_rail_new", "user", "Latest user message", 10)],
@@ -941,27 +941,43 @@ test("the left turn rail opens a user message outside the loaded history window"
         data: {
           sessionID,
           entries: [
-            { messageID: "msg_rail_old", turn: 1, time: 1, prompt: "Older user message", promptClipped: false },
+            { messageID: "msg_rail_old", turn: 1, time: 1, prompt: "Older user message", response: "Earlier reply", promptClipped: false },
             { messageID: "msg_rail_new", turn: 2, time: 10, prompt: "Latest user message", promptClipped: false },
           ],
         },
       }),
     },
   } as unknown as OpencodeClient
-  const view = await mount(feed, client)
+  using reads = spyOn(client.session, "outline")
+  const titleRow = document.createElement("div")
+  document.body.append(titleRow)
+  const view = await mount(feed, client, mode === "daily" ? { mode: "chat", compact: true, dailyHistory: () => null, titleRow } : {})
   try {
     const oldRow = () => view.root.querySelector('[data-row-id="msg_rail_old"]')
     const oldTick = () => view.root.querySelector<HTMLButtonElement>(
       '[data-component="session-turn-rail"] [data-message-id="msg_rail_old"]',
     )
+    const toggle = titleRow.querySelector<HTMLButtonElement>('[data-action="toggle-session-turns"]')
+    if (mode === "daily") {
+      expect(reads).not.toHaveBeenCalled()
+      toggle!.click()
+      await waitForText(view.root, "Earlier reply")
+    }
     await waitFor(() => !!oldTick(), "the whole-session outline")
     expect(oldRow()).toBeNull()
     oldTick()!.click()
     await waitFor(() => !!oldRow() && lastFeedOptions?.following?.() === false, "the older user message")
     expect(around.mock.calls.map(([id]) => id)).toEqual(["msg_rail_old"])
     expect(older).not.toHaveBeenCalled()
+    if (mode === "daily") {
+      expect(toggle!.getAttribute("aria-expanded")).toBe("false")
+      toggle!.click()
+      await waitFor(() => oldTick()?.getAttribute("aria-current") === "true", "the selected turn on reopen")
+      expect(reads).toHaveBeenCalledTimes(1)
+    }
   } finally {
     view.dispose()
+    titleRow.remove()
     geometry()
   }
 })
