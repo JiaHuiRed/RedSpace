@@ -8,7 +8,7 @@ import { Config } from "../../src/config/config"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Global } from "@redcode-ai/core/global"
-import { inDirectory, tmpdirScoped } from "../fixture/fixture"
+import { TestInstance, tmpdirScoped } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import path from "path"
 
@@ -41,31 +41,27 @@ const itWithoutClaudeCodeSkills = testEffect(Layer.merge(skillLayer({ disableCla
 const itWithoutExternalSkills = testEffect(Layer.merge(skillLayer({ disableExternalSkills: true }), node))
 
 describe("skill", () => {
+  function skillFile(name: string, description: string, title?: string) {
+    const header = `---\nname: ${name}\ndescription: ${description}\n---\n`
+    return title ? `${header}\n# ${title}\n` : header
+  }
+
+  const discovered = Skill.Service.use((service) => service.all()).pipe(
+    Effect.map((skills) => skills.filter((skill) => skill.location !== "<built-in>")),
+  )
+  const claude = {
+    ".claude/skills/claude-skill/SKILL.md": skillFile("claude-skill", "A skill in the .claude/skills directory.", "Claude Skill"),
+  }
+  const agents = {
+    ".agents/skills/agent-skill/SKILL.md": skillFile("agent-skill", "A skill in the .agents/skills directory.", "Agent Skill"),
+  }
+  const external = { ...claude, ...agents }
+  const local = skillFile("redcode-skill", "A skill in the .redcode/skill directory.", "RedCode Skill")
+
   // 261203 Karina 同名 skill 的胜出者必须只由发现顺序决定。此前解析与赋值在同一次
   // 并发 forEach 里，谁后读完谁覆盖，同一个仓库两次启动可能拿到不同副本。
-  it.live("resolves duplicate skill names by discovery order, not by read timing", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Promise.all([
-        // 发现顺序：configDirs（.redcode）在前，配置 skills.paths 在后。
-        Bun.write(
-          path.join(dir, ".redcode", "skill", "dup-skill", "SKILL.md"),
-          `---
-name: dup-skill
-description: Config dir copy.
----
-`,
-        ),
-        Bun.write(
-          path.join(dir, "extra-skills", "dup-skill", "SKILL.md"),
-          `---
-name: dup-skill
-description: Extra path copy.
----
-`,
-        ),
-      ]),
-    )
-
+  it.instance("resolves duplicate skill names by discovery order, not by read timing", function* () {
+    const { directory: dir } = yield* TestInstance
     const skill = yield* Skill.Service
     // 两份都必须被发现，否则这条用例证明不了覆盖顺序。
     const dirs = yield* skill.dirs()
@@ -73,303 +69,104 @@ description: Extra path copy.
     expect(dirs).toContain(path.join(dir, "extra-skills", "dup-skill"))
 
     expect((yield* skill.get("dup-skill"))?.description).toBe("Extra path copy.")
-  }, { git: true, config: { skills: { paths: ["extra-skills"] } } }))
+  }, {
+    git: true,
+    config: { skills: { paths: ["extra-skills"] } },
+    files: {
+      ".redcode/skill/dup-skill/SKILL.md": skillFile("dup-skill", "Config dir copy."),
+      "extra-skills/dup-skill/SKILL.md": skillFile("dup-skill", "Extra path copy."),
+    },
+  })
 
-  it.live("discovers project skill metadata and directories from .redcode/skill/", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Promise.all([
-        Bun.write(
-          path.join(dir, ".redcode", "skill", "skill-one", "SKILL.md"),
-          `---
-name: skill-one
-description: First test skill.
----
-
-# Skill One
-`,
-        ),
-        Bun.write(
-          path.join(dir, ".redcode", "skill", "skill-two", "SKILL.md"),
-          `---
-name: skill-two
-description: Second test skill.
----
-
-# Skill Two
-`,
-        ),
-      ]),
-    )
-
+  it.instance("discovers project skill metadata and directories from .redcode/skill/", function* () {
+    const { directory: dir } = yield* TestInstance
     const skill = yield* Skill.Service
-    const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
+    const list = yield* discovered
     expect(list.length).toBe(2)
     expect(list.find((x) => x.name === "skill-one")).toMatchObject({
       description: "First test skill.", location: path.join(dir, ".redcode", "skill", "skill-one", "SKILL.md"),
     })
     expect(list.find((x) => x.name === "skill-two")).toBeDefined()
     expect(yield* skill.dirs()).toContain(path.join(dir, ".redcode", "skill", "skill-two"))
-  }))
+  }, {
+    files: {
+      ".redcode/skill/skill-one/SKILL.md": skillFile("skill-one", "First test skill.", "Skill One"),
+      ".redcode/skill/skill-two/SKILL.md": skillFile("skill-two", "Second test skill.", "Skill Two"),
+    },
+  })
 
-  it.live("skips skills with missing frontmatter", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Bun.write(
-        path.join(dir, ".redcode", "skill", "no-frontmatter", "SKILL.md"),
-        `# No Frontmatter
+  it.instance("skips skills with missing frontmatter", function* () {
+    expect(yield* discovered).toEqual([])
+  }, {
+    files: { ".redcode/skill/no-frontmatter/SKILL.md": "# No Frontmatter\n\nJust some content without YAML frontmatter.\n" },
+  })
 
-Just some content without YAML frontmatter.
-`,
-      ),
-    )
-
-    const skill = yield* Skill.Service
-    expect((yield* skill.all()).filter((s) => s.location !== "<built-in>")).toEqual([])
-  }))
-
-  it.live("discovers skills without descriptions", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Bun.write(
-        path.join(dir, ".redcode", "skill", "manual-skill", "SKILL.md"),
-        `---
-name: manual-skill
----
-
-# Manual Skill
-
-Instructions here.
-`,
-      ),
-    )
-
-    const skill = yield* Skill.Service
-    const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
+  it.instance("discovers skills without descriptions", function* () {
+    const list = yield* discovered
     expect(list.length).toBe(1)
-    const item = list.find((x) => x.name === "manual-skill")
-    expect(item).toBeDefined()
-    expect(item!.description).toBeUndefined()
+    expect(list[0].name).toBe("manual-skill")
+    expect(list[0].description).toBeUndefined()
     expect(Skill.fmt(list, { verbose: false })).toBe("No skills are currently available.")
     expect(Skill.fmt(list, { verbose: true })).toBe("No skills are currently available.")
-  }))
+  }, {
+    files: { ".redcode/skill/manual-skill/SKILL.md": "---\nname: manual-skill\n---\n\n# Manual Skill\n\nInstructions here.\n" },
+  })
 
-  it.live("discovers skills from .claude/skills/ directory", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Bun.write(
-        path.join(dir, ".claude", "skills", "claude-skill", "SKILL.md"),
-        `---
-name: claude-skill
-description: A skill in the .claude/skills directory.
----
-
-# Claude Skill
-`,
-      ),
-    )
-
-    const skill = yield* Skill.Service
-    const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
-    expect(list.length).toBe(1)
-    const item = list.find((x) => x.name === "claude-skill")
-    expect(item).toBeDefined()
-    expect(item!.location).toContain(path.join(".claude", "skills", "claude-skill", "SKILL.md"))
-  }))
+  for (const { folder, name, files } of [
+    { folder: ".claude", name: "claude-skill", files: claude },
+    { folder: ".agents", name: "agent-skill", files: agents },
+  ]) {
+    it.instance(`discovers skills from ${folder}/skills/ directory`, function* () {
+      const list = yield* discovered
+      expect(list).toHaveLength(1)
+      expect(list[0].name).toBe(name)
+      expect(list[0].location).toContain(path.join(folder, "skills", name, "SKILL.md"))
+    }, { files })
+  }
 
   for (const [folder, name] of [[".claude", "global-test-skill"], [".agents", "global-agent-skill"]]) {
-    itWithHome.live(`discovers global skills from ~/${folder}/skills/ directory`, inDirectory(function* () {
+    itWithHome.instance(`discovers global skills from ~/${folder}/skills/ directory`, function* () {
       // home 和项目必须分开，否则只扫描项目也能通过全局发现测试。
-      const home = yield* tmpdirScoped()
-      const file = path.join(home, folder, "skills", name, "SKILL.md")
       const description = `A global skill from ~/${folder}/skills for testing.`
-      yield* Effect.promise(() => Bun.write(file, `---\nname: ${name}\ndescription: ${description}\n---\n\n# Global skill\n`))
-      const skills = yield* Skill.Service.use((svc) => svc.all()).pipe(Effect.provide(skillLayer({}, home)))
-      const list = skills.filter((s) => s.location !== "<built-in>")
+      const file = path.join(folder, "skills", name, "SKILL.md")
+      const home = yield* tmpdirScoped({ files: { [file]: skillFile(name, description, "Global skill") } })
+      const list = yield* discovered.pipe(Effect.provide(skillLayer({}, home)))
       expect(list).toHaveLength(1)
       expect(list[0].name).toBe(name)
       expect(list[0].description).toBe(description)
-      expect(list[0].location).toBe(file)
-    }))
+      expect(list[0].location).toBe(path.join(home, file))
+    })
   }
 
-  it.live("returns empty array when no skills exist", inDirectory(function* () {
-    const skill = yield* Skill.Service
-    expect((yield* skill.all()).filter((s) => s.location !== "<built-in>")).toEqual([])
-  }))
+  it.instance("returns empty array when no skills exist", function* () {
+    expect(yield* discovered).toEqual([])
+  })
 
-  it.live("discovers skills from .agents/skills/ directory", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Bun.write(
-        path.join(dir, ".agents", "skills", "agent-skill", "SKILL.md"),
-        `---
-name: agent-skill
-description: A skill in the .agents/skills directory.
----
-
-# Agent Skill
-`,
-      ),
-    )
-
-    const skill = yield* Skill.Service
-    const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
-    expect(list.length).toBe(1)
-    const item = list.find((x) => x.name === "agent-skill")
-    expect(item).toBeDefined()
-    expect(item!.location).toContain(path.join(".agents", "skills", "agent-skill", "SKILL.md"))
-  }))
-
-  it.live("discovers skills from both .claude/skills/ and .agents/skills/", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Promise.all([
-        Bun.write(
-          path.join(dir, ".claude", "skills", "claude-skill", "SKILL.md"),
-          `---
-name: claude-skill
-description: A skill in the .claude/skills directory.
----
-
-# Claude Skill
-`,
-        ),
-        Bun.write(
-          path.join(dir, ".agents", "skills", "agent-skill", "SKILL.md"),
-          `---
-name: agent-skill
-description: A skill in the .agents/skills directory.
----
-
-# Agent Skill
-`,
-        ),
-      ]),
-    )
-
-    const skill = yield* Skill.Service
-    const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
+  it.instance("discovers skills from both .claude/skills/ and .agents/skills/", function* () {
+    const list = yield* discovered
     expect(list.length).toBe(2)
     expect(list.find((x) => x.name === "claude-skill")).toBeDefined()
     expect(list.find((x) => x.name === "agent-skill")).toBeDefined()
-  }))
+  }, { files: external })
 
-  itWithoutClaudeCodeSkills.live("skips Claude Code skills when disabled", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Promise.all([
-        Bun.write(
-          path.join(dir, ".claude", "skills", "claude-skill", "SKILL.md"),
-          `---
-name: claude-skill
-description: A skill in the .claude/skills directory.
----
+  itWithoutClaudeCodeSkills.instance("skips Claude Code skills when disabled", function* () {
+    expect((yield* discovered).map((s) => s.name)).toEqual(["agent-skill"])
+  }, { files: external })
 
-# Claude Skill
-`,
-        ),
-        Bun.write(
-          path.join(dir, ".agents", "skills", "agent-skill", "SKILL.md"),
-          `---
-name: agent-skill
-description: A skill in the .agents/skills directory.
----
+  itWithoutExternalSkills.instance("skips external skill directories when disabled", function* () {
+    expect((yield* discovered).map((s) => s.name)).toEqual(["redcode-skill"])
+  }, { files: { ...external, ".redcode/skill/redcode-skill/SKILL.md": local } })
 
-# Agent Skill
-`,
-        ),
-      ]),
-    )
-
+  it.instance("properly resolves directories that skills live in", function* () {
     const skill = yield* Skill.Service
-    const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
-    expect(list.map((s) => s.name)).toEqual(["agent-skill"])
-  }))
-
-  itWithoutExternalSkills.live("skips external skill directories when disabled", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Promise.all([
-        Bun.write(
-          path.join(dir, ".claude", "skills", "claude-skill", "SKILL.md"),
-          `---
-name: claude-skill
-description: A skill in the .claude/skills directory.
----
-
-# Claude Skill
-`,
-        ),
-        Bun.write(
-          path.join(dir, ".agents", "skills", "agent-skill", "SKILL.md"),
-          `---
-name: agent-skill
-description: A skill in the .agents/skills directory.
----
-
-# Agent Skill
-`,
-        ),
-        Bun.write(
-          path.join(dir, ".redcode", "skill", "redcode-skill", "SKILL.md"),
-          `---
-name: redcode-skill
-description: A skill in the .redcode/skill directory.
----
-
-# RedCode Skill
-`,
-        ),
-      ]),
-    )
-
-    const skill = yield* Skill.Service
-    const list = (yield* skill.all()).filter((s) => s.location !== "<built-in>")
-    expect(list.map((s) => s.name)).toEqual(["redcode-skill"])
-  }))
-
-  it.live("properly resolves directories that skills live in", inDirectory(function* (dir) {
-    yield* Effect.promise(() =>
-      Promise.all([
-        Bun.write(
-          path.join(dir, ".claude", "skills", "claude-skill", "SKILL.md"),
-          `---
-name: claude-skill
-description: A skill in the .claude/skills directory.
----
-
-# Claude Skill
-`,
-        ),
-        Bun.write(
-          path.join(dir, ".agents", "skills", "agent-skill", "SKILL.md"),
-          `---
-name: agent-skill
-description: A skill in the .agents/skills directory.
----
-
-# Agent Skill
-`,
-        ),
-        Bun.write(
-          path.join(dir, ".redcode", "skill", "agent-skill", "SKILL.md"),
-          `---
-name: redcode-skill
-description: A skill in the .redcode/skill directory.
----
-
-# RedCode Skill
-`,
-        ),
-        Bun.write(
-          path.join(dir, ".redcode", "skills", "agent-skill", "SKILL.md"),
-          `---
-name: redcode-skill
-description: A skill in the .redcode/skills directory.
----
-
-# RedCode Skill
-`,
-        ),
-      ]),
-    )
-
-    const skill = yield* Skill.Service
-    expect((yield* skill.dirs()).length).toBe(4)
-  }))
+    expect(yield* skill.dirs()).toHaveLength(4)
+  }, {
+    files: {
+      ...external,
+      ".redcode/skill/agent-skill/SKILL.md": local,
+      ".redcode/skills/agent-skill/SKILL.md": skillFile("redcode-skill", "A skill in the .redcode/skills directory.", "RedCode Skill"),
+    },
+  })
 })
 
 // 260911 Red skill description 硬上限：来源不可控（用户/第三方 SKILL.md frontmatter），

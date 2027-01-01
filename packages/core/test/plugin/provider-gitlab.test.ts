@@ -36,20 +36,51 @@ const itWithAccount = testEffect(
   ),
 )
 
+function gitlabSdk(options: Record<string, unknown> = {}, pkg = "gitlab-ai-provider") {
+  return Effect.gen(function* () {
+    gitlabSDKOptions.length = 0
+    const plugin = yield* PluginV2.Service
+    yield* plugin.add(GitLabPlugin)
+    return yield* plugin.trigger(
+      "aisdk.sdk",
+      { model: model("gitlab", "claude"), package: pkg, options: { name: "gitlab", ...options } },
+      {},
+    )
+  })
+}
+
+function workflow(modelInfo: ReturnType<typeof model>) {
+  return Effect.gen(function* () {
+    const plugin = yield* PluginV2.Service
+    const calls: [string, unknown][] = []
+    yield* plugin.add(GitLabPlugin)
+    const result = yield* plugin.trigger(
+      "aisdk.language",
+      {
+        model: modelInfo,
+        sdk: {
+          workflowChat: (id: string, options: unknown) => {
+            calls.push([id, options])
+            return { id, options }
+          },
+          agenticChat: () => undefined,
+        },
+        options: { featureFlags: { configured: true } },
+      },
+      {},
+    )
+    const language: unknown = result.language
+    return { calls, language }
+  })
+}
+
 describe("GitLabPlugin", () => {
   it.effect("creates SDKs with legacy default instance URL, token env, headers, and feature flags", () =>
     withEnv(
       { GITLAB_INSTANCE_URL: undefined, GITLAB_TOKEN: "env-token" },
       () =>
         Effect.gen(function* () {
-          gitlabSDKOptions.length = 0
-          const plugin = yield* PluginV2.Service
-          yield* plugin.add(GitLabPlugin)
-          yield* plugin.trigger(
-            "aisdk.sdk",
-            { model: model("gitlab", "claude"), package: "gitlab-ai-provider", options: { name: "gitlab" } },
-            {},
-          )
+          yield* gitlabSdk()
           expect(gitlabSDKOptions).toHaveLength(1)
           expect(gitlabSDKOptions[0].instanceUrl).toBe("https://gitlab.com")
           expect(gitlabSDKOptions[0].apiKey).toBe("env-token")
@@ -69,14 +100,7 @@ describe("GitLabPlugin", () => {
       { GITLAB_INSTANCE_URL: "https://env.gitlab.example", GITLAB_TOKEN: undefined },
       () =>
         Effect.gen(function* () {
-          gitlabSDKOptions.length = 0
-          const plugin = yield* PluginV2.Service
-          yield* plugin.add(GitLabPlugin)
-          yield* plugin.trigger(
-            "aisdk.sdk",
-            { model: model("gitlab", "claude"), package: "gitlab-ai-provider", options: { name: "gitlab" } },
-            {},
-          )
+          yield* gitlabSdk()
           expect(gitlabSDKOptions[0].instanceUrl).toBe("https://env.gitlab.example")
         }),
     ),
@@ -87,21 +111,11 @@ describe("GitLabPlugin", () => {
       { GITLAB_INSTANCE_URL: "https://env.gitlab.example", GITLAB_TOKEN: "env-token" },
       () =>
         Effect.gen(function* () {
-          gitlabSDKOptions.length = 0
-          const plugin = yield* PluginV2.Service
-          yield* plugin.add(GitLabPlugin)
-          yield* plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("gitlab", "claude"), package: "gitlab-ai-provider",
-              options: {
-                name: "gitlab", instanceUrl: "https://configured.gitlab.example", apiKey: "configured-token",
-                aiGatewayHeaders: { "anthropic-beta": "configured-beta", "x-gitlab-test": "1" },
-                featureFlags: { duo_agent_platform: false, custom_flag: true },
-              },
-            },
-            {},
-          )
+          yield* gitlabSdk({
+            instanceUrl: "https://configured.gitlab.example", apiKey: "configured-token",
+            aiGatewayHeaders: { "anthropic-beta": "configured-beta", "x-gitlab-test": "1" },
+            featureFlags: { duo_agent_platform: false, custom_flag: true },
+          })
           expect(gitlabSDKOptions[0].instanceUrl).toBe("https://configured.gitlab.example")
           expect(gitlabSDKOptions[0].apiKey).toBe("configured-token")
           expect(gitlabSDKOptions[0].aiGatewayHeaders).toMatchObject({
@@ -116,23 +130,30 @@ describe("GitLabPlugin", () => {
 
   it.effect("ignores non-GitLab SDK packages", () =>
     Effect.gen(function* () {
-      gitlabSDKOptions.length = 0
-      const plugin = yield* PluginV2.Service
-      yield* plugin.add(GitLabPlugin)
-      const result = yield* plugin.trigger(
-        "aisdk.sdk",
-        { model: model("gitlab", "claude"), package: "@ai-sdk/openai", options: { name: "gitlab" } },
-        {},
-      )
+      const result = yield* gitlabSdk({}, "@ai-sdk/openai")
       expect(result.sdk).toBeUndefined()
       expect(gitlabSDKOptions).toHaveLength(0)
     }),
   )
 
-  itWithAccount.effect("uses active account API token over GITLAB_TOKEN", () =>
-    withEnv(
-      { GITLAB_TOKEN: "env-token" },
-      () =>
+  for (const { title, token, credential, expected } of [
+    {
+      title: "uses active account API token over GITLAB_TOKEN",
+      token: "env-token",
+      credential: () => new AccountV2.ApiKeyCredential({ type: "api", key: "account-token" }),
+      expected: "account-token",
+    },
+    {
+      title: "uses active account OAuth access token when no API token exists",
+      token: undefined,
+      credential: () => new AccountV2.OAuthCredential({
+        type: "oauth", refresh: "refresh-token", access: "account-oauth-token", expires: 9999999999999,
+      }),
+      expected: "account-oauth-token",
+    },
+  ]) {
+    itWithAccount.effect(title, () =>
+      withEnv({ GITLAB_TOKEN: token }, () =>
         Effect.gen(function* () {
           gitlabSDKOptions.length = 0
           const plugin = yield* PluginV2.Service
@@ -141,7 +162,7 @@ describe("GitLabPlugin", () => {
           const events = yield* EventV2.Service
           yield* accounts.create({
             serviceID: AccountV2.ServiceID.make("gitlab"),
-            credential: new AccountV2.ApiKeyCredential({ type: "api", key: "account-token" }),
+            credential: credential(),
           })
           yield* plugin.add({
             ...AccountPlugin,
@@ -164,82 +185,26 @@ describe("GitLabPlugin", () => {
             },
             {},
           )
-          expect(gitlabSDKOptions[0].apiKey).toBe("account-token")
+          expect(gitlabSDKOptions[0].apiKey).toBe(expected)
         }),
-    ),
-  )
-
-  itWithAccount.effect("uses active account OAuth access token when no API token exists", () =>
-    withEnv(
-      { GITLAB_TOKEN: undefined },
-      () =>
-        Effect.gen(function* () {
-          gitlabSDKOptions.length = 0
-          const plugin = yield* PluginV2.Service
-          const accounts = yield* AccountV2.Service
-          const catalog = yield* Catalog.Service
-          const events = yield* EventV2.Service
-          yield* accounts.create({
-            serviceID: AccountV2.ServiceID.make("gitlab"),
-            credential: new AccountV2.OAuthCredential({
-              type: "oauth", refresh: "refresh-token", access: "account-oauth-token", expires: 9999999999999,
-            }),
-          })
-          yield* plugin.add({
-            ...AccountPlugin,
-            effect: AccountPlugin.effect.pipe(
-              Effect.provideService(AccountV2.Service, accounts),
-              Effect.provideService(Catalog.Service, catalog),
-              Effect.provideService(EventV2.Service, events),
-              Effect.provideService(PluginV2.Service, plugin),
-            ),
-          })
-          yield* plugin.add(GitLabPlugin)
-          const load = yield* catalog.loader()
-          yield* load((catalog) => catalog.provider.update(ProviderV2.ID.make("gitlab"), () => {}))
-          const provider = yield* catalog.provider.get(ProviderV2.ID.make("gitlab"))
-          yield* plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("gitlab", "claude"), package: "gitlab-ai-provider",
-              options: provider.options.aisdk.provider,
-            },
-            {},
-          )
-          expect(gitlabSDKOptions[0].apiKey).toBe("account-oauth-token")
-        }),
-    ),
-  )
+      ),
+    )
+  }
 
   it.effect("uses workflowChat for duo workflow models and preserves selectedModelRef", () =>
     Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const calls: [string, unknown][] = []
-      yield* plugin.add(GitLabPlugin)
-      const result = yield* plugin.trigger(
-        "aisdk.language",
-        {
-          model: model("gitlab", "duo-workflow-custom", {
-            options: {
-              headers: {}, body: {},
-              aisdk: { provider: {}, request: { workflowRef: "ref", workflowDefinition: "definition" } },
-            },
-          }),
-          sdk: {
-            workflowChat: (id: string, options: unknown) => {
-              calls.push([id, options])
-              return { id, options }
-            },
-            agenticChat: () => undefined,
+      const { calls, language } = yield* workflow(
+        model("gitlab", "duo-workflow-custom", {
+          options: {
+            headers: {}, body: {},
+            aisdk: { provider: {}, request: { workflowRef: "ref", workflowDefinition: "definition" } },
           },
-          options: { featureFlags: { configured: true } },
-        },
-        {},
+        }),
       )
       expect(calls).toEqual([
         ["duo-workflow", { featureFlags: { configured: true }, workflowDefinition: "definition" }],
       ])
-      expect(result.language as unknown).toEqual({
+      expect(language).toEqual({
         id: "duo-workflow", options: calls[0]?.[1], selectedModelRef: "ref",
       })
     }),
@@ -247,55 +212,23 @@ describe("GitLabPlugin", () => {
 
   it.effect("uses exact static workflow model ids when the provider recognizes them", () =>
     Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const calls: [string, unknown][] = []
-      yield* plugin.add(GitLabPlugin)
-      const result = yield* plugin.trigger(
-        "aisdk.language",
-        {
-          model: model("gitlab", "duo-workflow-exact"),
-          sdk: {
-            workflowChat: (id: string, options: unknown) => {
-              calls.push([id, options])
-              return { id, options }
-            },
-            agenticChat: () => undefined,
-          },
-          options: { featureFlags: { configured: true } },
-        },
-        {},
-      )
+      const { calls, language } = yield* workflow(model("gitlab", "duo-workflow-exact"))
       expect(calls).toEqual([
         ["duo-workflow-exact", { featureFlags: { configured: true }, workflowDefinition: undefined }],
       ])
-      expect(result.language as unknown).toEqual({ id: "duo-workflow-exact", options: calls[0]?.[1] })
+      expect(language).toEqual({ id: "duo-workflow-exact", options: calls[0]?.[1] })
     }),
   )
 
   it.effect("uses provider feature flags instead of request feature flags", () =>
     Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const calls: [string, unknown][] = []
-      yield* plugin.add(GitLabPlugin)
-      yield* plugin.trigger(
-        "aisdk.language",
-        {
-          model: model("gitlab", "duo-workflow-custom", {
-            options: {
-              headers: {}, body: {},
-              aisdk: { provider: {}, request: { featureFlags: { request_flag: true } } },
-            },
-          }),
-          sdk: {
-            workflowChat: (id: string, options: unknown) => {
-              calls.push([id, options])
-              return { id, options }
-            },
-            agenticChat: () => undefined,
+      const { calls } = yield* workflow(
+        model("gitlab", "duo-workflow-custom", {
+          options: {
+            headers: {}, body: {},
+            aisdk: { provider: {}, request: { featureFlags: { request_flag: true } } },
           },
-          options: { featureFlags: { configured: true } },
-        },
-        {},
+        }),
       )
       expect(calls).toEqual([["duo-workflow", { featureFlags: { configured: true }, workflowDefinition: undefined }]])
     }),

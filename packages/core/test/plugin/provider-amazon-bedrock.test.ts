@@ -18,6 +18,53 @@ function bedrockFetch(sdk: unknown, modelID = "anthropic.claude-sonnet-4-5") {
   ).config.fetch
 }
 
+function withoutAwsCredentials() {
+  return { AWS_BEARER_TOKEN_BEDROCK: undefined, AWS_PROFILE: undefined, AWS_ACCESS_KEY_ID: undefined }
+}
+
+function bedrockSdk(options: Record<string, unknown> = {}) {
+  return Effect.gen(function* () {
+    const plugin = yield* PluginV2.Service
+    yield* plugin.add(AmazonBedrockPlugin)
+    return yield* plugin.trigger(
+      "aisdk.sdk",
+      {
+        model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
+        package: "@ai-sdk/amazon-bedrock",
+        options: { name: "amazon-bedrock", ...options },
+      },
+      {},
+    )
+  })
+}
+
+function captureAuthorization(headers: Array<string | null>) {
+  return async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    headers.push(new Headers(init?.headers).get("Authorization"))
+    return new Response("{}")
+  }
+}
+
+function languageCalls(cases: { modelID: string; region?: string }[]) {
+  return Effect.gen(function* () {
+    const plugin = yield* PluginV2.Service
+    const calls: string[] = []
+    yield* plugin.add(AmazonBedrockPlugin)
+    for (const { modelID, region } of cases) {
+      yield* plugin.trigger(
+        "aisdk.language",
+        {
+          model: model("amazon-bedrock", modelID),
+          sdk: { languageModel: fakeSelectorSdk(calls).languageModel },
+          options: region === undefined ? {} : { region },
+        },
+        {},
+      )
+    }
+    return calls
+  })
+}
+
 describe("AmazonBedrockPlugin", () => {
   it.effect("moves endpoint option to endpoint URL", () =>
     Effect.gen(function* () {
@@ -43,47 +90,25 @@ describe("AmazonBedrockPlugin", () => {
     }),
   )
 
-  it.effect("prefers endpoint over baseURL for SDK base URL", () =>
-    withEnv({ AWS_BEARER_TOKEN_BEDROCK: undefined, AWS_PROFILE: undefined, AWS_ACCESS_KEY_ID: undefined }, () =>
-      Effect.gen(function* () {
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(AmazonBedrockPlugin)
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
-            options: {
-              name: "amazon-bedrock", bearerToken: "token", baseURL: "https://base.example",
-              endpoint: "https://endpoint.example", region: "us-east-1",
-            },
-          },
-          {},
-        )
-        expect(bedrockBaseURL(result.sdk)).toBe("https://endpoint.example")
-      }),
-    ),
-  )
-
-  it.effect("uses baseURL as SDK base URL", () =>
-    withEnv({ AWS_BEARER_TOKEN_BEDROCK: undefined, AWS_PROFILE: undefined, AWS_ACCESS_KEY_ID: undefined }, () =>
-      Effect.gen(function* () {
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(AmazonBedrockPlugin)
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
-            options: {
-              name: "amazon-bedrock", bearerToken: "token", baseURL: "https://base.example",
-              region: "us-east-1",
-            },
-          },
-          {},
-        )
-        expect(bedrockBaseURL(result.sdk)).toBe("https://base.example")
-      }),
-    ),
-  )
+  for (const { title, options, expected } of [
+    {
+      title: "prefers endpoint over baseURL for SDK base URL",
+      options: { endpoint: "https://endpoint.example" },
+      expected: "https://endpoint.example",
+    },
+    { title: "uses baseURL as SDK base URL", options: {}, expected: "https://base.example" },
+  ]) {
+    it.effect(title, () =>
+      withEnv(withoutAwsCredentials(), () =>
+        Effect.gen(function* () {
+          const result = yield* bedrockSdk({
+            bearerToken: "token", baseURL: "https://base.example", ...options, region: "us-east-1",
+          })
+          expect(bedrockBaseURL(result.sdk)).toBe(expected)
+        }),
+      ),
+    )
+  }
 
   it.effect("creates SDK without explicit credential env so the default AWS chain can resolve credentials", () =>
     withEnv(
@@ -94,129 +119,62 @@ describe("AmazonBedrockPlugin", () => {
       },
       () =>
         Effect.gen(function* () {
-          const plugin = yield* PluginV2.Service
-          yield* plugin.add(AmazonBedrockPlugin)
-          const result = yield* plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
-              options: { name: "amazon-bedrock" },
-            },
-            {},
-          )
+          const result = yield* bedrockSdk()
           expect(result.sdk).toBeDefined()
           expect(bedrockBaseURL(result.sdk)).toBe("https://bedrock-runtime.us-east-1.amazonaws.com")
         }),
     ),
   )
 
-  it.effect("uses config region over AWS_REGION for SDK base URL", () =>
-    withEnv({ AWS_BEARER_TOKEN_BEDROCK: "token", AWS_REGION: "us-east-1" }, () =>
-      Effect.gen(function* () {
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(AmazonBedrockPlugin)
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
-            options: { name: "amazon-bedrock", region: "eu-west-1" },
-          },
-          {},
-        )
-        expect(bedrockBaseURL(result.sdk)).toBe("https://bedrock-runtime.eu-west-1.amazonaws.com")
-      }),
-    ),
-  )
+  for (const { title, region, options, expected } of [
+    {
+      title: "uses config region over AWS_REGION for SDK base URL",
+      region: "us-east-1", options: { region: "eu-west-1" },
+      expected: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+    },
+    {
+      title: "uses AWS_REGION for SDK base URL when config region is absent",
+      region: "eu-west-1", options: {},
+      expected: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+    },
+    {
+      title: "defaults SDK region to us-east-1",
+      region: undefined, options: {},
+      expected: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    },
+  ]) {
+    it.effect(title, () =>
+      withEnv({ AWS_BEARER_TOKEN_BEDROCK: "token", AWS_REGION: region }, () =>
+        Effect.gen(function* () {
+          const result = yield* bedrockSdk(options)
+          expect(bedrockBaseURL(result.sdk)).toBe(expected)
+        }),
+      ),
+    )
+  }
 
-  it.effect("uses AWS_REGION for SDK base URL when config region is absent", () =>
-    withEnv({ AWS_BEARER_TOKEN_BEDROCK: "token", AWS_REGION: "eu-west-1" }, () =>
-      Effect.gen(function* () {
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(AmazonBedrockPlugin)
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
-            options: { name: "amazon-bedrock" },
-          },
-          {},
-        )
-        expect(bedrockBaseURL(result.sdk)).toBe("https://bedrock-runtime.eu-west-1.amazonaws.com")
-      }),
-    ),
-  )
-
-  it.effect("defaults SDK region to us-east-1", () =>
-    withEnv({ AWS_BEARER_TOKEN_BEDROCK: "token", AWS_REGION: undefined }, () =>
-      Effect.gen(function* () {
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(AmazonBedrockPlugin)
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
-            options: { name: "amazon-bedrock" },
-          },
-          {},
-        )
-        expect(bedrockBaseURL(result.sdk)).toBe("https://bedrock-runtime.us-east-1.amazonaws.com")
-      }),
-    ),
-  )
-
-  it.effect("loads bearer token option into env and uses bearer auth", () =>
-    withEnv({ AWS_ACCESS_KEY_ID: undefined, AWS_BEARER_TOKEN_BEDROCK: undefined, AWS_PROFILE: undefined }, () =>
-      Effect.gen(function* () {
-        const plugin = yield* PluginV2.Service
-        const headers: Array<string | null> = []
-        yield* plugin.add(AmazonBedrockPlugin)
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
-            options: {
-              name: "amazon-bedrock", bearerToken: "option-token",
-              fetch: async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-                headers.push(new Headers(init?.headers).get("Authorization"))
-                return new Response("{}")
-              },
-            },
-          },
-          {},
-        )
-        yield* Effect.promise(() => bedrockFetch(result.sdk)("https://bedrock.example", { method: "POST" }))
-        expect(process.env.AWS_BEARER_TOKEN_BEDROCK).toBe("option-token")
-        expect(headers).toEqual(["Bearer option-token"])
-      }),
-    ),
-  )
-
-  it.effect("prefers bearer token env over bearer token option", () =>
-    withEnv({ AWS_BEARER_TOKEN_BEDROCK: "env-token" }, () =>
-      Effect.gen(function* () {
-        const plugin = yield* PluginV2.Service
-        const headers: Array<string | null> = []
-        yield* plugin.add(AmazonBedrockPlugin)
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
-            options: {
-              name: "amazon-bedrock", bearerToken: "option-token",
-              fetch: async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-                headers.push(new Headers(init?.headers).get("Authorization"))
-                return new Response("{}")
-              },
-            },
-          },
-          {},
-        )
-        yield* Effect.promise(() => bedrockFetch(result.sdk)("https://bedrock.example", { method: "POST" }))
-        expect(process.env.AWS_BEARER_TOKEN_BEDROCK).toBe("env-token")
-        expect(headers).toEqual(["Bearer env-token"])
-      }),
-    ),
-  )
+  for (const { title, env, expected } of [
+    {
+      title: "loads bearer token option into env and uses bearer auth",
+      env: withoutAwsCredentials(), expected: "option-token",
+    },
+    {
+      title: "prefers bearer token env over bearer token option",
+      env: { AWS_BEARER_TOKEN_BEDROCK: "env-token" }, expected: "env-token",
+    },
+  ]) {
+    it.effect(title, () =>
+      withEnv(env, () =>
+        Effect.gen(function* () {
+          const headers: Array<string | null> = []
+          const result = yield* bedrockSdk({ bearerToken: "option-token", fetch: captureAuthorization(headers) })
+          yield* Effect.promise(() => bedrockFetch(result.sdk)("https://bedrock.example", { method: "POST" }))
+          expect(process.env.AWS_BEARER_TOKEN_BEDROCK).toBe(expected)
+          expect(headers).toEqual([`Bearer ${expected}`])
+        }),
+      ),
+    )
+  }
 
   it.effect("uses SigV4 credential env when bearer token is absent", () =>
     withEnv(
@@ -226,23 +184,8 @@ describe("AmazonBedrockPlugin", () => {
       },
       () =>
         Effect.gen(function* () {
-          const plugin = yield* PluginV2.Service
           const headers: Array<string | null> = []
-          yield* plugin.add(AmazonBedrockPlugin)
-          const result = yield* plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"), package: "@ai-sdk/amazon-bedrock",
-              options: {
-                name: "amazon-bedrock",
-                fetch: async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-                  headers.push(new Headers(init?.headers).get("Authorization"))
-                  return new Response("{}")
-                },
-              },
-            },
-            {},
-          )
+          const result = yield* bedrockSdk({ fetch: captureAuthorization(headers) })
           yield* Effect.promise(() =>
             bedrockFetch(result.sdk)("https://bedrock-runtime.us-east-1.amazonaws.com/model/test/invoke", {
               body: "{}", method: "POST",
@@ -255,49 +198,13 @@ describe("AmazonBedrockPlugin", () => {
 
   it.effect("applies legacy cross-region inference prefixes", () =>
     Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const calls: string[] = []
-      yield* plugin.add(AmazonBedrockPlugin)
-      yield* plugin.trigger(
-        "aisdk.language",
-        {
-          model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: {},
-        },
-        {},
-      )
-      yield* plugin.trigger(
-        "aisdk.language",
-        {
-          model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: "eu-west-1" },
-        },
-        {},
-      )
-      yield* plugin.trigger(
-        "aisdk.language",
-        {
-          model: model("amazon-bedrock", "global.anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: "eu-west-1" },
-        },
-        {},
-      )
-      yield* plugin.trigger(
-        "aisdk.language",
-        {
-          model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: "ap-northeast-1" },
-        },
-        {},
-      )
-      yield* plugin.trigger(
-        "aisdk.language",
-        {
-          model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-          sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: "ap-southeast-2" },
-        },
-        {},
-      )
+      const calls = yield* languageCalls([
+        { modelID: "anthropic.claude-sonnet-4-5" },
+        { modelID: "anthropic.claude-sonnet-4-5", region: "eu-west-1" },
+        { modelID: "global.anthropic.claude-sonnet-4-5", region: "eu-west-1" },
+        { modelID: "anthropic.claude-sonnet-4-5", region: "ap-northeast-1" },
+        { modelID: "anthropic.claude-sonnet-4-5", region: "ap-southeast-2" },
+      ])
       expect(calls).toEqual([
         "languageModel:us.anthropic.claude-sonnet-4-5",
         "languageModel:eu.anthropic.claude-sonnet-4-5",
@@ -311,17 +218,7 @@ describe("AmazonBedrockPlugin", () => {
   it.effect("uses AWS_REGION for language prefixes when region option is absent", () =>
     withEnv({ AWS_REGION: "eu-west-1" }, () =>
       Effect.gen(function* () {
-        const plugin = yield* PluginV2.Service
-        const calls: string[] = []
-        yield* plugin.add(AmazonBedrockPlugin)
-        yield* plugin.trigger(
-          "aisdk.language",
-          {
-            model: model("amazon-bedrock", "anthropic.claude-sonnet-4-5"),
-            sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: {},
-          },
-          {},
-        )
+        const calls = yield* languageCalls([{ modelID: "anthropic.claude-sonnet-4-5" }])
         expect(calls).toEqual(["languageModel:eu.anthropic.claude-sonnet-4-5"])
       }),
     ),
@@ -329,8 +226,6 @@ describe("AmazonBedrockPlugin", () => {
 
   it.effect("applies the full legacy cross-region prefix matrix", () =>
     Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const calls: string[] = []
       const cases = [
         { region: "us-east-1", modelID: "amazon.nova-micro-v1:0", expected: "us.amazon.nova-micro-v1:0" },
         { region: "us-east-1", modelID: "amazon.nova-lite-v1:0", expected: "us.amazon.nova-lite-v1:0" },
@@ -389,17 +284,7 @@ describe("AmazonBedrockPlugin", () => {
           expected: "au.anthropic.claude-sonnet-4-5",
         },
       ]
-      yield* plugin.add(AmazonBedrockPlugin)
-      for (const item of cases) {
-        yield* plugin.trigger(
-          "aisdk.language",
-          {
-            model: model("amazon-bedrock", item.modelID),
-            sdk: { languageModel: fakeSelectorSdk(calls).languageModel }, options: { region: item.region },
-          },
-          {},
-        )
-      }
+      const calls = yield* languageCalls(cases)
       expect(calls).toEqual(cases.map((item) => `languageModel:${item.expected}`))
     }),
   )

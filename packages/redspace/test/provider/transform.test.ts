@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import type { JSONSchema7 } from "@ai-sdk/provider"
+import type { AssistantModelMessage, ModelMessage } from "ai"
 import { ProviderTransform } from "@/provider/transform"
 import { testModel, type ModelOverrides } from "../fixture/model"
 
@@ -203,6 +205,14 @@ describe("ProviderTransform.options - gateway", () => {
 })
 
 describe("ProviderTransform.providerOptions", () => {
+  function gateway(apiID: string, id?: string) {
+    return testModel({
+      id,
+      providerID: "vercel",
+      api: { id: apiID, url: "https://ai-gateway.vercel.sh/v3/ai", npm: "@ai-sdk/gateway" },
+    })
+  }
+
   test("uses sdk key for non-gateway models", () => {
     const model = testModel({
       providerID: "my-bedrock",
@@ -215,10 +225,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("uses gateway model provider slug for gateway models", () => {
-    const model = testModel({
-      providerID: "vercel",
-      api: { id: "anthropic/claude-sonnet-4", url: "https://ai-gateway.vercel.sh/v3/ai", npm: "@ai-sdk/gateway" },
-    })
+    const model = gateway("anthropic/claude-sonnet-4")
 
     expect(ProviderTransform.providerOptions(model, { thinking: { type: "enabled", budgetTokens: 12_000 } })).toEqual({
       anthropic: { thinking: { type: "enabled", budgetTokens: 12_000 } },
@@ -226,10 +233,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("falls back to gateway key when gateway api id is unscoped", () => {
-    const model = testModel({
-      id: "anthropic/claude-sonnet-4", providerID: "vercel",
-      api: { id: "claude-sonnet-4", url: "https://ai-gateway.vercel.sh/v3/ai", npm: "@ai-sdk/gateway" },
-    })
+    const model = gateway("claude-sonnet-4", "anthropic/claude-sonnet-4")
 
     expect(ProviderTransform.providerOptions(model, { thinking: { type: "enabled", budgetTokens: 12_000 } })).toEqual({
       gateway: { thinking: { type: "enabled", budgetTokens: 12_000 } },
@@ -237,10 +241,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("splits gateway routing options from provider-specific options", () => {
-    const model = testModel({
-      providerID: "vercel",
-      api: { id: "anthropic/claude-sonnet-4", url: "https://ai-gateway.vercel.sh/v3/ai", npm: "@ai-sdk/gateway" },
-    })
+    const model = gateway("anthropic/claude-sonnet-4")
 
     expect(
       ProviderTransform.providerOptions(model, {
@@ -253,10 +254,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("falls back to gateway key when model id has no provider slug", () => {
-    const model = testModel({
-      id: "claude-sonnet-4", providerID: "vercel",
-      api: { id: "claude-sonnet-4", url: "https://ai-gateway.vercel.sh/v3/ai", npm: "@ai-sdk/gateway" },
-    })
+    const model = gateway("claude-sonnet-4", "claude-sonnet-4")
 
     expect(ProviderTransform.providerOptions(model, { reasoningEffort: "high" })).toEqual({
       gateway: { reasoningEffort: "high" },
@@ -264,10 +262,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("maps amazon slug to bedrock for provider options", () => {
-    const model = testModel({
-      providerID: "vercel",
-      api: { id: "amazon/nova-2-lite", url: "https://ai-gateway.vercel.sh/v3/ai", npm: "@ai-sdk/gateway" },
-    })
+    const model = gateway("amazon/nova-2-lite")
 
     expect(ProviderTransform.providerOptions(model, { reasoningConfig: { type: "enabled" } })).toEqual({
       bedrock: { reasoningConfig: { type: "enabled" } },
@@ -275,10 +270,7 @@ describe("ProviderTransform.providerOptions", () => {
   })
 
   test("uses groq slug for groq models", () => {
-    const model = testModel({
-      providerID: "vercel",
-      api: { id: "groq/llama-3.3-70b-versatile", url: "https://ai-gateway.vercel.sh/v3/ai", npm: "@ai-sdk/gateway" },
-    })
+    const model = gateway("groq/llama-3.3-70b-versatile")
 
     expect(ProviderTransform.providerOptions(model, { reasoningFormat: "parsed" })).toEqual({
       groq: { reasoningFormat: "parsed" },
@@ -293,14 +285,18 @@ function geminiPro() {
   })
 }
 
+function objectSchema(properties: NonNullable<JSONSchema7["properties"]>): JSONSchema7 {
+  return { type: "object", properties }
+}
+
+function arrayOf(items: JSONSchema7): JSONSchema7 {
+  return { type: "array", items }
+}
+
 describe("ProviderTransform.schema - gemini array items", () => {
   test("adds missing items for array properties", () => {
     const geminiModel = geminiPro()
-
-    const schema = {
-      type: "object",
-      properties: { nodes: { type: "array" }, edges: { type: "array", items: { type: "string" } } },
-    } as any
+    const schema = objectSchema({ nodes: { type: "array" }, edges: arrayOf({ type: "string" }) })
 
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
@@ -313,34 +309,14 @@ describe("ProviderTransform.schema - gemini nested array items", () => {
   const geminiModel = geminiPro()
 
   test("adds type to 2D array with empty inner items", () => {
-    const schema = {
-      type: "object",
-      properties: {
-        values: {
-          type: "array",
-          items: {
-            type: "array", items: {}, // Empty items object
-          },
-        },
-      },
-    } as any
-
+    const schema = objectSchema({ values: arrayOf(arrayOf({})) })
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
-    // Inner items should have a default type
     expect(result.properties.values.items.items.type).toBe("string")
   })
 
   test("adds items and type to 2D array with missing inner items", () => {
-    const schema = {
-      type: "object",
-      properties: {
-        data: {
-          type: "array", items: { type: "array" }, // No items at all
-        },
-      },
-    } as any
-
+    const schema = objectSchema({ data: arrayOf({ type: "array" }) })
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
     expect(result.properties.data.items.items).toBeDefined()
@@ -348,22 +324,7 @@ describe("ProviderTransform.schema - gemini nested array items", () => {
   })
 
   test("handles deeply nested arrays (3D)", () => {
-    const schema = {
-      type: "object",
-      properties: {
-        matrix: {
-          type: "array",
-          items: {
-            type: "array",
-            items: {
-              type: "array",
-              // No items
-            },
-          },
-        },
-      },
-    } as any
-
+    const schema = objectSchema({ matrix: arrayOf(arrayOf({ type: "array" })) })
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
     expect(result.properties.matrix.items.items.items).toBeDefined()
@@ -371,42 +332,16 @@ describe("ProviderTransform.schema - gemini nested array items", () => {
   })
 
   test("preserves existing item types in nested arrays", () => {
-    const schema = {
-      type: "object",
-      properties: {
-        numbers: {
-          type: "array",
-          items: {
-            type: "array", items: { type: "number" }, // Has explicit type
-          },
-        },
-      },
-    } as any
-
+    const schema = objectSchema({ numbers: arrayOf(arrayOf({ type: "number" })) })
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
-    // Should preserve the explicit type
     expect(result.properties.numbers.items.items.type).toBe("number")
   })
 
   test("handles mixed nested structures with objects and arrays", () => {
-    const schema = {
-      type: "object",
-      properties: {
-        spreadsheetData: {
-          type: "object",
-          properties: {
-            rows: {
-              type: "array",
-              items: {
-                type: "array", items: {}, // Empty items
-              },
-            },
-          },
-        },
-      },
-    } as any
-
+    const schema = objectSchema({
+      spreadsheetData: objectSchema({ rows: arrayOf(arrayOf({})) }),
+    })
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
     expect(result.properties.spreadsheetData.properties.rows.items.items.type).toBe("string")
@@ -493,13 +428,10 @@ describe("ProviderTransform.schema - gemini combiner nodes", () => {
 
 describe("ProviderTransform.schema - gemini non-object properties removal", () => {
   const geminiModel = geminiPro()
+  const invalidString = () => objectSchema({ data: { type: "string", properties: { invalid: { type: "string" } } } })
 
   test("removes properties from non-object types", () => {
-    const schema = {
-      type: "object",
-      properties: { data: { type: "string", properties: { invalid: { type: "string" } } } },
-    } as any
-
+    const schema = invalidString()
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
     expect(result.properties.data.type).toBe("string")
@@ -507,11 +439,7 @@ describe("ProviderTransform.schema - gemini non-object properties removal", () =
   })
 
   test("removes required from non-object types", () => {
-    const schema = {
-      type: "object",
-      properties: { data: { type: "array", items: { type: "string" }, required: ["invalid"] } },
-    } as any
-
+    const schema = objectSchema({ data: { type: "array", items: { type: "string" }, required: ["invalid"] } })
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
     expect(result.properties.data.type).toBe("array")
@@ -519,16 +447,9 @@ describe("ProviderTransform.schema - gemini non-object properties removal", () =
   })
 
   test("removes properties and required from nested non-object types", () => {
-    const schema = {
-      type: "object",
-      properties: {
-        outer: {
-          type: "object",
-          properties: { inner: { type: "number", properties: { bad: { type: "string" } }, required: ["bad"] } },
-        },
-      },
-    } as any
-
+    const schema = objectSchema({
+      outer: objectSchema({ inner: { type: "number", properties: { bad: { type: "string" } }, required: ["bad"] } }),
+    })
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
     expect(result.properties.outer.properties.inner.type).toBe("number")
@@ -537,11 +458,9 @@ describe("ProviderTransform.schema - gemini non-object properties removal", () =
   })
 
   test("keeps properties and required on object types", () => {
-    const schema = {
-      type: "object",
-      properties: { data: { type: "object", properties: { name: { type: "string" } }, required: ["name"] } },
-    } as any
-
+    const schema = objectSchema({
+      data: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+    })
     const result = ProviderTransform.schema(geminiModel, schema) as any
 
     expect(result.properties.data.type).toBe("object")
@@ -551,12 +470,7 @@ describe("ProviderTransform.schema - gemini non-object properties removal", () =
 
   test("does not affect non-gemini providers", () => {
     const openaiModel = gpt("gpt-4")
-
-    const schema = {
-      type: "object",
-      properties: { data: { type: "string", properties: { invalid: { type: "string" } } } },
-    } as any
-
+    const schema = invalidString()
     const result = ProviderTransform.schema(openaiModel, schema) as any
 
     expect(result.properties.data.properties).toBeDefined()
@@ -670,6 +584,18 @@ describe("ProviderTransform.schema - moonshot $ref siblings", () => {
 })
 
 describe("ProviderTransform.message - DeepSeek reasoning content", () => {
+  function reply(reasoning: string, text: string): ModelMessage[] {
+    return [
+      {
+        role: "assistant",
+        content: [
+          { type: "reasoning", text: reasoning },
+          { type: "text", text },
+        ],
+      },
+    ]
+  }
+
   const interleavedModel = (
     over: { apiID?: string; field?: "reasoning_content" | "reasoning_details"; provider?: string } = {},
   ) =>
@@ -707,7 +633,7 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
   // 判 parts 而不是判 text，每条消息（含跨模型降级过的历史）都会长出空字段，
   // 前缀在最早那条 assistant 处就分叉、全量重建。这条用例就是那个错误实现的闸门。
   test("plain-text turn with only the padded empty reasoning part still omits the field", () => {
-    const msgs = [{ role: "assistant", content: [{ type: "text", text: "Hi." }] }] as any[]
+    const msgs: ModelMessage[] = [{ role: "assistant", content: [{ type: "text", text: "Hi." }] }]
     const result = ProviderTransform.message(msgs, interleavedModel(), {})
     expect(result[0].providerOptions?.openaiCompatible?.reasoning_content).toBeUndefined()
   })
@@ -715,15 +641,7 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
   // reasoning_details 在 OpenRouter 语义里是对象数组，这里塞的是 join 出来的字符串，
   // 类型本就错配。翻转规则时刻意不放大它：维持仅 tool-call 轮。
   test("reasoning_details is not widened to plain-text turns", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "reasoning", text: "thinking" },
-          { type: "text", text: "Done." },
-        ],
-      },
-    ] as any[]
+    const msgs = reply("thinking", "Done.")
     const result = ProviderTransform.message(msgs, interleavedModel({ field: "reasoning_details" }), {})
     expect(result[0].providerOptions?.openaiCompatible?.reasoning_details).toBeUndefined()
   })
@@ -731,38 +649,19 @@ describe("ProviderTransform.message - DeepSeek reasoning content", () => {
   // 命中该分支的 796 个模型里 666 个不是 deepseek（大头是 GLM 211 / Kimi 168），
   // 它们不走上面那段 deepseek padding，新条件对它们同样要正确。
   test("non-DeepSeek interleaved model passes reasoning back on a plain-text turn", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "reasoning", text: "weighing options" },
-          { type: "text", text: "Done." },
-        ],
-      },
-    ] as any[]
+    const msgs = reply("weighing options", "Done.")
     const result = ProviderTransform.message(msgs, interleavedModel({ apiID: "glm-5.2" }), {})
     expect(result[0].providerOptions?.openaiCompatible?.reasoning_content).toBe("weighing options")
   })
 
   test("Non-DeepSeek providers leave reasoning content unchanged", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "reasoning", text: "Should not be processed" },
-          { type: "text", text: "Answer" },
-        ],
-      },
-    ] as any[]
-
     const result = ProviderTransform.message(
-      msgs,
+      reply("Should not be processed", "Answer"),
       testModel({
-        id: "openai/gpt-4", providerID: "openai",
-        api: { id: "gpt-4", url: "https://api.openai.com", npm: "@ai-sdk/openai" },
-        name: "GPT-4", capabilities: { reasoning: false },
-        cost: { input: 0.03, output: 0.06, cache: { read: 0.001, write: 0.002 } },
-        limit: { context: 128000, output: 4096 }, release_date: "2023-04-01",
+        ...gpt("gpt-4"),
+        name: "GPT-4",
+        capabilities: { reasoning: false },
+        release_date: "2023-04-01",
       }),
       {},
     )
@@ -993,90 +892,54 @@ describe("ProviderTransform.message - archive attachment placeholder", () => {
 describe("ProviderTransform.message - anthropic empty content filtering", () => {
   const anthropicModel = claude35()
 
-  test("filters out messages with empty string content", () => {
-    const msgs = [
+  function assistantReply(content: AssistantModelMessage["content"]) {
+    return ProviderTransform.message([{ role: "assistant", content }], anthropicModel, {})
+  }
+
+  function expectAssistantRemoved(content: AssistantModelMessage["content"]) {
+    const msgs: ModelMessage[] = [
       { role: "user", content: "Hello" },
-      { role: "assistant", content: "" },
+      { role: "assistant", content },
       { role: "user", content: "World" },
-    ] as any[]
-
+    ]
     const result = ProviderTransform.message(msgs, anthropicModel, {})
-
     expect(result).toHaveLength(2)
     expect(result[0].content).toBe("Hello")
     expect(result[1].content).toBe("World")
+  }
+
+  test("filters out messages with empty string content", () => {
+    expectAssistantRemoved("")
   })
 
-  test("filters out empty text parts from array content", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "text", text: "" },
-          { type: "text", text: "Hello" },
-          { type: "text", text: "" },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, anthropicModel, {})
-
-    expect(result).toHaveLength(1)
-    expect(result[0].content).toHaveLength(1)
-    expect(result[0].content[0]).toEqual({ type: "text", text: "Hello" })
-  })
-
-  test("filters out empty reasoning parts from array content", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "reasoning", text: "" },
-          { type: "text", text: "Answer" },
-          { type: "reasoning", text: "" },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, anthropicModel, {})
-
-    expect(result).toHaveLength(1)
-    expect(result[0].content).toHaveLength(1)
-    expect(result[0].content[0]).toEqual({ type: "text", text: "Answer" })
-  })
+  for (const { type, text } of [
+    { type: "text", text: "Hello" },
+    { type: "reasoning", text: "Answer" },
+  ] satisfies { type: "text" | "reasoning"; text: string }[]) {
+    test(`filters out empty ${type} parts from array content`, () => {
+      const result = assistantReply([
+        { type, text: "" },
+        { type: "text", text },
+        { type, text: "" },
+      ])
+      expect(result).toHaveLength(1)
+      expect(result[0].content).toHaveLength(1)
+      expect(result[0].content[0]).toEqual({ type: "text", text })
+    })
+  }
 
   test("removes entire message when all parts are empty", () => {
-    const msgs = [
-      { role: "user", content: "Hello" },
-      {
-        role: "assistant",
-        content: [
-          { type: "text", text: "" },
-          { type: "reasoning", text: "" },
-        ],
-      },
-      { role: "user", content: "World" },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, anthropicModel, {})
-
-    expect(result).toHaveLength(2)
-    expect(result[0].content).toBe("Hello")
-    expect(result[1].content).toBe("World")
+    expectAssistantRemoved([
+      { type: "text", text: "" },
+      { type: "reasoning", text: "" },
+    ])
   })
 
   test("keeps non-text/reasoning parts even if text parts are empty", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "text", text: "" },
-          { type: "tool-call", toolCallId: "123", toolName: "bash", input: { command: "ls" } },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, anthropicModel, {})
+    const result = assistantReply([
+      { type: "text", text: "" },
+      { type: "tool-call", toolCallId: "123", toolName: "bash", input: { command: "ls" } },
+    ])
 
     expect(result).toHaveLength(1)
     expect(result[0].content).toHaveLength(1)
@@ -1086,18 +949,11 @@ describe("ProviderTransform.message - anthropic empty content filtering", () => 
   })
 
   test("keeps messages with valid text alongside empty parts", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "reasoning", text: "Thinking..." },
-          { type: "text", text: "" },
-          { type: "text", text: "Result" },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, anthropicModel, {})
+    const result = assistantReply([
+      { type: "reasoning", text: "Thinking..." },
+      { type: "text", text: "" },
+      { type: "text", text: "Result" },
+    ])
 
     expect(result).toHaveLength(1)
     expect(result[0].content).toHaveLength(2)
@@ -1275,111 +1131,76 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
       api: { id: "claude-3", url: "https://api.anthropic.com", npm: "@ai-sdk/anthropic" },
     })
 
-  test("preserves itemId and reasoningEncryptedContent when store=false", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "reasoning", text: "thinking...",
-            providerOptions: { openai: { itemId: "rs_123", reasoningEncryptedContent: "encrypted" } },
-          },
-          { type: "text", text: "Hello", providerOptions: { openai: { itemId: "msg_456" } } },
-        ],
-      },
-    ] as any[]
+  function partOptions(message: ModelMessage, index: number) {
+    const part = message.content[index]
+    return typeof part === "object" && "providerOptions" in part ? part.providerOptions : undefined
+  }
 
-    const result = ProviderTransform.message(msgs, openaiModel, { store: false }) as any[]
+  for (const { suffix, model } of [
+    { suffix: "", model: openaiModel },
+    { suffix: " even when not openai", model: testModel({ ...openaiModel, providerID: "zen" }) },
+  ]) {
+    test(`preserves itemId and reasoningEncryptedContent when store=false${suffix}`, () => {
+      const msgs: ModelMessage[] = [
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "reasoning", text: "thinking...",
+              providerOptions: { openai: { itemId: "rs_123", reasoningEncryptedContent: "encrypted" } },
+            },
+            { type: "text", text: "Hello", providerOptions: { openai: { itemId: "msg_456" } } },
+          ],
+        },
+      ]
+      const result = ProviderTransform.message(msgs, model, { store: false })
+      expect(result).toHaveLength(1)
+      expect(partOptions(result[0], 0)?.openai).toMatchObject({ itemId: "rs_123", reasoningEncryptedContent: "encrypted" })
+      expect(partOptions(result[0], 1)?.openai?.itemId).toBe("msg_456")
+    })
+  }
 
-    expect(result).toHaveLength(1)
-    expect(result[0].content[0].providerOptions?.openai?.itemId).toBe("rs_123")
-    expect(result[0].content[1].providerOptions?.openai?.itemId).toBe("msg_456")
-  })
-
-  test("preserves itemId and reasoningEncryptedContent when store=false even when not openai", () => {
-    const zenModel = testModel({ ...openaiModel, providerID: "zen" })
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          {
-            type: "reasoning", text: "thinking...",
-            providerOptions: { openai: { itemId: "rs_123", reasoningEncryptedContent: "encrypted" } },
-          },
-          { type: "text", text: "Hello", providerOptions: { openai: { itemId: "msg_456" } } },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, zenModel, { store: false }) as any[]
-
-    expect(result).toHaveLength(1)
-    expect(result[0].content[0].providerOptions?.openai?.itemId).toBe("rs_123")
-    expect(result[0].content[1].providerOptions?.openai?.itemId).toBe("msg_456")
-  })
+  function hello(providerOptions: NonNullable<ModelMessage["providerOptions"]>): ModelMessage[] {
+    return [{ role: "assistant", content: [{ type: "text", text: "Hello", providerOptions }] }]
+  }
 
   test("preserves other openai options including itemId", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "text", text: "Hello", providerOptions: { openai: { itemId: "msg_123", otherOption: "value" } } },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, openaiModel, { store: false }) as any[]
-
-    expect(result[0].content[0].providerOptions?.openai?.itemId).toBe("msg_123")
-    expect(result[0].content[0].providerOptions?.openai?.otherOption).toBe("value")
+    const msgs = hello({ openai: { itemId: "msg_123", otherOption: "value" } })
+    const result = ProviderTransform.message(msgs, openaiModel, { store: false })
+    const options = partOptions(result[0], 0)?.openai
+    expect(options?.itemId).toBe("msg_123")
+    expect(options?.otherOption).toBe("value")
   })
 
-  test("preserves metadata for openai package when store is true", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [{ type: "text", text: "Hello", providerOptions: { openai: { itemId: "msg_123" } } }],
-      },
-    ] as any[]
-
-    // openai package preserves itemId regardless of store value
-    const result = ProviderTransform.message(msgs, openaiModel, { store: true }) as any[]
-
-    expect(result[0].content[0].providerOptions?.openai?.itemId).toBe("msg_123")
-  })
-
-  test("preserves metadata for non-openai packages when store is false", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [{ type: "text", text: "Hello", providerOptions: { openai: { itemId: "msg_123" } } }],
-      },
-    ] as any[]
-
-    // store=false preserves metadata for non-openai packages
-    const result = ProviderTransform.message(msgs, anthropicAdapter(), { store: false }) as any[]
-
-    expect(result[0].content[0].providerOptions?.openai?.itemId).toBe("msg_123")
-  })
+  for (const { title, model, options } of [
+    { title: "preserves metadata for openai package when store is true", model: openaiModel, options: { store: true } },
+    {
+      title: "preserves metadata for non-openai packages when store is false",
+      model: anthropicAdapter(),
+      options: { store: false },
+    },
+    {
+      title: "does not strip metadata for non-openai packages when store is not false",
+      model: anthropicAdapter(),
+      options: {},
+    },
+  ]) {
+    test(title, () => {
+      const result = ProviderTransform.message(hello({ openai: { itemId: "msg_123" } }), model, options)
+      expect(partOptions(result[0], 0)?.openai?.itemId).toBe("msg_123")
+    })
+  }
 
   test("preserves metadata using providerID key when store is false", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [
-          { type: "text", text: "Hello", providerOptions: { redcode: { itemId: "msg_123", otherOption: "value" } } },
-        ],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, redcodeAdapter(), { store: false }) as any[]
-
-    expect(result[0].content[0].providerOptions?.redcode?.itemId).toBe("msg_123")
-    expect(result[0].content[0].providerOptions?.redcode?.otherOption).toBe("value")
+    const msgs = hello({ redcode: { itemId: "msg_123", otherOption: "value" } })
+    const result = ProviderTransform.message(msgs, redcodeAdapter(), { store: false })
+    const options = partOptions(result[0], 0)?.redcode
+    expect(options?.itemId).toBe("msg_123")
+    expect(options?.otherOption).toBe("value")
   })
 
   test("preserves itemId across all providerOptions keys", () => {
-    const msgs = [
+    const msgs: ModelMessage[] = [
       {
         role: "assistant",
         providerOptions: {
@@ -1395,29 +1216,17 @@ describe("ProviderTransform.message - strip openai metadata when store=false", (
           },
         ],
       },
-    ] as any[]
+    ]
 
-    const result = ProviderTransform.message(msgs, redcodeAdapter(), { store: false }) as any[]
+    const result = ProviderTransform.message(msgs, redcodeAdapter(), { store: false })
+    const part = partOptions(result[0], 0)
 
     expect(result[0].providerOptions?.openai?.itemId).toBe("msg_root")
     expect(result[0].providerOptions?.redcode?.itemId).toBe("msg_redcode")
     expect(result[0].providerOptions?.extra?.itemId).toBe("msg_extra")
-    expect(result[0].content[0].providerOptions?.openai?.itemId).toBe("msg_openai_part")
-    expect(result[0].content[0].providerOptions?.redcode?.itemId).toBe("msg_redcode_part")
-    expect(result[0].content[0].providerOptions?.extra?.itemId).toBe("msg_extra_part")
-  })
-
-  test("does not strip metadata for non-openai packages when store is not false", () => {
-    const msgs = [
-      {
-        role: "assistant",
-        content: [{ type: "text", text: "Hello", providerOptions: { openai: { itemId: "msg_123" } } }],
-      },
-    ] as any[]
-
-    const result = ProviderTransform.message(msgs, anthropicAdapter(), {}) as any[]
-
-    expect(result[0].content[0].providerOptions?.openai?.itemId).toBe("msg_123")
+    expect(part?.openai?.itemId).toBe("msg_openai_part")
+    expect(part?.redcode?.itemId).toBe("msg_redcode_part")
+    expect(part?.extra?.itemId).toBe("msg_extra_part")
   })
 })
 
@@ -1593,13 +1402,20 @@ describe("ProviderTransform.variants", () => {
     expect(ProviderTransform.variants(model)).toEqual({})
   })
 
-  test("deepseek returns empty object", () => {
-    const model = testModel({
-      id: "deepseek/deepseek-chat", providerID: "deepseek",
-      api: { id: "deepseek-chat", url: "https://api.deepseek.com", npm: "@ai-sdk/openai-compatible" },
+  for (const { providerID, apiID } of [
+    { providerID: "deepseek", apiID: "deepseek-chat" },
+    { providerID: "minimax", apiID: "minimax-model" },
+    { providerID: "glm", apiID: "glm-4" },
+  ]) {
+    test(`${providerID} returns empty object`, () => {
+      const model = testModel({
+        id: `${providerID}/${apiID}`,
+        providerID,
+        api: { id: apiID, url: `https://api.${providerID}.com`, npm: "@ai-sdk/openai-compatible" },
+      })
+      expect(ProviderTransform.variants(model)).toEqual({})
     })
-    expect(ProviderTransform.variants(model)).toEqual({})
-  })
+  }
 
   const opencodeGo = modelsFor("opencode-go", "@ai-sdk/openai-compatible", "https://opencode.ai/zen/go/v1")
 
@@ -1622,35 +1438,18 @@ describe("ProviderTransform.variants", () => {
     expect(Object.keys(ProviderTransform.variants(model))).toEqual(["none", "high"])
   })
 
-  test("hy3 still follows models.dev data (only hy4 was measured)", () => {
-    const model = opencodeGo("hy3", {
-      id: "opencode-go/hy3", reasoningOptions: [{ type: "effort", values: ["none", "low", "high"] }],
+  for (const { title, id } of [
+    { title: "hy3 still follows models.dev data (only hy4 was measured)", id: "hy3" },
+    { title: "hy4 matcher does not swallow hy40", id: "hy40-x" },
+  ]) {
+    test(title, () => {
+      const model = opencodeGo(id, {
+        id: `opencode-go/${id}`,
+        reasoningOptions: [{ type: "effort", values: ["none", "low", "high"] }],
+      })
+      expect(Object.keys(ProviderTransform.variants(model))).toEqual(["none", "low", "high"])
     })
-    expect(Object.keys(ProviderTransform.variants(model))).toEqual(["none", "low", "high"])
-  })
-
-  test("hy4 matcher does not swallow hy40", () => {
-    const model = opencodeGo("hy40-x", {
-      id: "opencode-go/hy40-x", reasoningOptions: [{ type: "effort", values: ["none", "low", "high"] }],
-    })
-    expect(Object.keys(ProviderTransform.variants(model))).toEqual(["none", "low", "high"])
-  })
-
-  test("minimax returns empty object", () => {
-    const model = testModel({
-      id: "minimax/minimax-model", providerID: "minimax",
-      api: { id: "minimax-model", url: "https://api.minimax.com", npm: "@ai-sdk/openai-compatible" },
-    })
-    expect(ProviderTransform.variants(model)).toEqual({})
-  })
-
-  test("glm returns empty object", () => {
-    const model = testModel({
-      id: "glm/glm-4", providerID: "glm",
-      api: { id: "glm-4", url: "https://api.glm.com", npm: "@ai-sdk/openai-compatible" },
-    })
-    expect(ProviderTransform.variants(model)).toEqual({})
-  })
+  }
 
   const mistral = modelsFor("mistral", "@ai-sdk/mistral", "https://api.mistral.com")
 
@@ -1730,26 +1529,25 @@ describe("ProviderTransform.variants", () => {
   describe("@ai-sdk/gateway", () => {
     const gateway = modelsFor("gateway", "@ai-sdk/gateway", "https://gateway.ai")
 
-    test("anthropic sonnet 4.6 models return adaptive thinking options", () => {
-      const model = gateway("anthropic/claude-sonnet-4-6")
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
-      expect(result.medium).toEqual({ thinking: { type: "adaptive" }, effort: "medium" })
-    })
-
-    test("anthropic sonnet 4.6 dot-format models return adaptive thinking options", () => {
-      const model = gateway("anthropic/claude-sonnet-4.6", { id: "anthropic/claude-sonnet-4-6" })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
-      expect(result.medium).toEqual({ thinking: { type: "adaptive" }, effort: "medium" })
-    })
-
-    test("anthropic opus 4.6 dot-format models return adaptive thinking options", () => {
-      const model = gateway("anthropic/claude-opus-4.6", { id: "anthropic/claude-opus-4-6" })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
-      expect(result.high).toEqual({ thinking: { type: "adaptive" }, effort: "high" })
-    })
+    for (const { name, model, effort } of [
+      { name: "sonnet 4.6", model: gateway("anthropic/claude-sonnet-4-6"), effort: "medium" },
+      {
+        name: "sonnet 4.6 dot-format",
+        model: gateway("anthropic/claude-sonnet-4.6", { id: "anthropic/claude-sonnet-4-6" }),
+        effort: "medium",
+      },
+      {
+        name: "opus 4.6 dot-format",
+        model: gateway("anthropic/claude-opus-4.6", { id: "anthropic/claude-opus-4-6" }),
+        effort: "high",
+      },
+    ]) {
+      test(`anthropic ${name} models return adaptive thinking options`, () => {
+        const result = ProviderTransform.variants(model)
+        expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
+        expect(result[effort]).toEqual({ thinking: { type: "adaptive" }, effort })
+      })
+    }
 
     test("anthropic opus 4.7 models return adaptive thinking options with xhigh", () => {
       const model = gateway("anthropic/claude-opus-4-7")
@@ -2071,52 +1869,34 @@ describe("ProviderTransform.variants", () => {
     { name: "@ai-sdk/google-vertex", providerID: "google-vertex", url: "https://vertexai.googleapis.com" },
   ]) {
     describe(provider.name, () => {
-      for (const testCase of [
-        {
-          apiId: "gemini-2.5-pro", efforts: ["high", "max"],
-          expectedHigh: { thinkingConfig: { includeThoughts: true, thinkingBudget: 16_000 } },
-          expectedMax: { thinkingConfig: { includeThoughts: true, thinkingBudget: 32_768 } },
-        },
-        {
-          apiId: "gemini-2.5-flash", efforts: ["high", "max"],
-          expectedHigh: { thinkingConfig: { includeThoughts: true, thinkingBudget: 16_000 } },
-          expectedMax: { thinkingConfig: { includeThoughts: true, thinkingBudget: 24_576 } },
-        },
-        {
-          apiId: "gemini-3-pro-preview", efforts: ["low", "medium", "high"],
-          expectedHigh: { thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } },
-        },
-        {
-          apiId: "gemini-3.1-pro-preview", efforts: ["low", "medium", "high"],
-          expectedHigh: { thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } },
-        },
-        {
-          apiId: "gemini-3-flash-preview", efforts: ["minimal", "low", "medium", "high"],
-          expectedHigh: { thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } },
-        },
-        {
-          apiId: "gemini-3.1-flash-lite", efforts: ["minimal", "low", "medium", "high"],
-          expectedHigh: { thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } },
-        },
-        {
-          apiId: "gemini-3.1-flash-image-preview", efforts: ["minimal", "high"],
-          expectedHigh: { thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } },
-        },
-        {
-          apiId: "gemini-3-pro-image-preview", efforts: ["high"],
-          expectedHigh: { thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } },
-        },
+      const google = modelsFor(provider.providerID, provider.name, provider.url)
+      const variants = (apiID: string) =>
+        ProviderTransform.variants(google(apiID, { id: `${provider.providerID}/${apiID}` }))
+
+      for (const { apiID, maxBudget } of [
+        { apiID: "gemini-2.5-pro", maxBudget: 32_768 },
+        { apiID: "gemini-2.5-flash", maxBudget: 24_576 },
       ]) {
-        test(`${testCase.apiId} returns supported thinking controls`, () => {
-          const result = ProviderTransform.variants(
-            testModel({
-              id: `${provider.providerID}/${testCase.apiId}`, providerID: provider.providerID,
-              api: { id: testCase.apiId, url: provider.url, npm: provider.name },
-            }),
-          )
-          expect(Object.keys(result)).toEqual(testCase.efforts)
-          expect(result.high).toEqual(testCase.expectedHigh)
-          if (testCase.expectedMax) expect(result.max).toEqual(testCase.expectedMax)
+        test(`${apiID} returns supported thinking controls`, () => {
+          const result = variants(apiID)
+          expect(Object.keys(result)).toEqual(["high", "max"])
+          expect(result.high).toEqual({ thinkingConfig: { includeThoughts: true, thinkingBudget: 16_000 } })
+          expect(result.max).toEqual({ thinkingConfig: { includeThoughts: true, thinkingBudget: maxBudget } })
+        })
+      }
+
+      for (const { apiID, efforts } of [
+        { apiID: "gemini-3-pro-preview", efforts: ["low", "medium", "high"] },
+        { apiID: "gemini-3.1-pro-preview", efforts: ["low", "medium", "high"] },
+        { apiID: "gemini-3-flash-preview", efforts: ["minimal", "low", "medium", "high"] },
+        { apiID: "gemini-3.1-flash-lite", efforts: ["minimal", "low", "medium", "high"] },
+        { apiID: "gemini-3.1-flash-image-preview", efforts: ["minimal", "high"] },
+        { apiID: "gemini-3-pro-image-preview", efforts: ["high"] },
+      ]) {
+        test(`${apiID} returns supported thinking controls`, () => {
+          const result = variants(apiID)
+          expect(Object.keys(result)).toEqual(efforts)
+          expect(result.high).toEqual({ thinkingConfig: { includeThoughts: true, thinkingLevel: "high" } })
         })
       }
     })
@@ -2157,56 +1937,49 @@ describe("ProviderTransform.variants", () => {
 
   describe("@jerome-benoit/sap-ai-provider-v2", () => {
     const sap = modelsFor("sap-ai-core", "@jerome-benoit/sap-ai-provider-v2", "https://api.ai.sap")
+    const variants = (apiID: string) => ProviderTransform.variants(sap(apiID, { id: `sap-ai-core/${apiID}` }))
 
     test("anthropic models return thinking variants", () => {
-      const model = sap("anthropic--claude-sonnet-4", { id: "sap-ai-core/anthropic--claude-sonnet-4" })
-      const result = ProviderTransform.variants(model)
+      const result = variants("anthropic--claude-sonnet-4")
       expect(Object.keys(result)).toEqual(["high", "max"])
       expect(result.high).toEqual({ thinking: { type: "enabled", budgetTokens: 16000 } })
       expect(result.max).toEqual({ thinking: { type: "enabled", budgetTokens: 31999 } })
     })
 
     test("anthropic 4.6 models return adaptive thinking variants", () => {
-      const model = sap("anthropic--claude-sonnet-4-6", { id: "sap-ai-core/anthropic--claude-sonnet-4-6" })
-      const result = ProviderTransform.variants(model)
+      const result = variants("anthropic--claude-sonnet-4-6")
       expect(Object.keys(result)).toEqual(["low", "medium", "high", "max"])
       expect(result.low).toEqual({ thinking: { type: "adaptive" }, effort: "low" })
       expect(result.max).toEqual({ thinking: { type: "adaptive" }, effort: "max" })
     })
 
     test("gemini 2.5 models return thinkingConfig variants", () => {
-      const model = sap("gcp--gemini-2.5-pro", { id: "sap-ai-core/gcp--gemini-2.5-pro" })
-      const result = ProviderTransform.variants(model)
+      const result = variants("gcp--gemini-2.5-pro")
       expect(Object.keys(result)).toEqual(["high", "max"])
       expect(result.high).toEqual({ thinkingConfig: { includeThoughts: true, thinkingBudget: 16000 } })
       expect(result.max).toEqual({ thinkingConfig: { includeThoughts: true, thinkingBudget: 24576 } })
     })
 
-    test("gpt models return reasoningEffort variants", () => {
-      const model = sap("azure-openai--gpt-4o", { id: "sap-ai-core/azure-openai--gpt-4o" })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high"])
-      expect(result.low).toEqual({ reasoningEffort: "low" })
-      expect(result.high).toEqual({ reasoningEffort: "high" })
-    })
+    for (const { name, apiID } of [
+      { name: "gpt", apiID: "azure-openai--gpt-4o" },
+      { name: "o-series", apiID: "azure-openai--o3-mini" },
+    ]) {
+      test(`${name} models return reasoningEffort variants`, () => {
+        const result = variants(apiID)
+        expect(Object.keys(result)).toEqual(["low", "medium", "high"])
+        expect(result.low).toEqual({ reasoningEffort: "low" })
+        expect(result.high).toEqual({ reasoningEffort: "high" })
+      })
+    }
 
-    test("o-series models return reasoningEffort variants", () => {
-      const model = sap("azure-openai--o3-mini", { id: "sap-ai-core/azure-openai--o3-mini" })
-      const result = ProviderTransform.variants(model)
-      expect(Object.keys(result)).toEqual(["low", "medium", "high"])
-      expect(result.low).toEqual({ reasoningEffort: "low" })
-      expect(result.high).toEqual({ reasoningEffort: "high" })
-    })
-
-    test("sonar models return empty object", () => {
-      const model = sap("perplexity--sonar-pro", { id: "sap-ai-core/perplexity--sonar-pro" })
-      expect(ProviderTransform.variants(model)).toEqual({})
-    })
-
-    test("mistral models return empty object", () => {
-      const model = sap("mistral--mistral-large", { id: "sap-ai-core/mistral--mistral-large" })
-      expect(ProviderTransform.variants(model)).toEqual({})
-    })
+    for (const { name, apiID } of [
+      { name: "sonar", apiID: "perplexity--sonar-pro" },
+      { name: "mistral", apiID: "mistral--mistral-large" },
+    ]) {
+      test(`${name} models return empty object`, () => {
+        expect(variants(apiID)).toEqual({})
+      })
+    }
   })
 
   describe("ai-gateway-provider (cloudflare-ai-gateway)", () => {
@@ -2257,32 +2030,22 @@ describe("ProviderTransform.smallOptions - gpt-5 chat/search", () => {
     return model
   }
 
-  for (const testCase of [
-    { id: "gpt-5-chat-latest", options: { store: false } },
-    {
-      id: "gpt-5.1-chat-latest",
-      options: {
-        store: false, reasoningEffort: "medium", reasoningSummary: "auto",
-        include: ["reasoning.encrypted_content"],
-      },
-    },
-    {
-      id: "gpt-5.2-chat-latest",
-      options: {
-        store: false, reasoningEffort: "medium", reasoningSummary: "auto",
-        include: ["reasoning.encrypted_content"],
-      },
-    },
-    {
-      id: "gpt-5-search-api",
-      options: {
-        store: false, reasoningEffort: "none", reasoningSummary: "auto",
-        include: ["reasoning.encrypted_content"],
-      },
-    },
+  test("gpt-5-chat-latest returns only supported small options", () => {
+    expect(ProviderTransform.smallOptions(createModel("gpt-5-chat-latest"))).toEqual({ store: false })
+  })
+
+  for (const { id, reasoningEffort } of [
+    { id: "gpt-5.1-chat-latest", reasoningEffort: "medium" },
+    { id: "gpt-5.2-chat-latest", reasoningEffort: "medium" },
+    { id: "gpt-5-search-api", reasoningEffort: "none" },
   ]) {
-    test(`${testCase.id} returns only supported small options`, () => {
-      expect(ProviderTransform.smallOptions(createModel(testCase.id))).toEqual(testCase.options)
+    test(`${id} returns only supported small options`, () => {
+      expect(ProviderTransform.smallOptions(createModel(id))).toEqual({
+        store: false,
+        reasoningEffort,
+        reasoningSummary: "auto",
+        include: ["reasoning.encrypted_content"],
+      })
     })
   }
 })
