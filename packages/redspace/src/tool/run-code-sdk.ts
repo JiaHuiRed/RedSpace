@@ -1,4 +1,6 @@
 import type { JSONSchema7, JSONSchema7Definition } from "@ai-sdk/provider"
+import { ToolJsonSchema } from "./json-schema"
+import type * as Tool from "./tool"
 
 // 261017 Red PTC 形态的 SDK 声明生成（对齐 deepseek-harness 的 run_code 设计：
 // 模型写一段程序调工具，中间结果不进对话，只有外层输出进上下文）。
@@ -11,6 +13,7 @@ export type VisibleTool = {
   id: string
   description: string
   schema: JSONSchema7
+  programResult?: Tool.Def["programResult"]
 }
 
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
@@ -100,7 +103,11 @@ function summary(text: string): string | undefined {
 
 function callable(id: string, tool: VisibleTool): string {
   const name = IDENTIFIER.test(id) ? id : JSON.stringify(id)
-  return `${name}(input: ${type(tool.schema)}): Promise<string>`
+  const call = `${name}(input: ${type(tool.schema)}`
+  const text = `${call}): Promise<string>`
+  if (!tool.programResult) return text
+  const result = type(ToolJsonSchema.fromSchema(tool.programResult))
+  return `${text}\n  ${call}, format: "json"): Promise<${result}>`
 }
 
 /**
@@ -116,6 +123,9 @@ export function declaration(tools: readonly VisibleTool[], allowLookup = false):
     "```ts",
     "// Program-only SDK bindings. These names are not directly callable tools.",
     "// Argument types are advisory; every call still needs a valid JSON object.",
+    ...(tools.some((tool) => tool.programResult)
+      ? ['// Where declared, tools.name(input, "json") returns data. Follow nextCursor/nextOffset; report gaps. JSON reads: text files and directories only.']
+      : []),
     "declare const tools: {",
   ]
   const plainShellBytes = Buffer.byteLength([...prefix, "}", "```"].join("\n"), "utf8")

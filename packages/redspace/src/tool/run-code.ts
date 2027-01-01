@@ -28,8 +28,10 @@ const OUTPUT_LIMIT = 64 * 1024
 const STDERR_LIMIT = 8 * 1024
 const DISPATCH_LIMIT = 64
 
-export type DispatchResult = { output: string; blocked?: boolean }
-export type Dispatch = (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<DispatchResult>
+export type DispatchResult = { output: string | object; blocked?: boolean }
+export type Dispatch = (
+  name: string, args: Record<string, unknown>, signal: AbortSignal, format?: "json",
+) => Promise<DispatchResult>
 
 export const Parameters = Schema.Struct({
   code: Schema.String.annotate({
@@ -64,11 +66,11 @@ function prelude(code: string) {
     "    this.toolName = toolName",
     "  }",
     "}",
-    "function callTool(name, args) {",
+    "function callTool(name, args, format) {",
     "  const id = String(++seq)",
     "  return new Promise((resolve, reject) => {",
     "    pending.set(id, { resolve, reject, name })",
-    "    process.stdout.write('\\n' + FRAME + JSON.stringify({ type: 'call', id, name, args: args === undefined ? {} : args }) + '\\n')",
+    "    process.stdout.write('\\n' + FRAME + JSON.stringify({ type: 'call', id, name, format, args: args === undefined ? {} : args }) + '\\n')",
     "  })",
     "}",
     "let buffer = ''",
@@ -86,12 +88,12 @@ function prelude(code: string) {
     "    const entry = pending.get(frame.id)",
     "    if (!entry) continue",
     "    pending.delete(frame.id)",
-    "    if (frame.ok) entry.resolve(typeof frame.value === 'string' ? frame.value : JSON.stringify(frame.value))",
+    "    if (frame.ok) entry.resolve(frame.value)",
     "    else entry.reject(new ToolCallError(entry.name, String(frame.error ?? 'tool call failed')))",
     "  }",
     "})",
     "globalThis.ToolCallError = ToolCallError",
-    "globalThis.tools = new Proxy({}, { get: (_target, key) => (args) => callTool(String(key), args) })",
+    "globalThis.tools = new Proxy({}, { get: (_target, key) => (args, format) => callTool(String(key), args, format === 'json' ? format : undefined) })",
     "// 程序跑完后 stdin 仍开着，事件循环不会自己退出；显式 exit，先给 stdout 一次冲刷机会。",
     "function finish(frame, code) {",
     "  process.stdout.write('\\n' + FRAME + JSON.stringify(frame) + '\\n', () => process.exit(code))",
@@ -364,6 +366,7 @@ export async function runProgram(input: {
         frame.id.length === 0 ||
         typeof frame.name !== "string" ||
         frame.name.length === 0 ||
+        (frame.format !== undefined && frame.format !== "json") ||
         typeof frame.args !== "object" ||
         frame.args === null ||
         Array.isArray(frame.args)
@@ -380,7 +383,7 @@ export async function runProgram(input: {
       }
       if (stopped || input.abort.aborted) return
       active++
-      dispatch(name, args, signal).then(
+      dispatch(name, args, signal, frame.format).then(
         (result) => {
           active--
           send({ id, ok: !result.blocked, value: result.output, error: result.blocked ? result.output : undefined })

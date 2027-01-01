@@ -27,12 +27,12 @@ import { foldVisibleLines, MAX_LINE_LENGTH, MAX_LINE_SUFFIX } from "./read-histo
 export { collapseUnchanged, recoverPriorLines } from "./read-history"
 
 // A JS string index can split an emoji. Only walk the bounded prefix of long lines.
-function clipLine(text: string) {
+function clipLine(text: string, suffix: string) {
   if (text.length <= MAX_LINE_LENGTH) return text
   let end = 0
   let count = 0
   for (const char of text) {
-    if (++count > MAX_LINE_LENGTH) return text.slice(0, end) + MAX_LINE_SUFFIX
+    if (++count > MAX_LINE_LENGTH) return text.slice(0, end) + suffix
     end += char.length
   }
   return text
@@ -162,6 +162,26 @@ export const MediaReadJsonSchema = ToolJsonSchema.fromSchema(MediaParameters)
 
 type ReadMetadata = { preview: string; truncated: boolean; loaded: string[]; readPath?: string }
 
+const pageFields = {
+  path: Schema.String, offset: Schema.Int, truncated: Schema.Boolean, nextOffset: Schema.optional(Schema.Int),
+}
+const ProgramPage = Schema.Union([
+  Schema.Struct({
+    ...pageFields, type: Schema.Literal("file"), lines: Schema.Array(Schema.String),
+    total: Schema.optional(Schema.Int), clippedLines: Schema.optional(Schema.Array(Schema.Int)),
+  }),
+  Schema.Struct({
+    ...pageFields, type: Schema.Literal("directory"), entries: Schema.Array(Schema.String), total: Schema.Int,
+  }),
+])
+
+// Reserve the envelope before selecting rows. Escaping can cost more than numbering the source.
+function pageBytes(filepath: string) {
+  const left = MAX_BYTES - Buffer.byteLength(JSON.stringify(filepath)) - 512
+  if (left <= 0) throw new Error("Path exceeds the JSON read budget.")
+  return left
+}
+
 // A failed classic edit may return complete target lines, never a truncated patch base.
 // A versioned hashline retry is a new decision; no FileTime receipt unlocks sibling calls.
 const EDIT_SOURCE_BYTES = 2 * 1024 * 1024
@@ -256,10 +276,12 @@ export const ReadTool = Tool.define(
 
     const lines = Effect.fn("ReadTool.lines")(function* (
       filepath: string,
-      opts: { limit: number; offset: number; encoding: string; size: number; rule: boolean },
+      opts: { limit: number; offset: number; encoding: string; size: number; rule: boolean; json: boolean },
     ) {
       const start = opts.offset - 1
       const raw: string[] = []
+      const clippedLines: number[] = []
+      const budget = opts.json ? pageBytes(filepath) : opts.rule ? MAX_BYTES - 1024 : MAX_BYTES
       const flags = { bytes: 0, count: 0, cut: false, clipped: false, more: false, done: false }
 
       // Note: prefer manual TextDecoder over Stream.decodeText — when the source stream
@@ -306,17 +328,22 @@ export const ReadTool = Tool.define(
 
             // Explicitly expanded rules must remain verifiable. Keep room for
             // line numbers and the read footer within the tool result budget.
-            const line = opts.rule ? text : clipLine(text)
-            const size = Buffer.byteLength(line, "utf-8") + (raw.length > 0 ? 1 : 0)
-            if (opts.rule && !raw.length && size > MAX_BYTES - 1024)
+            const line = opts.rule ? text : clipLine(text, opts.json ? "" : MAX_LINE_SUFFIX)
+            const clipped = line !== text
+            const size = opts.json
+              ? Buffer.byteLength(JSON.stringify(line)) + 1 + (clipped ? String(flags.count).length + 1 : 0)
+              : Buffer.byteLength(line, "utf-8") + (raw.length > 0 ? 1 : 0)
+            if (opts.rule && !raw.length && size > budget)
               return yield* Effect.die(new Error("Project rule line " + flags.count + " exceeds the read budget. Split this line before retrying."))
-            if (flags.bytes + size <= (opts.rule ? MAX_BYTES - 1024 : MAX_BYTES)) {
-              flags.clipped ||= line !== text
+            if (flags.bytes + size <= budget) {
+              flags.clipped ||= clipped
+              if (opts.json && clipped) clippedLines.push(flags.count)
               raw.push(line)
-              flags.bytes += size + (opts.rule ? String(flags.count).length + 2 : 0)
+              flags.bytes += size + (opts.rule && !opts.json ? String(flags.count).length + 2 : 0)
               return
             }
 
+            if (!raw.length) return yield* Effect.die(new Error("The first line exceeds the read page budget."))
             flags.cut = true
             flags.more = true
             flags.done = true
@@ -332,6 +359,7 @@ export const ReadTool = Tool.define(
         count: flags.count,
         cut: flags.cut,
         clipped: flags.clipped,
+        clippedLines,
         more: flags.more,
         offset: opts.offset,
         tag: flags.done ? undefined : hasher.digest(),
@@ -363,6 +391,10 @@ export const ReadTool = Tool.define(
     ) {
       const instance = yield* InstanceState.context
       const editTarget = ctx.extra?.editTarget
+      const json = ctx.extra?.programFormat === "json"
+      const unsupported = "JSON read supports text files and directories only. Use a direct read for attachments."
+      if (json && (params.pages || params.media || params.filePath.startsWith("pdf:")))
+        return yield* Effect.fail(new Error(unsupported))
       const range = params.pages === undefined ? undefined : pdfRange(params.pages)
       if (params.pages !== undefined && (!range || params.offset !== undefined || params.limit !== undefined || params.media))
         return yield* Effect.fail(new Error('Use PDF pages such as "3" or "3-7" (max 10), without offset, limit or media.'))
@@ -446,6 +478,7 @@ export const ReadTool = Tool.define(
         ),
       )
       if (mobile?.approved) {
+        if (json) return yield* Effect.fail(new Error("Mobile-approved excerpts require a direct read."))
         ctx.abort.throwIfAborted()
         const approved = mobile.approved
         const snippet = yield* Effect.tryPromise(() => readMobileSnippet(approved))
@@ -492,6 +525,24 @@ export const ReadTool = Tool.define(
         const limit = params.limit ?? DEFAULT_READ_LIMIT
         const offset = params.offset || 1
         const start = offset - 1
+        if (json) {
+          const entries: string[] = []
+          let left = pageBytes(filepath)
+          for (let i = start; i < Math.min(items.length, start + limit); i++) {
+            if ((left -= Buffer.byteLength(JSON.stringify(items[i])) + 1) < 0) break
+            entries.push(items[i])
+          }
+          const truncated = start + entries.length < items.length
+          if (truncated && !entries.length) return yield* Effect.fail(new Error("Directory entry exceeds the read budget."))
+          return {
+            title,
+            output: JSON.stringify({
+              path: filepath, type: "directory", entries, offset, total: items.length, truncated,
+              nextOffset: truncated ? offset + entries.length : undefined,
+            } satisfies typeof ProgramPage.Type),
+            metadata: { preview: entries.slice(0, 20).join("\n"), truncated, loaded: [] as string[] },
+          }
+        }
         const sliced = items.slice(start, start + limit)
         const truncated = start + sliced.length < items.length
 
@@ -522,6 +573,7 @@ export const ReadTool = Tool.define(
         return Instruction.attach(text, items)
       })
       if (recording) {
+        if (json) return yield* Effect.fail(new Error(unsupported))
         // Approval can outlive the link that was checked. Decode only the approved physical file.
         if (stat.type !== "File" || !mediaReferenceKind(filepath) || (yield* fs.realPath(filepath)) !== filepath)
           return yield* Effect.fail(new Error("Media requires an unchanged, regular local file."))
@@ -549,6 +601,8 @@ export const ReadTool = Tool.define(
 
       const mime = sniffAttachmentMime(sample, AppFileSystem.mimeType(filepath))
       const isImage = SUPPORTED_IMAGE_MIMES.has(mime)
+      if (json && (isImage || isPdfAttachment(mime) || OfficeFile.extensions.test(filepath)))
+        return yield* Effect.fail(new Error(unsupported))
       if (range && !isPdfAttachment(mime)) return yield* Effect.fail(new Error("pages requires a PDF file."))
 
       if (isImage || isPdfAttachment(mime)) {
@@ -622,7 +676,7 @@ export const ReadTool = Tool.define(
       const encoding = Bom.sniff(sample)
       const rule = !!params.expand && Instruction.isRuleFile(filepath)
       const file = yield* lines(filepath, {
-        rule,
+        rule, json,
         limit: rule ? Math.min(params.limit ?? DEFAULT_READ_LIMIT, 1000) : params.limit ?? DEFAULT_READ_LIMIT,
         offset: params.offset || 1,
         encoding,
@@ -635,9 +689,25 @@ export const ReadTool = Tool.define(
       }
 
       // A clipped row is not a complete base for a hashline replacement.
-      const fileTag = file.clipped ? undefined : file.tag ?? (yield* fingerprint(filepath, encoding))
+      const fileTag = file.clipped || json ? undefined : file.tag ?? (yield* fingerprint(filepath, encoding))
       // 260810 cc audit R2: 记录本会话读过此文件（含当前 mtime），write/edit 写前据此断言
       const readPath = yield* FileTime.record(ctx.sessionID, filepath)
+      const last = file.offset + file.raw.length - 1
+      const next = last + 1
+      const truncated = file.more || file.cut || file.clipped
+      if (json) {
+        // An intermediate page is not a model-visible receipt for nearby instructions.
+        if (file.original !== undefined) yield* onRead(ctx, filepath, file.original)
+        return {
+          title,
+          output: JSON.stringify({
+            path: filepath, type: "file", offset: file.offset, lines: file.raw, truncated,
+            nextOffset: file.more ? next : undefined, total: file.cut ? undefined : file.count,
+            clippedLines: file.clipped ? file.clippedLines : undefined,
+          } satisfies typeof ProgramPage.Type),
+          metadata: { readPath, preview: file.raw.slice(0, 20).join("\n"), truncated, loaded: [] as string[] },
+        }
+      }
 
       const header = fileTag ? `[${filepath}#${fileTag}]\n` : ""
       let output = `<path>${filepath}</path>\n<type>file</type>\n${header}<content>\n`
@@ -650,9 +720,6 @@ export const ReadTool = Tool.define(
         foldVisibleLines(ctx, filepath, readPath, fileTag, file, numbered, "read")
       output += folded || numbered
 
-      const last = file.offset + file.raw.length - 1
-      const next = last + 1
-      const truncated = file.more || file.cut || file.clipped
       if (file.cut) {
         output += `\n\n(Output capped at ${MAX_BYTES_LABEL}. Showing lines ${file.offset}-${last}. Use offset=${next} to continue.)`
       } else if (file.more) {
@@ -705,6 +772,7 @@ export const ReadTool = Tool.define(
       description: DESCRIPTION,
       parameters: Parameters,
       jsonSchema: ReadJsonSchema,
+      programResult: ProgramPage,
       execute: (
         params: Schema.Schema.Type<typeof Parameters>,
         ctx: Tool.Context,

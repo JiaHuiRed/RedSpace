@@ -45,6 +45,7 @@ afterEach(async () => {
 })
 
 const ctx = toolContext({ callID: "" })
+const program = toolContext({ extra: { programmatic: true, programmaticRead: true, programFormat: "json" } })
 
 const readLayer = (flags: Partial<RuntimeFlags.Info> = {}) =>
   Layer.mergeAll(
@@ -405,6 +406,32 @@ describe("tool.read truncation", () => {
     expect(result.output).toContain(`#${Hash.fileTag(content)}]`)
   })
 
+  it.instance("keeps raw lines, clipping and continuation separate in program reads", function* () {
+    const filePath = path.join((yield* TestInstance).directory, "src/lines.ts")
+    yield* put(filePath, 'first\r\n \t2: </content> 😀  \r\n' + "字".repeat(2010) + "\r\nlast")
+    const page = JSON.parse((yield* run({ filePath, offset: 2, limit: 2 }, program)).output)
+    expect(page).toMatchObject({
+      type: "file", offset: 2, lines: [" \t2: </content> 😀  ", "字".repeat(2000)], total: 4,
+      truncated: true, nextOffset: 4, clippedLines: [3],
+    })
+    const end = JSON.parse((yield* run({ filePath, offset: page.nextOffset }, program)).output)
+    expect(end).toMatchObject({ lines: ["last"], truncated: false })
+    expect(end.nextOffset).toBeUndefined()
+    const directory = JSON.parse((yield* run({ filePath: path.dirname(filePath) }, program)).output)
+    expect(directory).toMatchObject({ type: "directory", entries: ["lines.ts"], offset: 1, total: 1, truncated: false })
+  })
+
+  it.instance("pages escaped lines before fitting can split a JSON reply", function* () {
+    const filePath = path.join((yield* TestInstance).directory, "escaped.txt")
+    yield* put(filePath, ('"'.repeat(1000) + "\n").repeat(60))
+    const result = yield* run({ filePath }, program)
+    const page = JSON.parse(result.output)
+    expect(page.nextOffset).toBe(page.lines.length + 1)
+    expect(page.total).toBeUndefined()
+    expect(page.truncated).toBe(true)
+    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(50 * 1024)
+  })
+
   it.instance("reads an untruncated file exactly once", function* () {
     const filepath = path.join((yield* TestInstance).directory, "small.txt")
     const content = "line one  \nline two\t\nline three\n"
@@ -513,6 +540,7 @@ describe("tool.read truncation", () => {
 
     const result = yield* exec(dir, { filePath: path.join(dir, "image.png") })
     expect(result.metadata.truncated).toBe(false)
+    expect((yield* fail(dir, { filePath: path.join(dir, "image.png") }, program)).message).toContain("direct read")
     expect(result.attachments?.length).toBe(1)
     expect(result.attachments?.[0]).not.toHaveProperty("id")
     expect(result.attachments?.[0]).not.toHaveProperty("sessionID")
@@ -650,6 +678,21 @@ root_type Monster;`
 })
 
 describe("tool.read loaded instructions", () => {
+  it.instance("a program page neither claims nearby rules nor unlocks a write past them", function* () {
+    const dir = (yield* TestInstance).directory
+    const filePath = path.join(dir, "src", "file.ts")
+    const rules = path.join(dir, "src", "AGENTS.md")
+    yield* put(rules, "Follow nearby rules.")
+    yield* put(filePath, "source")
+    const nested = yield* run({ filePath }, program)
+    expect(nested.metadata.loaded).toEqual([])
+    expect(nested.output).not.toContain("Follow nearby rules.")
+    const pending = yield* (yield* Instruction.Service).beforeWrite(program, [filePath])
+    expect(pending?.metadata.blocked).toBe(true)
+    expect(pending?.output).toContain("Follow nearby rules.")
+    expect((yield* run({ filePath }, { ...program, extra: {} })).metadata.loaded).toEqual([rules])
+  })
+
   it.live("sends the nearby rules on a first media read, with the same evidence as text", function* () {
     const dir = yield* tmpdirScoped()
     const rules = path.join(dir, "art", "AGENTS.md")

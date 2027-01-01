@@ -23,11 +23,28 @@ DeepSeek Harness 的 PTC（prompt tool calling）形态给了另一条路：模�
   子进程在临时目录里跑生成的程序，结束后删除。
 - 嵌套调用桥回**同一张 AI SDK 工具表**（`src/session/tools.ts` 的 `dispatchRunCode`），因此
   `tool.execute.before` / `tool.use.pre` / explore capability / `ctx.ask` 权限 / truncate 全部照旧；
-  程序拿到的只是 output 文本，失败转成 `ToolCallError` 供程序 try/catch。
+  程序默认拿到最终的 `output` 文本。部分内置工具也可以返回下文的结构化页。失败转成 `ToolCallError` 供程序 try/catch。
 - 禁止 `run_code` 自调用；单程序最多 64 次调度；整体硬截止 120s，`ctx.abort` 监听直接杀子进程。
 - SDK 整体（含代码围栏和省略说明）不超过 24,000 UTF-8 字节；程序输出整体不超过 64 KiB，
   错误、超时、截断说明也占此预算。单个 stdout 协议帧与宿主 stdin 回包不超过 1 MiB；
   不带换行的 stdout 也有界，控制帧超限明确失败而不是截断 JSON 后继续执行。
+
+## 结构化读搜页
+
+一次读文件仍直接用 `read`。跨文件筛选时，程序可以在同一轮里用 `tools.grep(input, "json")` 等拿到对象，不必从行号前缀、文件名里的冒号或输出提示里反推数据。第二个参数只在程序里使用，不加到工具的原生入参。单参数调用继续返回字符串。
+
+| 调用 | 怎样使用这一页 |
+| --- | --- |
+| `tools.grep(input, "json")` | `files[].path` 按文件分组。内容模式只用 `lines[].match === true` 的 `line` 和 `text` 统计命中，邻行可能是下一页的命中。计数模式给 `count`，文件名模式只给路径。保持筛选条件不变，把 `nextCursor` 传给下一次的 `cursor`。`partial` 时总数只是下界。 |
+| `tools.glob(input, "json")` | 精确与模糊查询都返回 `files[].path`。`inventory` 另给大小、时间和按当前页编号的候选组。`scanLimited` 表示候选池本身受限；没有续页游标，结果过多时缩小目录或范围。 |
+| `tools.read(input, "json")` | 文本 `lines[0]` 对应 `offset`（从 1 开始），目录用 `entries`。有 `nextOffset` 才能向后续读；提前达到字节上限时不猜 `total`。图片、PDF、音视频和 Office 文档用直接读取。 |
+
+`truncated` 不等于还有下一页。聚合时保留未完成的范围和 `warning`；`grep` 行的 `clipped` 和 `read` 的 `clippedLines`（文件行号）标明哪些不能当作完整原文。单文件超长命中的 `byteStart`、`byteEnd` 给出原文件字节区间 `[start, end)`。
+
+- **数据经过哪条路**：各工具在原权限、排序和分页逻辑内按 JSON 转义后的大小选行。结构化页仍走 `output`，不另存一份原始命中到 metadata。[嵌套分发](../../../../packages/redspace/src/session/tools.ts)只在截断和 `tool.execute.after` 之后用返回 schema 解码；被拦截、截断成无效 JSON 或类型不符时拒绝调用，不绕回旧数据。中间页不占用相邻项目规则的投递记录，写前仍检查规则。
+- **模型看见什么**：[SDK](../../../../packages/redspace/src/tool/run-code-sdk.ts) 用同一份返回 schema 生成重载，只声明当前可见且实际支持的绑定。同名自定义工具按最后注册者处理，不继承内置返回类型。关闭实验不增加提示。开启后仅工具声明段随绑定改变，完整 SDK 上限 24,000 UTF-8 字节；支持按名查签名时超过 12,000 字节转紧凑声明。其余预算不变。
+- **静态代价**：只取这三项内置定义，用 `RunCodeSdk.declaration` 分别省略和保留 `programResult`，未压缩的 SDK 从 876 B 到 2,356 B（+1,480 B）。这是声明字节数，不是线上 token 或成本测量。
+- **验收**：[会话回归](../../../../packages/redspace/test/session/prompt.test.ts) 用本地模拟模型响应驱动真实子进程，逐页筛选并并发取行，核对下一轮请求和历史。另以插件改参、拒绝、遮盖正文和破坏返回格式，核对程序只收到最终允许的内容。
 
 ## 安全边界
 

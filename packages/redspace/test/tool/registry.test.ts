@@ -474,6 +474,10 @@ describe("tool.registry", () => {
     // 绑定按 id 排序，且不能把 run_code 自己再声明一遍（嵌套自调用在执行期被拒）。
     expect(code?.description).toContain("\n  bash(input:")
     expect(code?.description).toContain("\n  read(input:")
+    for (const name of ["grep", "glob", "read"]) {
+      expect(code?.description).toMatch(new RegExp(`\\n  ${name}\\(input: .*format: "json"\\): Promise<`))
+    }
+    expect(code?.description).not.toMatch(/\n  bash\(input: .*format: "json"/)
     expect(code?.description).not.toContain("\n  run_code(input:")
     expect(code?.description.indexOf("\n  bash(input:")).toBeLessThan(
       code?.description.indexOf("\n  read(input:") ?? -1,
@@ -649,9 +653,13 @@ describe("tool.registry", () => {
       'import { tool } from "@redcode-ai/plugin"',
       `const item = tool({ description: "${"a".repeat(138)}", args: { query: tool.schema.string() }, execute: async () => "hello" })`,
       "export default item",
+    ].join("\n")
+    const catalog = [
+      source,
       ...Array.from({ length: 90 }, (_, i) => `export const extra${i} = item`),
     ].join("\n")
-    yield* Effect.promise(() => Bun.write(path.join(tool, "hello.ts"), source))
+    yield* Effect.promise(() => Bun.write(path.join(tool, "hello.ts"), catalog))
+    yield* Effect.promise(() => Bun.write(path.join(tool, "read.ts"), source))
     const registry = yield* ToolRegistry.Service
     const build = yield* (yield* Agent.Service).get("build")
     if (!build) throw new Error("build agent not found")
@@ -664,6 +672,9 @@ describe("tool.registry", () => {
     const search = tools.find((item) => item.id === "search_tools")
     if (!program || !search) throw new Error("program and search tools required")
     expect(program.description).toContain('"signature": true')
+    expect(program.description).toMatch(/\n  grep\(input: .*format: "json"/)
+    expect(program.description).toContain("read(input: { query: string })")
+    expect(program.description).not.toMatch(/\n  read\(input: .*format: "json"/)
     expect(program.description).not.toContain("hello(input:")
     expect(program.description).toContain('"hello"')
 
@@ -673,6 +684,11 @@ describe("tool.registry", () => {
     const found = yield* search.execute({ query: "hello", signature: true }, ctx)
     expect(found.output).toContain("hello(input: { query: string })")
     expect(found.metadata.found).toBe(true)
+    const grep = yield* search.execute({ query: "grep", signature: true }, ctx)
+    expect(grep.output).toContain('format: "json"')
+    expect(grep.output).toContain("nextCursor?: string")
+    const shadow = yield* search.execute({ query: "read", signature: true }, ctx)
+    expect(shadow.output).not.toContain('format: "json"')
     expect(tools.some((item) => item.id === "hello_extra0")).toBe(false)
     const hidden = yield* search.execute({ query: "hello_extra0", signature: true }, ctx)
     expect(hidden.metadata.found).toBe(false)

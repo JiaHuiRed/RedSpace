@@ -13,6 +13,19 @@ import { Reference } from "@/reference/reference"
 const FUZZY_SCAN_LIMIT = 50_000
 const FUZZY_SCAN_BYTES = 8 * 1024 * 1024
 const FUZZY_PATH_BYTES = 16 * 1024
+// Leave room for warnings and two sets of up to 100 inventory indexes.
+const PROGRAM_ROWS_BYTES = 50 * 1024 - 3072
+
+const ProgramPage = Schema.Struct({
+  files: Schema.Array(Schema.Struct({
+    path: Schema.String, mtime: Schema.optional(Schema.Number), bytes: Schema.optional(Schema.Number),
+  })),
+  truncated: Schema.Boolean, partial: Schema.Boolean, scanLimited: Schema.Boolean, warning: Schema.optional(Schema.String),
+  directory: Schema.optional(Schema.String), visibleBytes: Schema.optional(Schema.Number),
+  candidateIndexes: Schema.optional(Schema.Struct({
+    sameName: Schema.Array(Schema.Array(Schema.Int)), sameSize: Schema.Array(Schema.Array(Schema.Int)),
+  })),
+})
 
 export const Parameters = Schema.Struct({
   pattern: Schema.String.annotate({ description: "A glob pattern, or a filename query when fuzzy is true" }),
@@ -40,6 +53,7 @@ export const GlobTool = Tool.define(
     return {
       description: DESCRIPTION,
       parameters: Parameters,
+      programResult: ProgramPage,
       execute: (params: Schema.Schema.Type<typeof Parameters>, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const ins = yield* InstanceState.context
@@ -80,6 +94,7 @@ export const GlobTool = Tool.define(
           }
           const limit = params.maxResults ?? 100
           const title = path.relative(ins.worktree, search)
+          const json = ctx.extra?.programFormat === "json"
           if (params.inventory && params.fuzzy) throw new Error("Use a glob pattern for inventory")
           if (params.fuzzy) {
             const query = slash(params.pattern.trim())
@@ -127,12 +142,24 @@ export const GlobTool = Tool.define(
             let pathBytes = FUZZY_PATH_BYTES
             for (const file of ranked.slice(0, limit)) {
               const full = path.resolve(search, file)
-              if ((pathBytes -= Buffer.byteLength(full) + 1) < 0) break
+              if ((pathBytes -= Buffer.byteLength(json ? JSON.stringify({ path: full }) : full) + 1) < 0) break
               output.push(full)
             }
             if (workspaceRead) yield* checkWorkspaceHits(ctx, output, "names")
             const count = output.length
             const truncated = !!diagnostic || scanLimited || ranked.length > count
+            const metadata = { count, truncated, ...(diagnostic ? { partial: true } : {}) }
+            if (json) {
+              const warning = [
+                diagnostic, scanLimited && "Limited candidate scan.", pathBytes < 0 && "Path budget reached.",
+              ].filter(Boolean).join(" ")
+              return {
+                title, metadata,
+                output: JSON.stringify({
+                  files: output.map((path) => ({ path })), partial: !!diagnostic, truncated, scanLimited, warning: warning || undefined,
+                } satisfies typeof ProgramPage.Type),
+              }
+            }
             if (!count) output.push(truncated ? "No files to show." : "No files found. Try a different filename query.")
             if (truncated) {
               output.push(
@@ -141,7 +168,7 @@ export const GlobTool = Tool.define(
               )
             }
             if (diagnostic) output.push(diagnostic)
-            return { title, metadata: { count, truncated, ...(diagnostic ? { partial: true } : {}) }, output: output.join("\n") }
+            return { title, metadata, output: output.join("\n") }
           }
 
           let missing = false
@@ -170,17 +197,30 @@ export const GlobTool = Tool.define(
           if (scanLimited) files.length = 100
           files.sort((a, b) => b.mtime - a.mtime)
           if (displayLimited) files.length = limit
+          let budgetLimited = false
+          if (json) {
+            let left = PROGRAM_ROWS_BYTES - Buffer.byteLength(JSON.stringify(search))
+            if (left < 0) throw new Error("Directory path exceeds the JSON page budget.")
+            for (const [index, file] of files.entries()) {
+              const row = params.inventory ? file : { path: file.path }
+              if ((left -= Buffer.byteLength(JSON.stringify(row)) + 1) >= 0) continue
+              files.length = index
+              budgetLimited = true
+              break
+            }
+          }
           if (workspaceRead) yield* checkWorkspaceHits(ctx, files.map((file) => file.path), "names")
 
           const partial = !!diagnostic || missing
-          const truncated = partial || displayLimited
+          const truncated = partial || displayLimited || budgetLimited
           const notes = []
           if (scanLimited) notes.push("Only the first 100 candidates were sorted by modification time.")
+          if (budgetLimited) notes.push("Path budget reached. Narrow the path or pattern.")
           if (diagnostic) notes.push(`Incomplete search. ${diagnostic}`)
           if (missing) notes.push("Incomplete search. Some file metadata was unavailable.")
           const metadata = { count: files.length, truncated, ...(scanLimited && { scanLimited }), ...(partial ? { partial: true } : {}) }
 
-          if (params.inventory) {
+          if (params.inventory || json) {
             const group = (key: (file: typeof files[number]) => string | number | undefined) => {
               const found = new Map<string | number, number[]>()
               files.forEach((file, index) => {
@@ -193,12 +233,17 @@ export const GlobTool = Tool.define(
               return [...found.values()].filter((group) => group.length > 1)
             }
             return {
-              title: search,
+              title: params.inventory ? search : title,
               metadata,
               output: JSON.stringify({
                 ...(notes.length && { warning: notes.join(" ") }),
-                directory: search, truncated, files, visibleBytes: files.reduce((sum, file) => sum + (file.bytes ?? 0), 0),
-                candidateIndexes: { sameName: group((file) => path.basename(file.path).toLowerCase()), sameSize: group((file) => file.bytes) },
+                ...(json && { partial, scanLimited }),
+                directory: search, truncated,
+                files: params.inventory ? files : files.map(({ path }) => ({ path })),
+                ...(params.inventory && {
+                  visibleBytes: files.reduce((sum, file) => sum + (file.bytes ?? 0), 0),
+                  candidateIndexes: { sameName: group((file) => path.basename(file.path).toLowerCase()), sameSize: group((file) => file.bytes) },
+                }),
               }),
             }
           }

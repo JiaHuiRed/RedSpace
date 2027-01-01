@@ -14,11 +14,16 @@ RedSpace 独立演进。参考 [DeepSeek Harness](https://github.com/deepseek-ai
 | 已验收 | 2. [搜索部分成功](https://github.com/deepseek-ai/deepseek-harness/commit/5f3dc8397e5bf7fbe7f6fb5019488142f25512c3) | [grep](../../packages/redspace/test/tool/grep.test.ts) 和 [glob](../../packages/redspace/test/tool/glob.test.ts) 保留可用结果，区分无命中、执行失败、部分路径未能检查和展示截断。诊断最多列三项，只显示允许公开的短相对路径和原因，不直传 stderr。命中文件随后消失也提示不完整。 |
 | 已验收 | 3. [新建时禁止替换已有文件](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/util/file-operations/src/index.ts#L547) | [在最后一次检查后抢先创建](../../packages/redspace/test/tool/write.test.ts)，`write`、`edit`、补丁新增和[底层补丁](../../packages/redspace/test/patch/patch.test.ts) 均从覆盖变为报冲突，保留对方字节。预检已有的文件仍可正常更新。多文件补丁保留已写项，报告冲突和未开始项。 |
 
+### 第二批：程序化工具
+
+**功能已验收。** `run_code` 里的 `grep`、`glob`、`read` 可用第二个参数 `"json"` 取[结构化页](../notes/implemented/feature/2026-10-17-run-code-ptc-tool-presentation.md#结构化读搜页)。单参数脚本仍收到文本，直接调用不变。沿用原实验开关。
+
+[会话验收](../../packages/redspace/test/session/prompt.test.ts)在 DeepSeek Flash 和 GPT-6.3 Astra 的本地请求夹具里执行同一段程序：三个文件、五行命中，逐页排除首行、按文件去重，只交回两条片段和一个未选文件名。另验了不可读路径、长行裁短和目录清单超限。这里验证的是实际调用与回传，不是两家在线模型的自主选用率或费用。
+
 ### 后续批次
 
 | 批次 | 先做什么 | 如何判断值得保留 |
 | --- | --- | --- |
-| 二：程序化工具 | 给 `grep`、`glob`、`read` 增加结构化结果，保留现有文本调用 | 同一批多文件查询，程序按文件去重、筛选行号，只交回需要的片段和未覆盖范围。简单读文件仍可直接调用。 |
 | 三：找回旧决定 | [跨会话正文搜索](https://github.com/deepseek-ai/deepseek-harness/commit/649605406244ed225bc3aedb27aa90bfda1b4205)、[拖入草稿引用](https://github.com/deepseek-ai/deepseek-harness/commit/305c7ecd86570b2c8c60359927f4b1c228c2bf73)、[局部复制 Markdown](https://github.com/deepseek-ai/deepseek-harness/commit/087f4e17649be1d89dd0b40e55f9a40357d74332) | 搜「仅撤销文件」能定位原话；索引未就绪要明示。先限定当前工作区，引用可预览、可撤销，不切会话、不发送、不改变权限。复制选区仍有链接和表格。 |
 | 四：长会话和工具反馈 | [样式重算基准](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/benchmarks/transcript-restyle-browser/README.zh.md#L13)、[工具活动摘要](https://github.com/deepseek-ai/deepseek-harness/commit/b4b1ef5acb4fd357459edaab9537ee2efe7b7bff)、[错误指引](https://github.com/deepseek-ai/deepseek-harness/commit/43d08a3062eb59ff8b2a12443d7d6eccaea2a90f) | 输入一个字、撑高草稿、拖动侧栏和流式追加时，除了测帧耗时，还要查哪些旧消息被重算。只在子调用同类时显示「读取 × 6」，失败可查。鉴权、余额、限流和上下文不足各有下一步。 |
 | 五：压缩与模型评测 | 借鉴[实验审查器的指令摘要](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/experimental/auto-review/src/policy.ts#L59)，不引入审批代理 | 「按第二个来，先别推」须还原具体动作、对象、范围和仍生效的限制。不能把助手建议、工具输出或过期指令变成用户授权。进度说明看是否讲清关键发现、阻塞和转向，不按条数打分。 |

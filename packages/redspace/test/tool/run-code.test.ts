@@ -144,6 +144,17 @@ describe("run_code nested dispatch bridge", () => {
     )
     await expect(dispatchNestedTool(tools, "missing", {}, parent, "call_parent:rc4")).rejects.toThrow("Unknown tool")
   })
+
+  it("does not run a shadowing tool on a structured request", async () => {
+    let called = false
+    const tools = {
+      read: { inputSchema: schema({}), execute: async () => { called = true; return { output: "custom" } } },
+    }
+    await expect(dispatchNestedTool(tools, "read", {}, parent, "c1", undefined, undefined, "json"))
+      .rejects.toThrow("does not support")
+    expect(called).toBe(false)
+    expect((await dispatchNestedTool(tools, "read", {}, parent, "c2")).output).toBe("custom")
+  })
 })
 
 describe("run_code program execution", () => {
@@ -176,6 +187,16 @@ describe("run_code program execution", () => {
     expect(outcome.output).toContain("collected")
     expect(outcome.output).toContain("a=result for alpha b=result for beta")
     expect(calls).toEqual([["grep", { pattern: "alpha" }], ["grep", { pattern: "beta" }]])
+  }, 30_000)
+
+  it("keeps text and JSON calls separate without putting format in tool arguments", async () => {
+    const outcome = await runProgram(options(`
+      const [text, page] = await Promise.all([tools.grep({pattern:"a"}), tools.grep({pattern:"a"}, "json")])
+      return [text, page.files[0].path]`, async (_name, args, _signal, format) => {
+      expect(args).toEqual({ pattern: "a" })
+      return { output: format === "json" ? { files: [{ path: "a.ts" }] } : "ordinary" }
+    }))
+    expect(outcome.output).toBe('["ordinary","a.ts"]')
   }, 30_000)
 
   it("keeps intermediate tool output out of the result", async () => {

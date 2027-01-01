@@ -114,6 +114,8 @@ export interface Def<
   description: string
   parameters: Parameters
   jsonSchema?: JSONSchema7
+  /** Optional JSON rendering for run_code. The ordinary output still goes through fitting and hooks. */
+  programResult?: Schema.Decoder<object>
   // 执行预算（毫秒），策略元数据、不进模型可见 schema。只有底层操作能配合中断的
   // 工具才应声明（网络/子进程类）；纯本地快操作不需要。超时产出 TimeoutError。
   timeoutMs?: number

@@ -4954,6 +4954,105 @@ it.instance("cancelling five scheduled reads leaves the fifth visibly unstarted"
 })
 
 const nestedToolIt = testEffect(makeHttp({ runCode: true }))
+for (const [provider, id] of [["deepseek", "deepseek-flash"], ["test", "gpt-6.3-astra"]]) {
+  nestedToolIt.instance(`run_code aggregates structured pages without forwarding intermediate results (${id})`, function* () {
+    const { llm, dir } = yield* useServerConfig((url) => ({
+      provider: {
+        [provider]: {
+          npm: "@ai-sdk/openai-compatible", options: { baseURL: url, apiKey: "test-key" },
+          models: { [id]: { ...cfg.provider.test.models["test-model"], id } },
+        },
+      },
+      permission: { run_code: "allow", glob: "allow", grep: "allow", read: "allow" },
+    }))
+    const sessions = yield* Session.Service
+    const chat = yield* sessions.create({ title: "Nested pages" })
+    yield* writeText(path.join(dir, "src/a.ts"), "pick hidden_sentinel\npick 甲\npick hidden_duplicate")
+    yield* writeText(path.join(dir, "src/b.ts"), "hidden_context\npick 乙")
+    yield* writeText(path.join(dir, "src/c.ts"), "pick hidden_sentinel")
+    yield* llm.tool("run_code", {
+      description: "Collect the first matching line after line one per file",
+      code: `
+        const list = await tools.glob({ path: "src", pattern: "*.ts" }, "json")
+        const unselected = new Set(list.files.map(f => f.path))
+        const selected = new Map()
+        let cursor
+        do {
+          const page = await tools.grep({ path: "src", pattern: "pick", context: 1, maxResults: 1, cursor }, "json")
+          if (page.partial) throw Error(page.warning)
+          for (const file of page.files) {
+            const row = file.lines.find(r => r.match && r.line > 1)
+            if (row && unselected.delete(file.path)) selected.set(file.path, row.line)
+          }
+          cursor = page.nextCursor
+        } while (cursor)
+        const rows = await Promise.all([...selected].map(async ([filePath, offset]) => {
+          const page = await tools.read({filePath, offset, limit: 1}, "json")
+          return [page.offset, page.lines[0]]
+        }))
+        return { rows: rows.sort(), skipped: [...unselected].map(p => p.slice(-4)), limited: list.truncated }`,
+    })
+    yield* llm.text("done")
+    yield* (yield* SessionPrompt.Service).prompt({
+      sessionID: chat.id, agent: "build",
+      model: { providerID: ProviderID.make(provider), modelID: ModelID.make(id) },
+      parts: [{ type: "text", text: "Find the matching rows." }],
+    })
+    const requests = yield* llm.inputs
+    expect(requests.map((request) => request.model)).toEqual([id, id])
+    expect(wireToolResults(requests[1]).map((r) => r.content)).toEqual([
+      JSON.stringify({ rows: [[2, "pick 乙"], [2, "pick 甲"]], skipped: ["c.ts"], limited: false }),
+    ])
+    const history = yield* sessions.messages({ sessionID: chat.id })
+    expect(history.flatMap((m) => m.parts.filter((p) => p.type === "tool"))).toHaveLength(1)
+    expect(JSON.stringify([history, requests])).not.toMatch(/hidden_(?:sentinel|duplicate|context)/)
+  })
+}
+
+nestedToolIt.instance("structured calls honor tool guards and only decode the final post-hook page", function* () {
+  const dir = (yield* TestInstance).directory
+  const plugin = path.join(dir, "filter.js")
+  yield* writeText(plugin, `export default async () => ({
+    "tool.execute.before": ({tool}, output) => {
+      if (tool === "read" && output.args.filePath === "alias") output.args.filePath = "ok.txt"
+    },
+    "tool.use.pre": ({tool}, output) => {
+      if (tool === "glob") output.denied = true
+    },
+    "tool.execute.after": ({tool, args}, output) => {
+      if (tool !== "read") return
+      output.output = args.filePath === "ok.txt" ? output.output.replace("private_sentinel", "masked") : "{}"
+    }
+  })`)
+  yield* writeText(path.join(dir, "ok.txt"), "private_sentinel")
+  yield* writeText(path.join(dir, "invalid.txt"), "private_sentinel")
+  const { llm } = yield* useServerConfig((url) => ({
+    ...providerCfg(url), plugin: [pathToFileURL(plugin).href],
+    permission: { run_code: "allow", glob: "allow", read: "allow" },
+  }))
+  const chat = yield* (yield* Session.Service).create({ title: "Structured guards" })
+  yield* llm.tool("run_code", {
+    description: "Check the final nested results",
+    code: `
+      const page = await tools.read({filePath: "alias"}, "json")
+      const errors = []
+      for (const [name, args] of [["glob", {pattern: "*"}], ["read", {filePath: "invalid.txt"}]]) {
+        try { await tools[name](args, "json") }
+        catch (err) { errors.push([err.name, err.toolName, err.message]) }
+      }
+      return [page.lines, errors]`,
+  })
+  yield* llm.text("done")
+  yield* (yield* SessionPrompt.Service).prompt(buildPrompt(chat.id, "Check tool filtering.", { model: ref }))
+  const requests = yield* llm.inputs
+  const output = wireToolResults(requests[1])[0].content
+  expect(output).toContain("masked")
+  expect(output).toContain('["ToolCallError","glob","Tool')
+  expect(output).toContain("blocked by hook")
+  expect(output).toContain('["ToolCallError","read","read JSON output')
+  expect(JSON.stringify(requests)).not.toContain("private_sentinel")
+})
+
 nestedToolIt.instance("run_code owns an independent child lane under a serial limit", function* () {
   const { llm, dir } = yield* useServerConfig((url) => ({
     ...providerCfg(url),

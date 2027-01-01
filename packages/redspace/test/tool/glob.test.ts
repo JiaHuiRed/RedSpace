@@ -18,6 +18,7 @@ const it = testEffect(referenceSearchLayer())
 const scout = testEffect(referenceSearchLayer({ experimentalReference: true }))
 
 const ctx = toolContext({ callID: "" })
+const program = toolContext({ extra: { programmatic: true, programFormat: "json" } })
 
 const asks = () => {
   const items: Array<Omit<Permission.Request, "id" | "sessionID" | "tool">> = []
@@ -59,8 +60,30 @@ describe("tool.glob", () => {
       expect(result.output.includes("Incomplete search")).toBe(n === 1)
       expect(result.output.includes("restricted: permission denied")).toBe(n === 1)
       expect(result.metadata).toMatchObject({ count: 1, truncated: true })
+      const json = yield* (yield* glob.init()).execute({ pattern: "*.ts", maxResults: 1 }, program)
+      const page = JSON.parse(json.output)
+      expect(page).toMatchObject({ partial: n === 1, scanLimited: n > 100, truncated: true })
+      expect(page.files).toHaveLength(1)
+      expect(page.files[0].path).toEndWith("a.ts")
     }
   }, { files: { "a.ts": "" } })
+
+  it.instance("keeps complete inventory rows and valid indexes under the JSON budget", function* () {
+    const rg = yield* Ripgrep.Service
+    const prefix = ("folder".repeat(25) + "/").repeat(4)
+    const info = yield* GlobTool.pipe(Effect.provideService(Ripgrep.Service, {
+      ...rg,
+      files: () => Stream.fromIterable(Array.from({ length: 100 }, (_, i) => `${prefix}${i}/a.ts`)),
+    }))
+    const result = yield* (yield* info.init()).execute({ pattern: "*.ts", inventory: true }, program)
+    const page = JSON.parse(result.output)
+    expect(page.truncated).toBe(true)
+    expect(page.files.length).toBeGreaterThan(0)
+    expect(page.files.length).toBeLessThan(100)
+    expect(page.candidateIndexes.sameName[0]).toEqual([...page.files.keys()])
+    expect(page.warning).toContain("budget")
+    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(50 * 1024)
+  })
 
   it.instance("keeps enumeration diagnostics in fuzzy and inventory results", function* () {
     const rg = yield* Ripgrep.Service
@@ -77,6 +100,11 @@ describe("tool.glob", () => {
     expect(fuzzy.output).not.toContain("No files found")
     const inventory = yield* glob.execute({ pattern: "*.ts", inventory: true }, ctx)
     expect(JSON.parse(inventory.output).warning).toContain("restricted: permission denied")
+    const empty = JSON.parse((yield* glob.execute({ pattern: "other", fuzzy: true }, program)).output)
+    expect(empty).toMatchObject({ files: [], truncated: true, partial: true })
+    expect(empty.warning).toContain("restricted: permission denied")
+    const page = JSON.parse((yield* glob.execute({ pattern: "*.ts", inventory: true }, program)).output)
+    expect(page).toMatchObject({ files: [{ bytes: 0 }], partial: true, visibleBytes: 0, candidateIndexes: { sameName: [] } })
   }, { files: { "a.ts": "" } })
 
   it.instance("matches files from a directory path", function* () {

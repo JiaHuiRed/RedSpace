@@ -20,6 +20,7 @@ const it = testEffect(referenceSearchLayer())
 const scout = testEffect(referenceSearchLayer({ experimentalReference: true }))
 
 const ctx = toolContext({ callID: "" })
+const program = toolContext({ extra: { programmatic: true, programFormat: "json" } })
 
 const root = path.join(__dirname, "../..")
 const full = (p: string) => (process.platform === "win32" ? Filesystem.normalizePath(p) : p)
@@ -106,6 +107,14 @@ describe("tool.grep", () => {
     const files = yield* grep.execute({ pattern: "hit", output_mode: "files_with_matches" }, ctx)
     expect(files.output.match(/\.ts$/gm)).toHaveLength(2)
     expect(files.output).not.toMatch(/Line |first hit|second hit/)
+    const page = JSON.parse((yield* grep.execute(input, program)).output)
+    expect(page).toMatchObject({ matches: 3, fileCount: 2, partial: false, truncated: true, nextCursor: first.metadata.nextCursor })
+    expect(page.files).toHaveLength(1)
+    expect(page.files[0].count).toBe(page.files[0].path.endsWith("a.ts") ? 2 : 1)
+    expect(page.files[0].lines).toBeUndefined()
+    const names = JSON.parse((yield* grep.execute({ pattern: "hit", output_mode: "files_with_matches" }, program)).output)
+    expect(names.files).toHaveLength(2)
+    expect(Object.keys(names.files[0])).toEqual(["path"])
     const changed = yield* grep.execute({ ...input, pattern: "first", cursor: first.metadata.nextCursor }, ctx).pipe(Effect.exit)
     expect(Exit.isFailure(changed) && Cause.pretty(changed.cause)).toContain("cursor")
   }, { files: { "a.ts": "first hit hit\nsecond hit\n", "b.ts": "first hit\n" } })
@@ -156,6 +165,15 @@ describe("tool.grep", () => {
     expect(first.metadata.nextCursor).toBeString()
     const next = yield* grep.execute({ ...input, cursor: first.metadata.nextCursor }, ctx)
     expect(next.output).toContain(`Line ${shown + 1}:`)
+    const json = yield* grep.execute(input, program)
+    const page = JSON.parse(json.output)
+    expect(Buffer.byteLength(json.output)).toBeLessThanOrEqual(32 * 1024)
+    expect(page.files[0].lines[0]).toMatchObject({ match: true, line: 1, clipped: true })
+    expect(page.files[0].lines[0].text).toContain("needle")
+    expect(page.nextCursor).toBeString()
+    const more = JSON.parse((yield* grep.execute({ ...input, cursor: page.nextCursor }, program)).output)
+    const hits = page.files[0].lines.filter((row: { match: boolean }) => row.match)
+    expect(more.files[0].lines.find((row: { match: boolean }) => row.match).line).toBe(hits.length + 1)
   })
 
   it.instance("includes adjacent matches as context across pages without charging them as displayed hits", function* () {
@@ -167,6 +185,16 @@ describe("tool.grep", () => {
     expect(next.output).toContain("1| hit one\n  Line 2: hit two")
     expect(next.metadata.nextCursor).toBeUndefined()
   }, { files: { "hits.ts": "hit one\nhit two\n" } })
+
+  it.instance("marks a clipped line even when the scan and hit list are complete", function* () {
+    const grep = yield* (yield* GrepTool).init()
+    const result = yield* grep.execute({ pattern: "needle" }, program)
+    const page = JSON.parse(result.output)
+    expect(page.files[0].lines[0]).toMatchObject({ clipped: true, text: "needle" + "x".repeat(1994) })
+    expect(page).toMatchObject({ partial: false, truncated: true, matches: 1 })
+    expect(page.nextCursor).toBeUndefined()
+    expect(page.warning).toContain("clipped")
+  }, { files: { "long.txt": "needle" + "x".repeat(2100) } })
 
   it.instance("keeps capped counts visibly partial and pages the same bounded scan", function* () {
     const { directory } = yield* TestInstance
@@ -254,6 +282,11 @@ describe("tool.grep", () => {
     expect(result.output).not.toContain("�")
     expect(result.metadata).toMatchObject({ matches: 3, truncated: true })
     expect(Buffer.byteLength(result.output)).toBeLessThan(1024)
+    const page = JSON.parse((yield* grep.execute(input, program)).output)
+    expect(page.warning).toContain("oversized")
+    expect(page.files[0].lines[1]).toMatchObject({ line: 2, match: true, clipped: true })
+    expect(page.files[0].lines[1].byteStart).toBeLessThan(Buffer.byteLength(prefix))
+    expect(page.files[0].lines[1].byteEnd).toBeGreaterThan(Buffer.byteLength(prefix))
     const stale = yield* grep.execute(input, {
       ...ctx, ask: (req) => req.permission === "read" ? Effect.promise(() => fs.writeFile(file, source + "!")) : Effect.void,
     })
@@ -321,6 +354,11 @@ describe("tool.grep", () => {
     expect(result.output).not.toContain(".env.hidden")
     expect(result.output).not.toContain("outside-missing")
     expect(result.output).toContain("1+")
+    const json = yield* (yield* info.init()).execute({ pattern: "needle", output_mode: "count" }, program)
+    expect(JSON.parse(json.output)).toMatchObject({
+      partial: true, truncated: true, warning: expect.stringContaining("not found"), files: [{ count: 1 }],
+    })
+    expect(json.output).not.toMatch(/\.env|outside-missing/)
   }, { files: { "match.txt": "needle" } })
 
   it.instance("a single-file search does not disclose sibling names from diagnostics", function* () {

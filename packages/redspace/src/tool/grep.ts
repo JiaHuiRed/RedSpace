@@ -17,6 +17,8 @@ import { Filesystem } from "@/util/filesystem"
 const MAX_LINE_LENGTH = 2000
 // Reserve space for the cursor and incomplete-scan diagnostics below the shared tool budget.
 const PAGE_BYTES = 32 * 1024 - 1024
+// JSON escaping can double the size of the diagnostic paths in the envelope.
+const JSON_PAGE_BYTES = PAGE_BYTES - 1024
 // 260728 Karina 只展示 100 条，却曾把全部命中收进内存再排序。宽 pattern 在大仓能堆出
 // 上百万条（每条带整行文本），加上后面要给每个命中文件 stat 一次拿 mtime 排序，
 // stat 次数同样无上限。5000 给 mtime 排序留足候选池，又把内存和 stat 都封住。
@@ -46,6 +48,19 @@ export const Parameters = Schema.Struct({
 })
 
 type Hit = { path: string; rawPath: string; line: number; text: string; start: number; range?: readonly [number, number] }
+
+const Row = Schema.Struct({
+  line: Schema.Int, text: Schema.String, match: Schema.Boolean, clipped: Schema.optional(Schema.Boolean),
+  byteStart: Schema.optional(Schema.Int), byteEnd: Schema.optional(Schema.Int),
+})
+const PageFile = Schema.Struct({
+  path: Schema.String, lines: Schema.optional(Schema.Array(Row)), count: Schema.optional(Schema.Int),
+})
+const ProgramPage = Schema.Struct({
+  files: Schema.Array(PageFile), matches: Schema.Int, fileCount: Schema.Int,
+  truncated: Schema.Boolean, partial: Schema.Boolean, nextCursor: Schema.optional(Schema.String),
+  warning: Schema.optional(Schema.String),
+})
 
 // Only a bounded excerpt of the matching line is returned. No FileTime or edit receipt.
 const readFragment = Effect.fn("Grep.readFragment")(function* (
@@ -83,31 +98,48 @@ const readFragment = Effect.fn("Grep.readFragment")(function* (
   return { text: part.toString("utf8"), range: [base + start, base + end] as const }
 })
 
-function excerpt(line: string, start = 0) {
+function excerpt(line: string, json: boolean, start = 0) {
   const text = line.replace(/\r?\n$/, "")
-  if (text.length <= MAX_LINE_LENGTH) return text
+  if (text.length <= MAX_LINE_LENGTH) return { text }
   // rg offsets are UTF-8 bytes, not JS string indices.
   const column = start ? Buffer.from(text).toString("utf8", 0, start).length : 0
   const from = Math.min(text.length - MAX_LINE_LENGTH, Math.max(0, column - 400))
   const to = from + MAX_LINE_LENGTH
   const window = text.slice(from, to).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "")
-  return `${from ? "..." : ""}${window}${to < text.length ? "..." : ""}`
+  return { text: json ? window : `${from ? "..." : ""}${window}${to < text.length ? "..." : ""}`, clipped: true }
+}
+
+function displayLine(row: typeof Row.Type) {
+  if (!row.match) return `  ${row.line}| ${row.text}`
+  const fragment = row.byteStart === undefined ? "" : ` (fragment, file bytes [${row.byteStart}, ${row.byteEnd}))`
+  return `  Line ${row.line}${fragment}: ${row.text}`
+}
+
+function displayFile(file: typeof PageFile.Type, incomplete: boolean) {
+  if (file.lines) return `${file.path}:\n${file.lines.map(displayLine).join("\n")}`
+  return file.count === undefined ? file.path : `${file.path}: ${file.count}${incomplete ? "+" : ""}`
 }
 
 // Page membership is decided by hits first. Fill the remaining budget with the
 // nearest neighbors, merging overlapping windows by file and line number.
-function contentPage(hits: Hit[], radius: number, neighbors: Ripgrep.SearchResult["context"]) {
-  const files = new Map<string, Map<number, string>>()
-  let left = PAGE_BYTES
+function contentPage(hits: Hit[], radius: number, neighbors: Ripgrep.SearchResult["context"], json: boolean) {
+  const files = new Map<string, Map<number, typeof Row.Type>>()
+  const bytes = (row: typeof Row.Type) => Buffer.byteLength(json ? JSON.stringify(row) : displayLine(row)) + 1
+  let left = json ? JSON_PAGE_BYTES : PAGE_BYTES
   let shown = 0
   for (const hit of hits) {
-    const lines = files.get(hit.path) ?? new Map<number, string>()
-    const fragment = hit.range ? ` (fragment, file bytes [${hit.range[0]}, ${hit.range[1]}))` : ""
-    const text = `  Line ${hit.line}${fragment}: ${excerpt(hit.text, hit.start)}`
-    const size = Buffer.byteLength(text) + 1 + (lines.size ? 0 : Buffer.byteLength(hit.path) + 3)
+    const lines = files.get(hit.path) ?? new Map<number, typeof Row.Type>()
+    const row = {
+      line: hit.line, match: true, ...excerpt(hit.text, json, hit.start),
+      ...(hit.range && { clipped: true, byteStart: hit.range[0], byteEnd: hit.range[1] }),
+    }
+    const header = lines.size ? 0 : json
+      ? Buffer.byteLength(JSON.stringify({ path: hit.path, lines: [] })) + 1
+      : Buffer.byteLength(hit.path) + 3
+    const size = bytes(row) + header
     if (size > left) break
     left -= size
-    lines.set(hit.line, text)
+    lines.set(hit.line, row)
     files.set(hit.path, lines)
     shown++
   }
@@ -121,36 +153,36 @@ function contentPage(hits: Hit[], radius: number, neighbors: Ripgrep.SearchResul
         for (const n of [hit.line - distance, hit.line + distance]) {
           const line = nearby?.get(n)
           if (line === undefined || lines.has(n)) continue
-          const text = `  ${n}| ${excerpt(line)}`
-          const size = Buffer.byteLength(text) + 1
+          const row = { line: n, match: false, ...excerpt(line, json) }
+          const size = bytes(row)
           if (size > left) {
             clipped = true
             continue
           }
           left -= size
-          lines.set(n, text)
+          lines.set(n, row)
         }
       }
     }
   }
-  const output = Array.from(files, ([file, lines]) => {
-    const rows = [...lines]
-    if (radius) rows.sort(([a], [b]) => a - b)
-    return `${file}:\n${rows.map(([, text]) => text).join("\n")}`
+  const page = Array.from(files, ([path, lines]) => {
+    const rows = [...lines.values()]
+    if (radius) rows.sort((a, b) => a.line - b.line)
+    return { path, lines: rows }
   })
-  return { shown, output: output.join("\n\n"), paths: [...files.keys()], clipped }
+  return { shown, files: page, clipped }
 }
 
-function filePage(entries: [string, number][], count: boolean, incomplete: boolean) {
-  const output: string[] = []
-  let left = PAGE_BYTES
+function filePage(entries: [string, number][], count: boolean, incomplete: boolean, json: boolean) {
+  const files: (typeof PageFile.Type)[] = []
+  let left = json ? JSON_PAGE_BYTES : PAGE_BYTES
   for (const [file, n] of entries) {
-    const text = count ? `${file}: ${n}${incomplete ? "+" : ""}` : file
-    left -= Buffer.byteLength(text) + 1
+    const row = { path: file, ...(count && { count: n }) }
+    left -= Buffer.byteLength(json ? JSON.stringify(row) : displayFile(row, incomplete)) + 1
     if (left < 0) break
-    output.push(text)
+    files.push(row)
   }
-  return { shown: output.length, output: output.join("\n"), paths: entries.slice(0, output.length).map(([file]) => file), clipped: false }
+  return { shown: files.length, files, clipped: false }
 }
 
 export const GrepTool = Tool.define(
@@ -163,6 +195,7 @@ export const GrepTool = Tool.define(
     return {
       description: DESCRIPTION,
       parameters: Parameters,
+      programResult: ProgramPage,
       execute: (params: typeof Parameters.Type, ctx: Tool.Context) =>
         Effect.gen(function* () {
           const mode = params.output_mode ?? "content"
@@ -310,9 +343,10 @@ export const GrepTool = Tool.define(
           for (const hit of matches) counts.set(hit.path, (counts.get(hit.path) ?? 0) + 1)
           const size = mode === "content" ? total : counts.size
           const limit = params.maxResults ?? 100
+          const json = ctx.extra?.programFormat === "json"
           const page = mode === "content"
-            ? contentPage(matches.slice(offset, offset + limit), radius, result.context)
-            : filePage([...counts].slice(offset, offset + limit), mode === "count", incomplete)
+            ? contentPage(matches.slice(offset, offset + limit), radius, result.context, json)
+            : filePage([...counts].slice(offset, offset + limit), mode === "count", incomplete, json)
           const next = offset + page.shown
           let nextCursor: string | undefined
           if (cursor || next < size) {
@@ -330,52 +364,50 @@ export const GrepTool = Tool.define(
             const order = stable || rescan ? "s" : matches[0]?.priority ? "d" : "n"
             if (next < size) nextCursor = `${next}.${order}.${fingerprint}`
           }
-          if (workspaceRead && directory) yield* checkWorkspaceHits(ctx, page.paths, "content")
-          if ((radius || workspaceRead) && page.paths.length && !omitted) yield* askRead(page.paths)
+          const paths = page.files.map((file) => file.path)
+          if (workspaceRead && directory) yield* checkWorkspaceHits(ctx, paths, "content")
+          if ((radius || workspaceRead) && paths.length && !omitted) yield* askRead(paths)
           const found = `${total}${incomplete ? "+" : ""}`
           const fileCount = `${counts.size}${incomplete ? "+" : ""}`
           const diagnostic = result.timedOut ? "Scan timed out." : result.diagnostic ?? "Some paths were inaccessible."
-          const output = [
+          const warnings = [
             ...(result.partial ? [`Incomplete search. ${diagnostic}`] : []),
             ...(missing ? ["Incomplete search. Some matching files no longer have readable metadata."] : []),
-            total
-              ? `Found ${found} ${found === "1" ? "match" : "matches"} in ${fileCount} ${fileCount === "1" ? "file" : "files"}`
-              : incomplete ? "No complete matches to display." : "No files found",
           ]
-          if (page.output) output.push(page.output)
-          if (page.clipped) output.push("Context truncated. Reduce context or maxResults.")
-          if (nextCursor) output.push(`nextCursor: ${nextCursor}`)
-
-          if (result.capped) {
-            output.push("")
-            output.push(
-              `(Match collection stopped at ${MAX_MATCHES}; counts are lower bounds. Narrow the path or pattern.)`,
-            )
+          const contextNote = page.clipped ? "Context truncated. Reduce context or maxResults." : ""
+          const limits = []
+          if (result.capped)
+            limits.push(`(Match collection stopped at ${MAX_MATCHES}; counts are lower bounds. Narrow the path or pattern.)`)
+          if (result.oversized)
+            limits.push(`(Skipped oversized search records above ${SEARCH_BUDGET.recordBytes / 1024} KiB. Some matching lines may be missing.)`)
+          if (result.byteLimit)
+            limits.push(`(Search output exceeded ${SEARCH_BUDGET.totalBytes / 1024 / 1024} MiB. Narrow the path or pattern to see more.)`)
+          const clipped = json && page.files.some((file) => file.lines?.some((row) => row.clipped))
+          const truncated = !!nextCursor || incomplete || page.clipped || clipped
+          const metadata = {
+            matches: total, truncated, ...(partial && { partial: true }), capped: result.capped, ...(nextCursor && { nextCursor }),
           }
-
-          if (result.oversized) {
-            output.push(
-              "",
-              `(Skipped oversized search records above ${SEARCH_BUDGET.recordBytes / 1024} KiB. Some matching lines may be missing.)`,
-            )
+          if (json) {
+            if (clipped) warnings.push("Some lines were clipped. Do not use fragments as whole lines.")
+            const warning = [...warnings, contextNote, ...limits].filter(Boolean).join(" ")
+            return {
+              title: pattern, metadata,
+              output: JSON.stringify({
+                files: page.files, matches: total, fileCount: counts.size, partial: incomplete,
+                truncated, nextCursor, warning: warning || undefined,
+              } satisfies typeof ProgramPage.Type),
+            }
           }
-          if (result.byteLimit) {
-            output.push(
-              "",
-              `(Search output exceeded ${SEARCH_BUDGET.totalBytes / 1024 / 1024} MiB. Narrow the path or pattern to see more.)`,
-            )
-          }
-
+          const summary = total
+            ? `Found ${found} ${found === "1" ? "match" : "matches"} in ${fileCount} ${fileCount === "1" ? "file" : "files"}`
+            : incomplete ? "No complete matches to display." : "No files found"
           return {
-            title: pattern,
-            metadata: {
-              matches: total,
-              truncated: !!nextCursor || incomplete || page.clipped,
-              ...(partial && { partial: true }),
-              capped: result.capped,
-              ...(nextCursor && { nextCursor }),
-            },
-            output: output.join("\n"),
+            title: pattern, metadata,
+            output: [
+              ...warnings, summary,
+              page.files.map((file) => displayFile(file, incomplete)).join(mode === "content" ? "\n\n" : "\n"),
+              contextNote, nextCursor && `nextCursor: ${nextCursor}`, ...limits.map((note) => `\n${note}`),
+            ].filter(Boolean).join("\n"),
           }
         }).pipe(Effect.orDie),
     }

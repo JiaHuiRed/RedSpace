@@ -89,6 +89,8 @@ const exploreCapabilities = Effect.fn("SessionTools.exploreCapabilities")(functi
 // 于是所有闸门（before/pre 钩子、explore capability、ctx.ask 权限、truncate）都不用重写。
 const nestedReceipts = new WeakMap<object, import("./nested-receipts").ChildReceipt>()
 const nestedBatches = new WeakMap<object, ToolBatch>()
+// Bind the decoder to the actual callable, never to a name a custom tool can shadow.
+const programResults = new WeakMap<object, Schema.Decoder<object>>()
 
 export async function dispatchNestedTool(
   tools: Record<string, AITool>,
@@ -98,7 +100,8 @@ export async function dispatchNestedTool(
   toolCallId: string,
   signal = parent.abortSignal,
   receipt?: import("./nested-receipts").ChildReceipt,
-): Promise<{ output: string; blocked: boolean }> {
+  format?: "json",
+): Promise<{ output: string | object; blocked: boolean }> {
   if (computerNames.has(name)) throw new Error("Desktop actions require direct tool calls")
   if (name === "run_code") throw new Error("run_code cannot call itself")
   const target = tools[name] as
@@ -110,12 +113,14 @@ export async function dispatchNestedTool(
       }
     | undefined
   if (typeof target?.execute !== "function") throw new Error(`Unknown tool: ${name}`)
+  const schema = format && programResults.get(target)
+  if (format && !schema) throw new Error(`${name} does not support JSON output`)
   const options = {
     toolCallId,
     messages: parent.messages,
     abortSignal: signal,
     // A program cannot resolve "unchanged since your last read" from the model's history.
-    context: { programmaticRead: name === "read" || name === "code_symbol", programmatic: true },
+    context: { programmaticRead: name === "read" || name === "code_symbol", programmatic: true, programFormat: format },
   }
   const batch = nestedBatches.get(parent)
   if (batch && signal) {
@@ -130,7 +135,12 @@ export async function dispatchNestedTool(
   // The receipt has already settled. Reject the script call without reclassifying a
   // dispatched failure as a permission denial or replaying a possible write.
   if (result?.metadata?.isError === true) throw new Error(output || "Tool returned an error")
-  return { output, blocked: result?.metadata?.blocked === true }
+  const blocked = result?.metadata?.blocked === true
+  if (!schema || blocked) return { output, blocked }
+  // Only decode the final page. Never recover a pre-hook or pre-truncation copy.
+  const page = Schema.decodeUnknownOption(Schema.fromJsonString(schema))(output)
+  if (Option.isNone(page)) throw new Error(`${name} JSON output was truncated or changed. Request a smaller page or use text.`)
+  return { output: page.value, blocked }
 }
 
 // Keyed by a single immutable tools/list entry. A rediscovery replaces it.
@@ -220,17 +230,18 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
   }
 
   // 261017 Red run_code 的嵌套调用桥：目标仍取同一张 AI SDK 工具表，因此 hook、
-  // capability、permission、truncate 全部照旧；程序只拿到 output 文本，中间结果不进对话。
+  // capability、permission、truncate 全部照旧；程序只拿到最终 output，中间结果不进对话。
   let nestedSeq = 0
   const dispatchRunCode = (
     name: string,
     args: Record<string, unknown>,
     options: ToolExecutionOptions<Record<string, unknown>>,
     signal: AbortSignal,
+    format?: "json",
   ) => {
     const id = `${options.toolCallId}:rc${++nestedSeq}`
     const receipt = input.processor.nested?.plan(options.toolCallId, id, name)
-    return dispatchNestedTool(tools, name, args, options, id, signal, receipt).catch((error) => {
+    return dispatchNestedTool(tools, name, args, options, id, signal, receipt, format).catch((error) => {
       receipt?.rejected(signal.aborted)
       throw error
     })
@@ -256,6 +267,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ...(editTarget !== undefined && { editTarget }),
       ...(options.context?.programmatic === true && { programmatic: true }),
       ...(options.context?.programmaticRead === true && { programmaticRead: true }),
+      ...(options.context?.programFormat === "json" && { programFormat: "json" }),
       ...(name === "search_tools" && { mcpCatalog: catalog }),
       ...((name === "code_refs" || name === "code_symbol") && {
         lspDenied:
@@ -264,8 +276,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
       ...(name === "run_code"
         ? {
             runCodeReceipts: () => input.processor.nested?.hint(name, options.toolCallId) ?? "",
-            runCodeDispatch: (child: string, childArgs: Record<string, unknown>, signal: AbortSignal) =>
-              dispatchRunCode(child, childArgs, options, signal),
+            runCodeDispatch: (child: string, childArgs: Record<string, unknown>, signal: AbortSignal, format?: "json") =>
+              dispatchRunCode(child, childArgs, options, signal, format),
           }
         : {}),
     },
@@ -565,6 +577,7 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
         })
     if (input.repairPath && "builtinEdit" in item && item.builtinEdit) edits.add(tools[item.id])
     if ("builtinExecution" in item && item.builtinExecution) builtins.set(tools[item.id], item.builtinExecution)
+    if ("programResult" in item && item.programResult) programResults.set(tools[item.id], item.programResult)
   }
 
   const mcpClients = yield* mcp.clients()
@@ -1005,6 +1018,8 @@ export const resolve = Effect.fn("SessionTools.resolve")(function* (input: {
     const parallel = execution?.kind === "read" && execution.parallel
     input.batch?.bind(wrapped, parallel && name === "read" && input.video ? (args) => !videoFor(args) : parallel)
     tools[name] = MCP.inheritToolBinding(item, { ...item, execute: wrapped })
+    const schema = programResults.get(item)
+    if (schema) programResults.set(tools[name], schema)
   }
   bridge?.finish()
   return tools

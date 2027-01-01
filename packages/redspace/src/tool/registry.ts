@@ -747,12 +747,14 @@ export const layer = Layer.effect(
       // 模型因此不会看到调用不了的绑定。生成器按 id 排序，同一集合逐字节同前缀。
       const runCodeSdk = filtered.some((entry) => entry.id === RunCodeTool.id)
         ? RunCodeSdk.declaration(
-            filtered
+            // Like the executable table, the last binding wins if a custom tool shadows a built-in.
+            [...new Map(filtered.map((entry) => [entry.id, entry])).values()]
               .filter((entry) => entry.id !== RunCodeTool.id && !catalog?.deferred.has(entry.id))
               .map((entry) => ({
                 id: entry.id,
                 description: entry.description,
                 schema: ToolJsonSchema.fromTool(entry),
+                programResult: entry.programResult,
               })),
             filtered.some((entry) => entry.id === "search_tools"),
           )
@@ -779,6 +781,7 @@ export const layer = Layer.effect(
           return {
             id: tool.id,
             builtinExecution: s.execution.get(tool),
+            ...(runCodeSdk && tool.programResult && { programResult: tool.programResult }),
             builtinEdit: (tool.id === "write" || tool.id === "edit" || tool.id === "apply_patch") && s.builtin.includes(tool),
             description: [
               output.description,
@@ -810,7 +813,7 @@ export const layer = Layer.effect(
               if (!args.signature) return entry.execute(args, ctx)
               const target =
                 args.enable === undefined
-                  ? result.find((tool) => tool.id === args.query && tool.id !== RunCodeTool.id && !catalog?.deferred.has(tool.id))
+                  ? result.findLast((tool) => tool.id === args.query && tool.id !== RunCodeTool.id && !catalog?.deferred.has(tool.id))
                   : undefined
               return Effect.succeed({
                 title: "Program tool signature",
