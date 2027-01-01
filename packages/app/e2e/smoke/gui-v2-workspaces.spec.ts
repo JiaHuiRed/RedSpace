@@ -1,4 +1,4 @@
-import { expect, test, type Route } from "@playwright/test"
+import { expect, test, type Page, type Route } from "@playwright/test"
 import { captureVisual } from "../utils/capture-visual"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture, pageMessages } from "./session-timeline.fixture"
@@ -103,7 +103,7 @@ test("daily chat, workspace drafts and companion management share the same home"
   expect(errors).toEqual([])
 })
 
-test("side chat keeps separate private drafts and a single group room across switches", async ({ page }, info) => {
+async function groupWorkspace(page: Page) {
   const companions = [
     { id: "summer", name: "小满", directory: "C:/RedCode/companions/summer" },
     { id: "qiuqiu", name: "秋秋", directory: "C:/RedCode/companions/qiuqiu" },
@@ -120,6 +120,10 @@ test("side chat keeps separate private drafts and a single group room across swi
   await page.route((url) => url.pathname === "/project", (route) => route.fulfill({ json: [fixture.project, projects[0]] }))
   await page.route((url) => url.pathname === "/companion", (route) => route.fulfill({ json: companions }))
   await page.goto(`/v2.html#code/${fixture.project.id}/${fixture.sourceID}`)
+}
+
+test("side chat keeps separate private drafts and a single group room across switches", async ({ page }, info) => {
+  await groupWorkspace(page)
   const toggle = page.locator('[data-action="daily-toggle"]')
   await toggle.click()
   const side = page.locator("#daily-dock")
@@ -177,6 +181,69 @@ test("side chat keeps separate private drafts and a single group room across swi
   await expect(draft).toHaveValue("给小满")
   await side.locator('a[href="#home"]').click()
   await expect(page.locator("main .workbench-home textarea[data-slot=draft]")).toHaveValue("给小满")
+})
+
+test("group chat sends a screenshot without a caption and keeps the image after reload", async ({ page, context }, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  await groupWorkspace(page)
+  const requests: { images?: string[]; history: { speaker: string }[] }[] = []
+  await page.route((url) => url.pathname === "/experimental/group-chat", (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    requests.push(route.request().postDataJSON())
+    if (requests.length === 1) return route.fulfill({ json: { text: "", next: "end", error: "vision" } })
+    return route.fulfill({ json: { text: "图片看到啦", next: "end" } })
+  })
+  async function open() {
+    await page.locator('[data-action="daily-toggle"]').click()
+    await page.locator('[data-action="dock-group"]').click()
+  }
+  await open()
+  const chat = page.locator('[data-slot="group-chat"]')
+  const input = chat.locator("textarea")
+  const preview = chat.locator('[data-slot="group-images"] img')
+  await chat.locator('[data-action="group-settings"]').click()
+  const png = await chat.locator(".group-empty").screenshot()
+  const chooser = page.waitForEvent("filechooser")
+  await chat.locator('[data-action="group-attach-image"]').click()
+  await (await chooser).setFiles({ name: "portrait.png", mimeType: "image/png", buffer: png })
+  await chat.locator('[data-action="group-remove-image"]').click()
+  await expect(preview).toHaveCount(0)
+  await page.evaluate(async data => {
+    const blob = await (await fetch(data)).blob()
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })])
+  }, "data:image/png;base64," + png.toString("base64"))
+  await input.press("Control+v")
+  await expect(preview).toBeVisible()
+  const send = chat.locator('[data-action="group-send"]')
+  await expect(send).toBeEnabled()
+  await captureVisual(chat, info, "group-images-pending.png")
+  await page.reload()
+  await open()
+  await expect(preview).toHaveJSProperty("naturalWidth", png.readUInt32BE(16))
+  await expect(send).toBeEnabled()
+  await input.press("Enter")
+  await expect(chat.getByText(/模型不支持看图/)).toBeVisible()
+  await chat.getByRole("button", { name: "重试", exact: true }).click()
+  await expect(chat.getByText("图片看到啦")).toBeVisible()
+  expect(requests).toHaveLength(2)
+  expect(requests[0].images).toEqual([expect.stringMatching(/^data:image\/png;base64,iVBOR/)])
+  expect(requests[1].images).toEqual(requests[0].images)
+  expect(requests[0].history.at(-1)?.speaker).toBe("human")
+  await expect(preview).toHaveCount(0)
+  const bubble = chat.locator(".group-bubble img")
+  await captureVisual(chat, info, "group-images.png")
+  await bubble.click()
+  const dialog = page.locator("dialog.gui-v2-image-dialog")
+  await expect(dialog.locator("img")).toBeVisible()
+  await captureVisual(dialog, info, "group-images-original.png")
+  await dialog.locator('[data-action="close-image"]').click()
+  await page.reload()
+  await open()
+  await expect(bubble).toHaveJSProperty("naturalWidth", png.readUInt32BE(16))
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
+  await page.setViewportSize({ width: 390, height: 740 })
+  await expect(bubble).toBeVisible()
+  await captureVisual(chat, info, "group-images-narrow.png")
 })
 
 test("side chat offers a choice before opening a conversation without a default companion", async ({ page }, info) => {

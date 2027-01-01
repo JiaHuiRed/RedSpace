@@ -1608,6 +1608,7 @@ export class Experimental extends HeyApiClient {
         speaker: "human" | "self" | "peer"
         text: string
       }>
+      images?: Array<string>
       pins?: Array<{
         speaker: "human" | "self" | "peer"
         text: string
@@ -1631,6 +1632,7 @@ export class Experimental extends HeyApiClient {
             { in: "body", key: "language" },
             { in: "body", key: "occasion" },
             { in: "body", key: "history" },
+            { in: "body", key: "images" },
             { in: "body", key: "pins" },
           ],
         },

@@ -1828,7 +1828,7 @@ export type GroupChatReply = {
     text: string
     personal: boolean
   }
-  error?: "identity" | "invalid" | "failed"
+  error?: "identity" | "invalid" | "failed" | "vision"
 }
 
 export type McpResource = {
@@ -6925,6 +6925,7 @@ export type ExperimentalGroupChatData = {
       speaker: "human" | "self" | "peer"
       text: string
     }>
+    images?: Array<string>
     pins: Array<{
       speaker: "human" | "self" | "peer"
       text: string

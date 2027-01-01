@@ -2619,6 +2619,14 @@
                     },
                     "maxItems": 64
                   },
+                  "images": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "maxLength": 11184835
+                    },
+                    "maxItems": 4
+                  },
                   "pins": {
                     "type": "array",
                     "items": {
@@ -22570,7 +22578,7 @@
           },
           "error": {
             "type": "string",
-            "enum": ["identity", "invalid", "failed"]
+            "enum": ["identity", "invalid", "failed", "vision"]
           }
         },
         "required": ["text", "next"],

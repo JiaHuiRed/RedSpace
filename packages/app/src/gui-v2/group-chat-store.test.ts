@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, spyOn, test } from "bun:test"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createRoot } from "solid-js"
 import { createGroupChat } from "./group-chat-store"
@@ -61,6 +61,54 @@ test("a user can interrupt an exchange even if the transport ignores cancellatio
   expect(room.state.running).toBeUndefined()
   expect(room.state.memories).toBeEmpty()
   expect(writes).toBeEmpty()
+})
+
+test("only the current group exchange and its retry receive the attached screenshot", async () => {
+  // Happy DOM supports canvas bitmaps but not Blob sources. Chromium covers actual PNG decoding.
+  const bitmap = await createImageBitmap(document.createElement("canvas"))
+  using decode = spyOn(globalThis, "createImageBitmap").mockResolvedValue(bitmap)
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
+  const file = new File([Buffer.from(png, "base64")], "screen.png", { type: "image/png" })
+  const { room, calls } = setup(() => {
+    if (calls.length === 2) return { text: "", next: "end", error: "vision" }
+    return { text: "收到", next: calls.length === 1 ? "peer" : "end" }
+  })
+  room.draft("@秋秋 看这张")
+  const reading = room.attach([file])
+  expect(room.canSend()).toBeFalse()
+  await reading
+  await room.send()
+  expect(room.state.needsVision).toBeTrue()
+  expect(room.state.draftImages).toBeEmpty()
+  expect(room.state.lines[0].images).toHaveLength(1)
+  room.pin(room.state.lines[0])
+  room.model(1, { providerID: "test", modelID: "vision" })
+  await room.retry()
+  expect(calls.map(call => call.speakerID)).toEqual(["0", "1", "1"])
+  expect(calls[2].model?.modelID).toBe("vision")
+  for (const call of calls) expect(call.images).toEqual(["data:image/png;base64," + png])
+  room.draft("下一条")
+  await room.send()
+  expect(calls).toHaveLength(4)
+  expect(JSON.stringify(calls[3])).not.toContain(png)
+  expect(calls[3].pins).toEqual([{ speaker: "human", text: "@秋秋 看这张" }])
+  const saved = Array.from({ length: localStorage.length }, (_, i) => localStorage.getItem(localStorage.key(i)!)).join("")
+  expect(saved).toContain(room.state.lines[0].id)
+  expect(saved).not.toContain(png)
+})
+
+test("a rejected image selection keeps the existing group draft and cannot send extra files", async () => {
+  const { room, calls } = setup(() => ({ text: "", next: "end" }))
+  const bad = new File(["not an image"], "screen.png", { type: "image/png" })
+  room.draft("保留说明")
+  await room.attach(Array(5).fill(bad))
+  expect(room.state.imageError).toBe("limit")
+  await room.attach([bad])
+  expect(room.state.imageError).toBe("read")
+  expect(room.state.draft).toBe("保留说明")
+  room.draft("")
+  await room.send()
+  expect(calls).toBeEmpty()
 })
 
 test("a shared memory survives a failed diary write, retry and reload for its own author only", async () => {

@@ -1,10 +1,13 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { isImeKey } from "@redcode-ai/ui/hooks"
+import { classifyClipboard, normalizePaste } from "@/components/prompt-input/paste"
 import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { CompanionPortrait, createCompanionAvatar } from "./companion-actions"
-import { GROUP_LIMIT, GROUP_PINS, type GroupChat, type GroupMemory, type GroupMessage } from "./group-chat-store"
+import { GROUP_IMAGE_TYPES } from "./group-chat-images"
+import { GROUP_LIMIT, GROUP_PINS, groupMessageText, type GroupChat, type GroupMemory, type GroupMessage } from "./group-chat-store"
+import { ImageDialog } from "./image-dialog"
 import { SessionModelPicker } from "./session-model"
 import { sideChatT as side } from "./side-chat.strings"
 import { guiV2Locale } from "./strings"
@@ -18,6 +21,9 @@ const locate = zh ? "消息定位" : "Find a message"
 const memory = zh ? "群记忆" : "Group memory"
 const settings = zh ? "伙伴模型" : "Companion models"
 const mention = zh ? "提及伙伴" : "Mention a companion"
+const addImage = zh ? "添加图片" : "Add images"
+const previewImage = zh ? "查看图片" : "View image"
+const imageLimit = zh ? "每条最多 4 张图片，合计不超过 8 MB。" : "Up to 4 images per message, 8 MB in total."
 const tooLong = zh ? "草稿放不下这段引用，请选短一些。" : "Select a shorter passage to fit the draft."
 const seats = [0, 1] as const
 const diaryLabels = {
@@ -39,23 +45,24 @@ export function GroupChatPanel(props: {
     bookmarks: false,
     settings: !room.ready() || !state.lines.length,
     filter: undefined as GroupMessage["from"] | undefined,
-    query: "", target: "", bottom: !room.position,
+    query: "", target: "", bottom: !room.position, preview: "",
   })
   let panel!: HTMLElement
   let list!: HTMLDivElement
   let input!: HTMLTextAreaElement
+  let picker!: HTMLInputElement
   let search!: HTMLInputElement
   let find!: HTMLButtonElement
   let trigger: HTMLButtonElement | undefined
   let frame = 0
   const busy = () => state.running !== undefined
-  const who = () => state.running === undefined ? "" : room.name(state.running)
+  const who = (seat: 0 | 1 | undefined) => seat === undefined ? "" : room.name(seat)
   const matches = createMemo<Array<GroupMessage & Pick<GroupMemory, "diary">>>(() => {
     if (view.menu !== "pins" && view.menu !== "history") return []
     const source = view.menu === "history" ? state.lines : view.bookmarks ? state.pins : state.memories
     const q = view.query.toLowerCase().trim()
     return source.filter(line => (view.filter === undefined || line.from === view.filter) &&
-      (!q || line.text.toLowerCase().includes(q))).reverse()
+      (!q || groupMessageText(line).toLowerCase().includes(q))).reverse()
   })
   function close() {
     set({ menu: "", query: "", filter: undefined })
@@ -127,13 +134,13 @@ export function GroupChatPanel(props: {
   }
   function answer(line: GroupMessage) {
     const tagged = line.from === -1 ? "" : "@" + room.name(line.from) + " "
-    const quote = line.text.replace(/^/gm, "> ") + "\n\n"
+    const quote = groupMessageText(line).replace(/^/gm, "> ") + "\n\n"
     if (!room.draft(tagged + quote + state.draft)) return props.notice(tooLong)
     input.focus()
     input.setSelectionRange(input.value.length, input.value.length)
   }
   function start(auto = false) {
-    if (!room.ready() || (!auto && !state.draft.trim())) return
+    if (auto ? !room.ready() : !room.canSend()) return
     close()
     set("settings", false)
     latest()
@@ -142,6 +149,26 @@ export function GroupChatPanel(props: {
       void room.send()
       input.focus()
     }
+  }
+  function attach(files: File[]) {
+    if (!files.length) return
+    if (state.reading) return props.notice(zh ? "图片还在读取，请稍后再添加。" : "Wait for the images to finish loading.")
+    close()
+    input.focus()
+    void room.attach(files)
+  }
+  function picture(id: string) {
+    return <Show when={room.images[id]} keyed fallback={
+      <span class="group-missing">{state.reading ? "…" : zh ? "图片不可用" : "Image unavailable"}</span>
+    }>{blob => {
+      const src = URL.createObjectURL(blob)
+      onCleanup(() => URL.revokeObjectURL(src))
+      return <button type="button" class="group-photo" aria-label={previewImage} onClick={() => set("preview", src)}>
+        <img src={src} alt="" loading="lazy" draggable={false} onLoad={() => {
+          if (view.bottom) list.scrollTop = list.scrollHeight
+        }} />
+      </button>
+    }}</Show>
   }
   createEffect(on(() => state.lines.at(-1)?.id, () => {
     if (!view.bottom) return
@@ -242,7 +269,12 @@ export function GroupChatPanel(props: {
                 </Show></div>
                 <div class="group-content">
                   <Show when={person !== -1 && !grouped()}><span>{room.name(person)}</span></Show>
-                  <div class="group-bubble">{line.text}</div>
+                  <div class="group-bubble">
+                    <Show when={line.images?.length}>
+                      <div class="group-photos"><For each={line.images}>{picture}</For></div>
+                    </Show>
+                    <Show when={line.text}><span>{line.text}</span></Show>
+                  </div>
                 </div>
                 <div class="group-actions">
                   <button type="button" aria-label={reply} data-v2-tooltip={reply} onClick={() => answer(line)}><Icon name="arrow-undo-down" size="small" /></button>
@@ -291,7 +323,7 @@ export function GroupChatPanel(props: {
                     <div class="group-item">
                       <button type="button" class="group-match" onClick={() => jump(line)}>
                         <small>{room.name(line.from)}<Show when={view.menu === "pins"}> · {new Date(line.time).toLocaleDateString(zh ? "zh-CN" : "en")}</Show></small>
-                        <span>{line.text}</span>
+                        <span>{groupMessageText(line)}</span>
                       </button>
                       <Show when={view.menu === "pins" && !view.bookmarks}>
                         <button type="button" class="group-diary" data-diary={line.diary || "available"}
@@ -325,15 +357,57 @@ export function GroupChatPanel(props: {
         <Show when={!room.ready() && !view.settings}>
           <button type="button" onClick={() => set("settings", true)}>{zh ? "给两位伙伴选模型" : "Choose both models"}</button>
         </Show>
-        <Show when={busy()}>{who()}{zh ? "正在输入…" : " is typing…"}</Show>
-        <Show when={state.failed !== undefined}>{side("error.failed")} <button type="button" onClick={() => void room.retry()}>{side("retry")}</button></Show>
+        <Show when={busy()}>{who(state.running)}{zh ? "正在输入…" : " is typing…"}</Show>
+        <Show when={state.failed !== undefined}>
+          <Show when={state.needsVision} fallback={side("error.failed")}>
+            <button type="button" onClick={() => set("settings", true)}>
+              {who(state.failed)}{zh ? "的模型不支持看图，点此更换" : " needs a vision model. Change model"}
+            </button>
+          </Show>
+          <button type="button" onClick={() => void room.retry()}>{side("retry")}</button>
+        </Show>
         <Show when={state.passed}>{zh ? "这次没接话" : "Passed this turn"}</Show>
-        <Show when={!state.saved || !state.draftSaved}>{side("unsaved")}</Show>
+        <Show when={!state.saved || !state.draftSaved || !state.imagesSaved}>{side("unsaved")}</Show>
+        <Show when={state.reading}>{zh ? "正在读取图片…" : "Loading images…"}</Show>
+        <Show when={state.imageError === "limit"}>{imageLimit}</Show>
+        <Show when={state.imageError === "read"}>{zh ? "无法读取，请选用 3200 万像素以内的 PNG、JPEG 或 WebP 图片。" : "Use a valid PNG, JPEG or WebP image up to 32 MP."}</Show>
       </div>
-      <div class="group-composer">
+      <div class="group-composer"
+        onDragOver={e => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault() }}
+        onDrop={e => {
+          if (!e.dataTransfer?.files.length) return
+          e.preventDefault()
+          e.stopPropagation()
+          attach(Array.from(e.dataTransfer.files))
+        }}>
+        <Show when={state.draftImages.length}>
+          <div data-slot="group-images" class="group-images">
+            <For each={state.draftImages}>{id => <div>
+              {picture(id)}
+              <button type="button" data-action="group-remove-image" aria-label={zh ? "移除图片" : "Remove image"}
+                onClick={() => { room.removeImage(id); input.focus() }}><Icon name="close" size="small" /></button>
+            </div>}</For>
+          </div>
+        </Show>
         <textarea ref={input} rows="2" data-slot="side-chat-input" aria-label={groupTitle} maxlength={GROUP_LIMIT}
           placeholder={busy() ? (zh ? "我插一句…" : "Jump in…") : (zh ? "发消息，或 @ 一位伙伴…" : "Message or @ someone…")}
           value={state.draft} onInput={e => room.draft(e.currentTarget.value)}
+          onPaste={e => {
+            if (!e.clipboardData) return
+            const { files, text } = classifyClipboard(e.clipboardData)
+            if (!files.length) return
+            e.preventDefault()
+            if (text) {
+              const value = normalizePaste(text)
+              if (input.value.length + value.length - (input.selectionEnd - input.selectionStart) > GROUP_LIMIT)
+                return props.notice(tooLong)
+              if (!document.execCommand?.("insertText", false, value)) {
+                input.setRangeText(value, input.selectionStart, input.selectionEnd, "end")
+                room.draft(input.value)
+              }
+            }
+            attach(files)
+          }}
           onKeyDown={event => {
             if (!isImeKey(event) && matchesSendShortcut(event)) {
               event.preventDefault()
@@ -344,6 +418,13 @@ export function GroupChatPanel(props: {
         <div class="group-controls">
           <button type="button" data-group-menu="mention" aria-label={mention} aria-expanded={view.menu === "mention"}
             onClick={e => menu("mention", e.currentTarget)}>@</button>
+          <input ref={picker} type="file" accept={GROUP_IMAGE_TYPES} multiple hidden onChange={e => {
+            const files = Array.from(e.currentTarget.files ?? [])
+            e.currentTarget.value = ""
+            attach(files)
+          }} />
+          <button type="button" data-action="group-attach-image" aria-label={addImage} disabled={state.reading}
+            data-v2-tooltip={`${addImage} · ${imageLimit}`} onClick={() => picker.click()}><Icon name="photo" /></button>
           <button type="button" data-action="group-auto" disabled={!busy() && !room.ready()}
             data-v2-tooltip={zh ? "每次最多 6 条，随时可以插话" : "Up to 6 replies. Jump in anytime."}
             onClick={() => busy() ? room.stop() : start(true)}>
@@ -351,9 +432,12 @@ export function GroupChatPanel(props: {
             {busy() ? (zh ? "先停一下" : "Stop") : (zh ? "你俩聊" : "Let them chat")}
           </button>
           <button type="button" aria-label={zh ? "发送到群聊" : "Send to group"} data-action="group-send"
-            disabled={!room.ready() || !state.draft.trim()} onClick={() => start()}><Icon name="arrow-up" /></button>
+            disabled={!room.canSend()} onClick={() => start()}><Icon name="arrow-up" /></button>
         </div>
       </div>
+      <Show when={view.preview} keyed>{src =>
+        <ImageDialog src={src} filename={previewImage} onClose={() => set("preview", "")} />
+      }</Show>
     </section>
   )
 }
