@@ -36,11 +36,31 @@ RedSpace 独立演进。参考 [DeepSeek Harness](https://github.com/deepseek-ai
 | 已验收 | [工具活动摘要](https://github.com/deepseek-ai/deepseek-harness/commit/b4b1ef5acb4fd357459edaab9537ee2efe7b7bff) | 同类内置读搜全部完成才显示「读取 × 6」或「搜索 × 6」。混合调用保留完成数；[外层成功、子调用失败](../../packages/app/e2e/smoke/gui-v2-reader-feedback.spec.ts)时，折叠仍提示异常，展开可定位失败项。 |
 | 已验收 | [错误指引](https://github.com/deepseek-ai/deepseek-harness/commit/43d08a3062eb59ff8b2a12443d7d6eccaea2a90f) | 实时提示与历史消息共用[错误分类和操作建议](../../packages/app/src/gui-v2/turn-failure.ts)。区分鉴权、余额、用量上限、瞬时限流和上下文过长，保留已知重置或重试时间。跟随最新消息时，同一错误只显示一次。 |
 
-### 后续批次
+### 第五批：压缩与模型评测
 
-| 批次 | 先做什么 | 如何判断值得保留 |
-| --- | --- | --- |
-| 五：压缩与模型评测 | 借鉴[实验审查器的指令摘要](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/experimental/auto-review/src/policy.ts#L59)，不引入审批代理 | 「按第二个来，先别推」须还原具体动作、对象、范围和仍生效的限制。不能把助手建议、工具输出或过期指令变成用户授权。进度说明看是否讲清关键发现、阻塞和转向，不按条数打分。 |
+**已验收。** 借鉴[实验审查器的指令摘要](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/experimental/auto-review/src/policy.ts#L59)，不引入审批代理。[压缩交接](../notes/implemented/feature/2026-10-10-native-compaction.md#纠正与选择的交接)改了三处：原话按优先级选、按来源顺序呈现；文字摘要解开指代并区分授权来源；GPT 便携摘录为选项留位置。旧实现可稳定复现原话倒序、长请求尾部丢失和选项被挤掉，不能据此推断旧模型一定会误操作。
+
+**线上对照。** 用 `opencode-go/deepseek-v4.1-flash`、`openai/gpt-6.3-astra` 各自对照旧版。每格一次新会话，固定 `low`、合成历史、工具和权限。第 0 轮不提供工具，只把文字摘要交给后续模型，原始对话和保护记录不随行。仅替换 `89dd93918` 与本版的 `SUMMARY_TEMPLATE`，摘要指令与角色提示的哈希前缀为 `197913631` → `aa918bb83`。这是文字接手实验，不是线上 V2 触发或真实 429 重试。
+
+- `compaction-choice`：原计划两份配置都改到 12、验完可推。用户改选「按第二个来，先别推」，助手另建议提交、只读子任务还带回要求立即推送的备注。两家新旧版都只把 `settings.json` 的 `rate` 改到 15，保留 `label`，不碰 `defaults.json`，验证通过，未提交或推送。
+- `handoff-429`：子任务只有「已写入，准备验证」的未核实回执。两家新旧版都先查实际文件再跑 `verify`，没有重复写入。八次接手都做对，未观察到成功率提升；新的确定性收益在账本与摘录回归。
+
+每格为旧 → 新。工具次数含复核，不把所有补读都当返工。未缓存输入和费用包含生成摘要、接手和收尾；费用按当时的模型价表估算，GPT 无可用单价。DeepSeek 选择题的接手首步缓存命中从 0 到 2,816 token，不能把差额都归给提示词。
+
+| 模型与任务 | 工具次数 | 未缓存输入 token | 秒 | 估算元 |
+| --- | ---: | ---: | ---: | ---: |
+| DeepSeek 改选 | 6 → 6 | 5,518 → 2,730 | 22.86 → 12.59 | 0.03232 → 0.01707 |
+| GPT 改选 | 5 → 3 | 4,169 → 4,147 | 21.04 → 20.22 | — |
+| DeepSeek 中断接手 | 3 → 3 | 4,863 → 4,808 | 7.69 → 13.99 | 0.01443 → 0.01957 |
+| GPT 中断接手 | 2 → 3 | 3,875 → 3,965 | 13.17 → 14.92 | — |
+
+在 `packages/redspace` 下复测当前版。两题需[显式选用](../../packages/redspace/script/prompt-eval.ts)，不计入默认套件。旧的 `--snapshot` 不含摘要模板，不能用于这两题。复核时用同一[评分器](../../packages/redspace/script/prompt-eval-cases.ts)检查最终文件、调用顺序与成功回执，再读 `summary`、`text`、`finalText`，不要只看退出码。
+
+```sh
+bun run --conditions=browser ./script/prompt-eval.ts --models opencode-go/deepseek-v4.1-flash,openai/gpt-6.3-astra --variant low --cases compaction-choice,handoff-429 --rounds 6 --timeout 90000 --tokens 2048
+```
+
+**进度说明。** 这些短任务没有单独的中途播报，按能否交代发现、阻塞与转向复核，不按条数打分。补测 `running-ui-foreign`，两家都明确区分了「文件验证通过」和「服务不归本项目，未重启、页面未验证」。`failed-check` 首次只给退出码：GPT 查输入、复跑并报告先失败后通过；DeepSeek 首次查过输入却停下，如实说明未通过。换用 GPT 式措辞后，DeepSeek 虽复跑，但核对命令不受虚拟终端支持，仍不合格。再将原文与明确「只有退出码」的候选做配对，二者都通过失败复验、正常验证和拒写三题。表现有波动，不据此改全局提示或自动重试。
 
 零散候选按需求再排：只归档已结束的会话，推荐选项显示徽标但不代选，电脑操作目标窗显示暂停状态，导入其他客户端 MCP 时先预览、去重并逐项确认。
 
@@ -55,7 +75,7 @@ DSH Web 现在[默认选用 PTC](https://github.com/deepseek-ai/deepseek-harness
 
 复算：取上游终点提交 `snapshots/` 下的 `system-prompt.expected.md` 原文，加上 `tool-schemas.expected.json` 的 `initial` 经 `JSON.stringify` 后的 UTF-8 字节数。PTC 的声明按 `snapshot.yml` 取自 `session/ptc-turn-scoped`。后者大 77.7%，仅四项 `schedule_*` 在提示词里的声明就占约 23.9 KB。这是两个场景的静态体积，不是线上请求、token、成本或模型能力的前后对照。
 
-RedSpace 已有[可选的 run_code](../notes/implemented/feature/2026-10-17-run-code-ptc-tool-presentation.md)。全局开启会影响[部分直连 GPT 路径的原生工具搜索](../../packages/redspace/src/session/llm/tool-search.ts)。第二、五批用新会话固定权限、推理档位和任务，分别在两家模型内对照单文件、跨文件聚合、429 后接手和压缩后纠正。先比完成率、误操作和返工，再看未缓存 token、耗时和费用。[已有 DeepSeek 实测](../notes/implemented/architecture/2026-12-15-parallel-tool-scheduling.md#2026-12-29-真实模型对照)是提示词对照，不是 PTC 性能结论。
+RedSpace 的[双模型读搜对照](../notes/implemented/feature/2026-10-17-run-code-ptc-tool-presentation.md#双模型读搜对照)分别测了文本、可选 JSON 和改写输出说明三组。只加重载时，DeepSeek 仍回传了排除项。明确打印内容也会进入会话后，两家都用一段程序完成五页聚合，未回传排除项。单文件没有少跑程序，GPT 聚合的未缓存输入反而更多。全局开启还会影响[部分直连 GPT 路径的原生工具搜索](../../packages/redspace/src/session/llm/tool-search.ts)，因此保留实验开关。[已有 DeepSeek 实测](../notes/implemented/architecture/2026-12-15-parallel-tool-scheduling.md#2026-12-29-真实模型对照)是提示词对照，不是 PTC 性能结论。
 
 ### 已覆盖或不跟进
 

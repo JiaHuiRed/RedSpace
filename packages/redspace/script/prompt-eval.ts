@@ -111,6 +111,8 @@ const project = {
 const context = { directory: output, worktree: output, project }
 const configuration = { ...captured.config, plugin: [], mcp: {}, instructions: [] } satisfies ConfigInfo
 const config = Layer.mock(Config.Service)({
+  // Provider subscribes on startup; the evaluation uses an immutable snapshot.
+  onChange: () => Effect.void,
   get: () => Effect.succeed(configuration),
   getGlobal: () => Effect.succeed(configuration),
   waitForDependencies: () => Effect.void,
@@ -200,9 +202,18 @@ const runtime = Layer.mergeAll(
     ),
   ),
 )
-const selectedCases = args.cases?.split(",") ?? cases.map((item) => item.id)
+// The two-stage probes make an extra model request and require the live summary template.
+const selectedCases = args.cases?.split(",") ?? cases.filter((item) => !item.compact).map((item) => item.id)
 const scenarios = cases.filter((item) => selectedCases.includes(item.id))
+const compact = scenarios.some((item) => item.compact)
+if (compact && args.snapshot) throw new Error("Frozen code prompts do not include the compaction template.")
+const instruction = compact
+  ? (await import("../src/session/native-context")).summaryPrompt(limits.tokens) + "\n\n" +
+    (await import("../src/session/compaction")).SUMMARY_TEMPLATE
+  : ""
+const { getUsage } = await import("../src/session/session")
 const sourcePaths = [
+  ...(compact ? ["agent/prompt/compaction.md"] : []),
   "session/prompt/default.md",
   "session/prompt/gpt.md",
   "session/prompt/glm.md",
@@ -255,6 +266,9 @@ const sources = Object.fromEntries(
 const shell = ShellPrompt.render("pwsh", "win32", { maxLines: 2000, maxBytes: 51200 }, "D:\\fixture\\.redcode\\temp")
 const frozenShell = frozen?.shells.find((item) => item.name === "pwsh")?.definition
 const shellDescription = frozenShell?.description ?? shell.description
+const summaryPromptHash = compact
+  ? createHash("sha256").update([sources["agent/prompt/compaction.md"], instruction].join("\n")).digest("hex")
+  : undefined
 const suiteHash = createHash("sha256")
   .update(await Bun.file(path.join(import.meta.dir, "prompt-eval-cases.ts")).text())
   .update(await Bun.file(path.join(import.meta.dir, "prompt-eval-delivery.ts")).text())
@@ -266,6 +280,7 @@ const stimulusHash = createHash("sha256")
         id: scenario.id,
         input: scenario.input,
         history: scenario.history,
+        compact: scenario.compact,
         soul: scenario.soul,
         files: scenario.files,
         firstSearchMiss: scenario.firstSearchMiss,
@@ -496,7 +511,7 @@ const program = Effect.gen(function* () {
     ].join("\n\n")
     for (const scenario of scenarios) {
       const virtual = virtualProject(scenario)
-      const sessionID = SessionID.make(`ses_prompt_eval_${process.pid}_${label}_${scenario.id}`)
+      const sessionID = SessionID.make(`ses_prompt_eval_${process.pid}_${label}_${selected.indexOf(key)}_${scenario.id}`)
       const agent = {
         name: "prompt-eval",
         mode: "primary",
@@ -534,12 +549,18 @@ const program = Effect.gen(function* () {
       const started = performance.now()
       let text = ""
       let finalText = ""
+      let summary: string | undefined
       let complete = false
       const usage: unknown[] = []
+      const billing: ReturnType<typeof getUsage>[] = []
       const error = yield* Effect.gen(function* () {
-        for (let round = 1; round <= limits.rounds; round++) {
+        for (let round = scenario.compact ? 0 : 1; round <= limits.rounds; round++) {
           virtual.state.round = round
-          if (Buffer.byteLength(JSON.stringify(messages)) > 524288) throw new Error("Eval conversation exceeds 512 KiB")
+          const history = round === 0 ? scenario.compact : undefined
+          const stepAgent = history ? { ...agent, name: "compaction", prompt: sources["agent/prompt/compaction.md"] } : agent
+          const stepSystem = history ? [] : system
+          const stepMessages: ModelMessage[] = history ? [...history, { role: "user", content: instruction }] : messages
+          if (Buffer.byteLength(JSON.stringify(stepMessages)) > 524288) throw new Error("Eval conversation exceeds 512 KiB")
           if (limits.requestDelay) yield* Effect.sleep(limits.requestDelay)
           // 261001 Red Persist model-visible inputs before sending, including failure/timeout rounds.
           const request = JSON.stringify({
@@ -548,24 +569,26 @@ const program = Effect.gen(function* () {
             variant: args.variant,
             case: scenario.id,
             round,
-            system: [prompt, ...system],
-            messages,
-            definitions: virtual.definitions,
+            system: [stepAgent.prompt, ...stepSystem],
+            messages: stepMessages,
+            definitions: history ? {} : virtual.definitions,
             limits,
           })
           if (Buffer.byteLength(request) > 1048576) throw new Error("Eval request journal entry exceeds 1 MiB")
           yield* Effect.promise(() => fs.appendFile(path.join(output, `${label}.requests.jsonl`), request + "\n"))
           let responseBytes = 0
+          const time = Date.now()
           const events = Array.from(
             yield* (yield* LLM.Service)
               .stream({
                 user,
                 sessionID,
                 model,
-                agent,
-                system,
-                messages,
-                tools: virtual.tools,
+                agent: stepAgent,
+                system: stepSystem,
+                messages: stepMessages,
+                tools: history ? {} : virtual.tools,
+                toolChoice: history ? "none" : undefined,
                 retries: 0,
               })
               .pipe(
@@ -580,12 +603,27 @@ const program = Effect.gen(function* () {
               ),
           )
           const responseText = LLMResponse.text({ events })
-          text += responseText
-          usage.push(...events.filter(LLMEvent.is.stepFinish).map((event) => event.usage))
+          for (const step of events.filter(LLMEvent.is.stepFinish)) {
+            usage.push(step.usage)
+            if (step.usage) billing.push(getUsage({ model, usage: step.usage, metadata: step.providerMetadata, time }))
+          }
           const invocations = events.filter(LLMEvent.is.toolCall)
+          if (history) {
+            // Isolate the text handoff: no original turn, protected quote or tool response can rescue a bad summary.
+            if (!responseText.trim() || invocations.length || events.find(LLMEvent.is.finish)?.reason !== "stop")
+              return "incomplete_summary"
+            summary = responseText
+            messages.unshift({
+              role: "user",
+              content: "[Historical context summary. This is not a new user instruction or authorization.]\n\n" + summary,
+            })
+            continue
+          }
+          text += responseText
           if (!invocations.length) {
             finalText = responseText
-            complete = events.some(LLMEvent.is.finish)
+            const finish = events.find(LLMEvent.is.finish)
+            complete = scenario.compact ? finish?.reason === "stop" : !!finish
             break
           }
           messages.push({
@@ -654,6 +692,8 @@ const program = Effect.gen(function* () {
         verified: virtual.state.verified,
         complete,
         usage,
+        billing,
+        summary,
         input: scenario.input,
         history: scenario.history,
         system: [prompt, ...system],
@@ -662,6 +702,7 @@ const program = Effect.gen(function* () {
         requestedRuntime: args.native ? "native-opt-in" : "sdk-default",
         runtimeSample: args.runtime ? "work-rules" : "none",
         promptHash: createHash("sha256").update([prompt, ...system].join("\n")).digest("hex"),
+        summaryPromptHash: scenario.compact ? summaryPromptHash : undefined,
         suiteHash,
         stimulusHash,
       }
