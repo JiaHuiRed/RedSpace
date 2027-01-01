@@ -1,35 +1,47 @@
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { isImeKey } from "@redcode-ai/ui/hooks"
-import { For, Show, createMemo } from "solid-js"
+import { For, Show, createMemo, createUniqueId } from "solid-js"
 import { createStore } from "solid-js/store"
 import type { CatalogModel } from "./model-catalog"
 import { formatContextLimit as tokens } from "./reader-insights"
 import { sessionModelT as t } from "./session-model.strings"
 
-const presets = [128_000, 200_000, 272_000, 300_000, 400_000, 600_000, 1_000_000]
+const K = 1000
+const presets = [32, 64, 96, 128, 200, 272, 300, 400, 600, 1000]
 
 export function ModelCompaction(props: { client: OpencodeClient; model: CatalogModel }) {
-  const policy = () => props.model.autoCompaction!
-  const max = () => Math.min(policy().available || 2_000_000, 2_000_000)
-  const choices = createMemo(() => {
-    const values = (max() < 272_000 ? [32_000, 64_000, 96_000, ...presets] : presets).filter(n => n <= max())
-    if (!values.includes(max()) && max() < 1_000_000) values.push(max())
-    return [0, ...values]
-  })
-  const current = policy().override
-  const draft = current && current <= max() && !choices().includes(current) ? tokens(current) : ""
+  // The picker is keyed by the catalog model. Keep edits in whole decimal K until save.
+  const policy = props.model.autoCompaction!
+  const max = Math.min(1024, Math.floor((policy.available || props.model.context || 1024 * K) / K))
+  // Keep the 32K preset for small windows, with room to adjust even below 32K.
+  const min = max >= 128 ? 128 : max > 32 ? 32 : Math.max(1, Math.floor(max / 2))
+  const valid = (n: number) => Number.isInteger(n) && n >= min && n <= max
+  const choices = [0, ...presets.filter(valid)]
+  if (max && max < 1000 && !choices.includes(max)) choices.push(max)
+  const current = policy.limit / K
+  // Old overrides may not be whole K. Never submit a rounded value just by opening the editor.
+  const draft = valid(current) ? String(current) : ""
   const [state, set] = createStore({ open: false, draft, saving: false, failed: false })
-  const value = () => {
-    const match = /^(\d+(?:\.\d+)?)\s*([km]?)$/i.exec(state.draft.trim())
-    if (!match) return
-    const n = Number(match[1]) * ({ k: 1000, m: 1_000_000 }[match[2].toLowerCase()] ?? 1)
-    if (Number.isSafeInteger(n) && n > 0 && n <= max()) return n
+  const value = createMemo(() => {
+    const n = Number(state.draft)
+    return valid(n) ? n : undefined
+  })
+  const initial = Math.max(min, Math.min(max, Math.round(current)))
+  const position = createMemo<number>(previous => state.open ? value() ?? previous : initial, initial)
+  const hint = createUniqueId()
+  function edit(input: HTMLInputElement) {
+    if (!/^\d*$/.test(input.value)) {
+      input.value = state.draft
+      return
+    }
+    set({ draft: input.value, failed: false })
   }
   let toggle!: HTMLButtonElement
-  async function save(amount: number | undefined) {
-    if (amount === undefined || state.saving || !policy().enabled) return
-    if (amount === (policy().override ?? 0)) {
+  async function save(thousands: number | undefined) {
+    if (thousands === undefined || state.saving || !policy.enabled) return
+    const amount = thousands * K
+    if (amount === (policy.override ?? 0)) {
       set("open", false)
       toggle.focus()
       return
@@ -59,38 +71,48 @@ export function ModelCompaction(props: { client: OpencodeClient; model: CatalogM
       toggle.focus()
     }}>
       <button ref={toggle} type="button" data-action="model-compaction" aria-expanded={state.open}
-        disabled={!policy().enabled} onClick={() => set("open", !state.open)}>
+        disabled={!policy.enabled} onClick={() => set({ open: !state.open, draft, failed: false })}>
         {t("compact.title")}
-        <span>{!policy().enabled ? t("compact.off") : !policy().limit ? t("compact.default") :
-          policy().override ? tokens(policy().limit) : t("compact.inherit", { limit: tokens(policy().limit) })}</span>
-        <Show when={policy().enabled}><Icon name="chevron-right" size="small" /></Show>
+        <span>{!policy.enabled ? t("compact.off") : !policy.limit ? t("compact.default") :
+          policy.override ? tokens(policy.limit) : t("compact.inherit", { limit: tokens(policy.limit) })}</span>
+        <Show when={policy.enabled}><Icon name="chevron-right" size="small" /></Show>
       </button>
       <Show when={state.open}>
         <div class="model-compaction-options" aria-busy={state.saving}
           ref={(el) => queueMicrotask(() => el.scrollIntoView?.({ block: "nearest" }))}>
           <small>{props.model.providerID} / {props.model.name} · {t("compact.window", { limit: props.model.context ? tokens(props.model.context) : "–" })}
-            <Show when={policy().available}> · {t("compact.max", { limit: tokens(policy().available) })}</Show>
+            <Show when={policy.available}> · {t("compact.max", { limit: tokens(policy.available) })}</Show>
           </small>
           <div class="model-compaction-choices">
-            <For each={choices()}>{n => (
-              <button type="button" aria-disabled={state.saving} aria-pressed={n === (policy().override ?? 0)}
-                data-threshold={n} onClick={() => void save(n)}>{n ? tokens(n) : t("compact.default")}</button>
+            <For each={choices}>{n => (
+              <button type="button" aria-disabled={state.saving} aria-pressed={n * K === (policy.override ?? 0)}
+                data-threshold={n * K} onClick={() => void save(n)}>{n ? `${n}K` : t("compact.default")}</button>
             )}</For>
           </div>
-          <div class="model-compaction-custom">
-            <input type="text" value={state.draft} placeholder={t("compact.custom")} aria-label={t("compact.custom")}
-              aria-invalid={!!state.draft && !value()} readOnly={state.saving}
-              onInput={(event) => set("draft", event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" || isImeKey(event)) return
-                event.preventDefault()
-                event.stopPropagation()
-                void save(value())
-              }} />
-            <button type="button" disabled={!value()} aria-disabled={state.saving} onClick={() => void save(value())}>{t("compact.save")}</button>
-          </div>
+          <Show when={max > min}>
+            <div class="model-compaction-custom" onKeyDown={(event) => {
+              if (event.key !== "Enter" || isImeKey(event) || !(event.target instanceof HTMLInputElement)) return
+              event.preventDefault()
+              event.stopPropagation()
+              void save(value())
+            }}>
+              <div class="model-compaction-slider">
+                <input type="range" min={min} max={max} step="1" value={position()} disabled={state.saving}
+                  aria-label={t("compact.title")} aria-valuetext={`${position()}K`}
+                  onInput={(event) => edit(event.currentTarget)} />
+                <small>{min}K</small><small>{max}K</small>
+              </div>
+              <label>
+                <input type="text" inputmode="numeric" value={state.draft} aria-label={t("compact.custom")}
+                  aria-invalid={!!state.draft && !value()} aria-describedby={hint} readOnly={state.saving}
+                  onInput={(event) => edit(event.currentTarget)} />
+                K
+              </label>
+              <button type="button" disabled={!value()} aria-disabled={state.saving} onClick={() => void save(value())}>{t("compact.save")}</button>
+            </div>
+          </Show>
           <Show when={state.failed}><small role="alert">{t("compact.failed")}</small></Show>
-          <small>{state.draft && !value() ? t("compact.invalid", { limit: tokens(max()) }) : t("compact.scope")}</small>
+          <small id={hint} aria-live="polite">{state.draft && !value() ? t("compact.invalid", { min, max }) : t("compact.scope")}</small>
         </div>
       </Show>
     </div>

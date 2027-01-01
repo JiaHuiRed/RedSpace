@@ -89,6 +89,78 @@ function openPicker(root: HTMLElement) {
   return details
 }
 
+async function compactionPicker(available: number, override?: number) {
+  const writes: unknown[] = []
+  const model = {
+    id: "a", name: "A",
+    autoCompaction: { enabled: true, available, override, limit: Math.min(override ?? 400_000, available) },
+  }
+  const client = {
+    config: { providers: async () => ({ data: { providers: [{ id: "p", name: "P", models: { a: model } }] } }) },
+    provider: { quota: async () => ({ data: [] }) },
+    global: { config: { update: async (input: unknown) => { writes.push(input) } } },
+  } as unknown as OpencodeClient
+  const { root } = mountPicker(client, () => {})
+  openPicker(root)
+  const toggle = () => root.querySelector<HTMLButtonElement>('[data-action="model-compaction"]')!
+  await waitFor(() => !!toggle(), "auto-compaction setting")
+  toggle().click()
+  const range = root.querySelector<HTMLInputElement>('.model-compaction-custom input[type="range"]')!
+  const field = root.querySelector<HTMLInputElement>('.model-compaction-custom input[inputmode="numeric"]')!
+  const apply = root.querySelector<HTMLButtonElement>(".model-compaction-custom button")!
+  function input(el: HTMLInputElement, value: string) {
+    el.value = value
+    el.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+  return { root, toggle, range, field, apply, input, writes }
+}
+
+test("auto-compaction edits whole K in either control and writes tokens only on confirmation", async () => {
+  const { range, field, input, apply, writes } = await compactionPicker(902_650, 400_000)
+  expect([range.min, range.max, range.step, range.value, field.value]).toEqual(["128", "902", "1", "400", "400"])
+  input(range, "349")
+  expect(field.value).toBe("349")
+  input(field, "350")
+  expect(range.value).toBe("350")
+  expect(writes).toBeEmpty()
+  apply.click()
+  expect(writes).toEqual([{ config: { compaction: { model_thresholds: { "p/a": 350_000 } } } }])
+})
+
+test("auto-compaction rejects out-of-range input and never reinterprets raw token counts", async () => {
+  const { field, input, apply, range, writes } = await compactionPicker(1_500_000)
+  expect(range.max).toBe("1024")
+  for (const draft of ["", "0", "127", "1025", "350000"]) {
+    input(field, draft)
+    expect(apply.disabled).toBe(true)
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  }
+  input(field, "")
+  for (const draft of ["350K", "3e2", "3.5", "-350"]) {
+    input(field, draft)
+    expect(field.value).toBe("")
+  }
+  input(field, "300")
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true }))
+  expect(writes).toBeEmpty()
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+  expect(writes).toEqual([{ config: { compaction: { model_thresholds: { "p/a": 300_000 } } } }])
+})
+
+test("small windows keep a usable slider and resetting a fractional K override never rounds it into storage", async () => {
+  const { root, toggle, range, field, input, writes } = await compactionPicker(84_800, 65_500)
+  expect(toggle().textContent).toContain("65.5K")
+  expect([range.min, range.max]).toEqual(["32", "84"])
+  input(field, "72")
+  expect(range.value).toBe("72")
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))
+  expect(toggle().getAttribute("aria-expanded")).toBe("false")
+  expect(writes).toBeEmpty()
+  toggle().click()
+  root.querySelector<HTMLButtonElement>('[data-threshold="0"]')!.click()
+  expect(writes).toEqual([{ config: { compaction: { model_thresholds: { "p/a": 0 } } } }])
+})
+
 test("settings catalog changes and model preferences reappear on the same picker without remounting", async () => {
   localStorage.setItem(visibilityKey, JSON.stringify({ user: [{ providerID: "p", modelID: "b", visibility: "hide" }] }))
   type FixtureModel = { id: string; name: string; variants?: Record<string, object> }
