@@ -53,18 +53,18 @@
   white-space: nowrap;
 }
 
-[data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)) {
+[data-component="session-turn-rail"]:not([data-compact]):is(:hover, :has(:focus-visible)) {
   width: min(260px, calc((100cqi - var(--session-reader-content-max)) / 2 - 24px));
   border-radius: var(--v2-radius-card);
   background: var(--v2-background-bg-base);
   box-shadow: var(--v2-elevation-floating);
 }
 
-[data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)) .session-turn-rail-list {
+[data-component="session-turn-rail"]:not([data-compact]):is(:hover, :has(:focus-visible)) .session-turn-rail-list {
   scrollbar-width: auto;
 }
 
-[data-component="session-turn-rail"]:is(:hover, :has(:focus-visible)) .session-turn-rail-preview {
+[data-component="session-turn-rail"]:not([data-compact]):is(:hover, :has(:focus-visible)) .session-turn-rail-preview {
   display: block;
 }
 
@@ -86,4 +86,72 @@
   color: var(--v2-state-fg-danger);
   background: var(--v2-background-bg-base);
   font-size: var(--v2-type-secondary);
+}
+
+/* The dock has no outer gutter. Bound the outline to its own reading area, even in split view. */
+[data-component="session-turn-rail"][data-compact] {
+  inset-block-start: 0;
+  inset-inline-end: var(--daily-inset);
+  width: min(340px, 100% - 2 * var(--daily-inset));
+  max-height: min(376px, 100% - 6px);
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-glass-overlay, var(--v2-surface-popover));
+  backdrop-filter: blur(20px);
+  box-shadow: var(--v2-elevation-floating);
+}
+
+[data-compact] > .session-turn-rail-list {
+  max-height: none;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+[data-compact] > .session-turn-rail-list button {
+  height: 52px;
+  padding-inline: 8px;
+  gap: 10px;
+}
+
+.daily-turn-number {
+  min-width: 2ch;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.daily-turn-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  line-height: 1.4;
+}
+
+.daily-turn-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.daily-turn-number,
+.daily-turn-text > span:first-child:not(:only-child),
+.daily-turn-status {
+  font-size: var(--v2-type-meta);
+  color: var(--v2-text-text-muted);
+}
+
+[aria-current="true"] > .daily-turn-number {
+  color: var(--v2-workbench-brand);
+  font-weight: 600;
+}
+
+.daily-turn-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
 }

@@ -4,6 +4,7 @@ import { Effect, Layer, Schema, Stream } from "effect"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Auth } from "@/auth"
 import { Companion } from "@/companion/companion"
+import { withProfileField } from "@/companion/profile"
 import { Config } from "@/config/config"
 import { WorkspaceID } from "@/control-plane/schema"
 import { WorkspaceRef } from "@/effect/instance-ref"
@@ -14,6 +15,7 @@ import { PromptCaches } from "@/session/prompt-caches"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SideChat } from "@/session/side-chat"
+import { GroupChat } from "@/session/group-chat"
 import { SessionStatus } from "@/session/status"
 import { Soul } from "@/soul"
 import { seedCompanion } from "../fixture/companion"
@@ -79,6 +81,118 @@ test("bounds every client-controlled text field in UTF-16 code units", () => {
   ])
     expect(valid({ ...input, ...fields })).toBeFalse()
 })
+
+it.live("group traffic grows a separate provider prefix for each voice without touching primary sessions", () =>
+  provideTmpdirServer(({ dir, llm }) => Effect.gen(function* () {
+    const a = yield* seedCompanion({ id: "autumn", soul: "Voice A", files: {
+      "MEMORY.md": "Private memory", "USER.md": withProfileField("Private notes", "preferred-name", "哥哥"),
+    } })
+    const b = yield* seedCompanion({ id: "fish", soul: "Voice B" })
+    const sessions = yield* Session.Service
+    const main = yield* sessions.create({ title: "Unrelated" })
+    const send = yield* GroupChat.make
+    const history = [{ speaker: "human", text: "Shared test-key" }] as const
+    const request: GroupChat.Input = {
+      model: { ...model, providerID: "openai" }, speakerID: a.id, peerID: b.id, language: "zh", history, pins: [], occasion: "answer",
+    }
+    expect((yield* send({ ...request, peerID: a.id })).error).toBe("invalid")
+    yield* llm.text("Hello [[peer]]")
+    yield* llm.text("[[pass]]")
+    yield* llm.text("Bye [[end]]")
+    expect(yield* send(request)).toEqual({ text: "Hello", next: "peer" })
+    expect(yield* send({ ...request, speakerID: b.id, peerID: a.id })).toEqual({ text: "", next: "end" })
+    yield* send({ ...request, history: [...history, { speaker: "self", text: "Hello" }], pins: history, occasion: "chat" })
+    const [first, other, last] = yield* llm.hits
+    expect(first.affinity).toStartWith("group-v1-")
+    expect(first.affinity).toBe(last.affinity)
+    expect(first.affinity).not.toBe(other.affinity)
+    for (const hit of [first, other, last]) expect(hit.body.prompt_cache_key).toBe(hit.affinity)
+    const wire = (body: typeof first.body) => {
+      const [system, user] = body.input as [{ content: string }, { content: { text: string }[] }]
+      return { system: system.content, text: user.content[0].text }
+    }
+    expect(wire(first.body).system).toBe(wire(last.body).system)
+    expect(wire(first.body).system).toContain("Voice A")
+    expect(wire(first.body).system).toContain("哥哥")
+    expect(wire(other.body).system).toContain("Voice B")
+    expect(wire(other.body).system).not.toContain("哥哥")
+    expect(wire(last.body).text).toStartWith(wire(first.body).text.split("\n")[0] + "\n")
+    expect(wire(last.body).text).toContain("Shared [REDACTED]")
+    expect(first.body.tools).toBeUndefined()
+    for (const value of ["Private", "Voice B", main.id, "test-key", "old-conversation"])
+      expect(JSON.stringify(first.body)).not.toContain(value)
+    expect(yield* sessions.messages({ sessionID: main.id })).toBeEmpty()
+    expect(yield* sessions.list()).toHaveLength(1)
+  }).pipe(Effect.provideService(Companion.directory, path.join(dir, "companions"))), {
+    config: url => ({
+      enabled_providers: ["openai"],
+      provider: { openai: { ...config(url).provider.test, npm: "@ai-sdk/openai" } },
+    }),
+  }),
+)
+
+it.live("group context stays separate from visible messages and diary writes are idempotent", () =>
+  provideTmpdirServer(({ dir, llm }) => Effect.gen(function* () {
+    const author = yield* seedCompanion({ id: "author", files: { "MEMORY.md": "topic-alpha topic-beta archive-only" } })
+    const other = yield* seedCompanion({ id: "other" })
+    const companions = yield* Companion.Service
+    yield* companions.update(author.id, { introduction: "active" })
+    expect((yield* companions.bootstrap(author.id)).text).toContain("Getting acquainted is active")
+    const sessions = yield* Session.Service
+    const session = yield* sessions.create({ mode: "chat", companionID: author.id }).pipe(provideInstance(author.directory))
+    for (const [text, queued] of [["direct-only", false], ["排队中的消息", true]] as const) {
+      const msg = yield* sessions.updateMessage({
+        id: MessageID.ascending(), sessionID: session.id, role: "user", agent: "auto",
+        delivery: queued ? "queued" : undefined, model, time: { created: Date.now() },
+      })
+      yield* sessions.updatePart({ id: PartID.ascending(), messageID: msg.id, sessionID: session.id, type: "text", text })
+      yield* sessions.updatePart({
+        id: PartID.ascending(), messageID: msg.id, sessionID: session.id, type: "text", text: "隐藏上下文", synthetic: true,
+      })
+    }
+    const send = yield* GroupChat.make
+    const input = {
+      speakerID: author.id, peerID: other.id, profiles: { speaker: author.createdAt, peer: other.createdAt },
+      direct: true, model, language: "zh", history: [{ speaker: "human", text: "topic-alpha topic-beta" }], pins: [], occasion: "answer",
+    } as const
+    const text = "shared-note"
+    const message = "public-message"
+    yield* llm.text(`${message} [[keep: ${text}]] [[peer]]`)
+    yield* llm.text("second-message [[end]] [[memory：second-note]]")
+    yield* llm.text("[[keep: discarded-note]] [[pass]]")
+    yield* llm.text("Plain reply")
+    const first = yield* send(input)
+    expect(first).toEqual({ text: message, next: "peer", memory: { text, personal: true } })
+    expect((yield* companions.bootstrap(author.id)).text).not.toContain(text)
+    const next = yield* send({
+      ...input, speakerID: other.id, peerID: author.id, history: [{ speaker: "peer", text: first.text }],
+      memories: [{ speaker: "peer", text }],
+    })
+    expect(next).toEqual({ text: "second-message", next: "end", memory: { text: "second-note", personal: false } })
+    expect(yield* send({ ...input, direct: false })).toEqual({ text: "", next: "end" })
+    const plain = yield* send({ ...input, history: [{ speaker: "human", text: "Getting acquainted" }] })
+    expect(plain).toEqual({ text: "Plain reply", next: "end" })
+    const [own, peer, off, onboarding] = (yield* llm.inputs).map(body => JSON.stringify(body.messages))
+    expect(onboarding).toContain("direct-only")
+    expect(onboarding).not.toContain("Getting acquainted is active")
+    expect(own).toContain("direct-only")
+    expect(own).toContain("topic-alpha topic-beta archive-only")
+    expect(peer).toContain(message)
+    expect(peer).toContain(text)
+    expect(peer + off).not.toContain("direct-only")
+    expect(own + peer + off).not.toMatch(/排队中的消息|隐藏上下文/)
+    const revision = yield* companions.contextRevision(author.id)
+    const save = { ...input, messageID: "group-message", text }
+    expect((yield* GroupChat.remember({ ...save, profiles: { ...save.profiles, speaker: 9 } })).saved).toBeFalse()
+    for (let i = 0; i < 2; i++) expect((yield* GroupChat.remember(save)).saved).toBeTrue()
+    expect((yield* GroupChat.remember({ ...save, text: "changed" })).saved).toBeFalse()
+    expect((yield* companions.bootstrap(author.id)).text.split(text)).toHaveLength(2)
+    expect((yield* companions.bootstrap(other.id)).text).not.toContain(text)
+    expect((yield* companions.read({ id: author.id, path: "MEMORY.md" })).text).toBe("topic-alpha topic-beta archive-only")
+    expect(yield* companions.contextRevision(author.id)).toBe(revision)
+    expect(yield* sessions.messages({ sessionID: session.id })).toHaveLength(2)
+  }).pipe(Effect.provideService(Companion.directory, path.join(dir, "companions"))), { config }),
+)
 
 it.live("Code streams only visible text using the workspace or an explicitly chosen voice, leaving the busy source intact", () =>
   provideTmpdirServer(

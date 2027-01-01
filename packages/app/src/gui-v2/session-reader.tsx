@@ -6,6 +6,7 @@ import { errorDetail, responseStatus } from "./session-error"
 import { describeTurnError } from "./turn-failure"
 import { SideDock } from "./side-dock"
 import { SideChatEntry, SideSelection } from "./side-chat-entry"
+import { quoteGroup } from "./group-chat"
 import { SideChatPanel } from "./side-chat"
 import { createSideChat, type SideChat } from "./side-chat-store"
 import { appendSideChatQuote, sideChatContext, sideChatSelection } from "./side-chat-context"
@@ -450,9 +451,13 @@ export function SessionReader(props: SessionReaderProps) {
     })
   })
   const turns = createReaderTurns(() => feed.rows)
-  const outlineTail = createMemo<string | undefined>((previous) =>
-    feed.newer ? previous : (turns().at(-1)?.user.id ?? previous),
-  )
+  const outlineTail = createMemo<string | undefined>((previous) => {
+    if (feed.newer) return previous
+    const tail = turns().at(-1)
+    // The dock previews replies too. Refresh on completion, not on each streamed token.
+    if (props.compact && tail?.complete) return tail.assistants.at(-1)?.id
+    return tail?.user.id ?? previous
+  })
   const [outlineBranch, setOutlineBranch] = createSignal(0)
   const [railFits, setRailFits] = createSignal(false)
   const [dockFits, setDockFits] = createSignal<boolean>()
@@ -2961,7 +2966,7 @@ export function SessionReader(props: SessionReaderProps) {
   const showSessionTools = () => !!props.session && !!liveSessionID
   const sideEligible = createMemo(() => !!props.session && !props.session.parentID && !archived())
   const sideChat = createMemo(() => {
-    if (!liveSessionID || props.compact || !sideEligible()) return
+    if (!liveSessionID || props.compact || !sideEligible() || dock?.group()) return
     return untrack(() => createSideChat({
       client: props.client,
       serverKey: props.serverKey,
@@ -3031,7 +3036,8 @@ export function SessionReader(props: SessionReaderProps) {
     return target.toDaily()
   })
   const temporary = () => props.compact ? dock?.store() : sideChat()
-  const askTemporary = (text: string) => paired()?.show("temporary", text) ?? !!sideChat()?.open(text)
+  const groupLabel = () => dock?.group() && !props.session?.parentID ? quoteGroup : undefined
+  const askTemporary = (text: string) => (groupLabel() ? dock : paired())?.show("temporary", text) ?? !!sideChat()?.open(text)
 
   let moveTurn: ((current: string, step: number) => Promise<void>) | undefined
   const ownsSearch = () => {
@@ -3088,15 +3094,26 @@ export function SessionReader(props: SessionReaderProps) {
     }
     bindShortcut(previousMatchKey, () => stepMatch(-1))
     bindShortcut(nextMatchKey, () => stepMatch(1))
-    const stepTurn = (step: number) => {
-      if (!ownsSearch() || !viewport || !liveSessionID || !navigationReady() || completing() || !viewport.getClientRects().length) return false
-      const visible = turnAnchor ?? turns().findLast((turn) =>
-        (rowWindow.top(turn.user.id) ?? Infinity) <= viewport!.scrollTop + 10)?.user.id ?? turns()[0]?.user.id
-      if (visible) void moveTurn?.(visible, step)
-    }
-    bindShortcut(previousTurnKey, () => stepTurn(-1))
-    bindShortcut(nextTurnKey, () => stepTurn(1))
   }
+  function currentTurn() {
+    if (!viewport) return
+    if (turnAnchor) return turnAnchor
+    if (props.compact) {
+      if (stick && !feed.newer) return turns().at(-1)?.user.id
+      const id = visibleAnchor()?.id
+      const row = feed.rows.find((item) => item.info.id === id)?.info
+      if (row) return row.role === "assistant" ? row.parentID : row.id
+    }
+    return turns().findLast((turn) =>
+      (rowWindow.top(turn.user.id) ?? Infinity) <= viewport!.scrollTop + 10)?.user.id ?? turns()[0]?.user.id
+  }
+  function stepTurn(step: number) {
+    if (!ownsSearch() || !moveTurn || !navigationReady() || completing() || !viewport?.getClientRects().length) return false
+    const visible = currentTurn()
+    if (visible) void moveTurn(visible, step)
+  }
+  bindShortcut(previousTurnKey, () => stepTurn(-1))
+  bindShortcut(nextTurnKey, () => stepTurn(1))
 
   const reader = (
     <section
@@ -3107,6 +3124,7 @@ export function SessionReader(props: SessionReaderProps) {
     >
       <SideSelection
         store={temporary()}
+        groupLabel={groupLabel()}
         embedded={!!paired()}
         crossQuote={crossQuote()}
         ask={askTemporary}
@@ -3131,13 +3149,17 @@ export function SessionReader(props: SessionReaderProps) {
       </Show>
       <div class="session-reader-stage">
         <Show when={!props.compact && liveSessionID}>{sessionTabDock?.()}</Show>
-        <Show when={!props.compact && liveSessionID}>
+        <Show when={(!props.compact || searchHost()) && liveSessionID}>
           {(sessionID) => (
             <SessionTurnRail
               client={props.client}
               directory={props.directory}
               sessionID={sessionID()}
-              visible={navigationReady() && railFits() && !inspector?.isOpen?.() && !sideChatOpen()}
+              toggleHost={props.compact ? searchHost() : undefined}
+              currentTurn={currentTurn}
+              visible={navigationReady() && (props.compact
+                ? !dock || (dock.state.open && (dock.state.split || dock.state.active === "daily"))
+                : railFits() && !inspector?.isOpen?.() && !sideChatOpen())}
               revision={`${outlineBranch()}:${outlineTail() ?? ""}`}
               onJump={jumpToTurn}
               registerNavigation={(navigate) => { moveTurn = navigate }}
@@ -3265,7 +3287,8 @@ export function SessionReader(props: SessionReaderProps) {
                               compactUsage={props.compact || compactSteps().has(row.info.id)}
                               onQuote={canQuote() ? quoteToDraft : undefined}
                               crossQuote={crossQuote()}
-                              onSideQuote={temporary() ? askTemporary : undefined}
+                              onSideQuote={temporary() || groupLabel() ? askTemporary : undefined}
+                              sideQuoteLabel={groupLabel()}
                               timingNow={liveTimedMessage() === row.info.id ? timingNow : undefined}
                             />
                             <Show when={ending()}>

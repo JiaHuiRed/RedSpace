@@ -1,12 +1,12 @@
-// 261118 Red Only the bound main Chat may bring personal history into a live reply.
+// Only a bound companion can recall their own conversations. Group chat uses the same visible excerpts.
 // docs/notes/implemented/feature/2026-11-18-companion-continuity.md
 import { workspaceFocus } from "@redcode-ai/core/util/workspace-focus"
 import { Effect } from "effect"
 import path from "node:path"
 import { Companion } from "@/companion/companion"
-import { withoutReferences } from "@/companion/memory-markdown"
+import { GROUP_MEMORY_LABEL, withoutReferences } from "@/companion/memory-markdown"
 import { Permission } from "@/permission"
-import { and, desc, eq, exists, isNull, ne } from "@/storage/db"
+import { and, desc, eq, exists, gte, isNull, ne } from "@/storage/db"
 import * as Database from "@/storage/db"
 import type { MessageV2 } from "./message-v2"
 import type { Session } from "./session"
@@ -69,6 +69,76 @@ function relatedLine(query: string, text: string) {
   return best
 }
 
+const recentConversation = Effect.fnUntraced(function* (
+  sessions: Session.Interface,
+  profile: Companion.Info,
+  session?: Session.Info,
+) {
+  const previous = Database.use((db) =>
+    db
+      .select({ id: SessionTable.id })
+      .from(SessionTable)
+      .where(
+        and(
+          eq(SessionTable.companion_id, profile.id),
+          eq(SessionTable.mode, "chat"),
+          eq(SessionTable.directory, session?.directory ?? profile.directory),
+          session ? ne(SessionTable.id, session.id) : eq(SessionTable.soul, profile.soulID),
+          session ? undefined : gte(SessionTable.time_created, profile.createdAt),
+          isNull(SessionTable.parent_id),
+          isNull(SessionTable.time_archived),
+          isNull(SessionTable.revert),
+          exists(
+            db.select({ id: MessageTable.id }).from(MessageTable).where(eq(MessageTable.session_id, SessionTable.id)),
+          ),
+        ),
+      )
+      .orderBy(desc(SessionTable.time_updated), desc(SessionTable.id))
+      .limit(1)
+      .get(),
+  )
+  if (previous) {
+    const messages = yield* sessions.messages({ sessionID: previous.id, limit: 8, attachments: "reference" })
+    // 261118 Red 保存一句不等于整轮都覆盖：只 retain 偏好时整轮排除会把同一句里
+    // 没入档的经历一起丢掉。允许短引文与长期记忆重叠，也别让没保存的原话消失。
+    const recent = messages
+      .flatMap((m) => {
+        if (m.info.role === "assistant" && (m.info.summary || m.info.error || !m.info.time.completed)) return []
+        if (m.info.role === "user" && ["queued", "pending_steer"].includes(m.info.delivery ?? "")) return []
+        const line = spoken(m)
+        return line
+          ? [
+              {
+                date: path.posix.basename(Companion.diaryPath(profile.timezone, m.info.time.created), ".md"),
+                role: m.info.role,
+                text: Companion.bounded(line, session ? 380 : 768),
+              },
+            ]
+          : []
+      })
+      .slice(-4)
+    return { id: previous.id, lines: recent }
+  }
+})
+
+// No session ID, raw archive, tool result or unsent draft crosses into the group.
+// Personal material is rebuilt at the request tail, outside both conversations' pinned prefixes.
+export const groupContinuity = Effect.fn("Session.groupContinuity")(function* (
+  sessions: Session.Interface,
+  companions: Companion.Interface,
+  profile: Companion.Info,
+  topic: string,
+) {
+  const [recent, notes] = yield* Effect.all([
+    recentConversation(sessions, profile).pipe(Effect.timeout("350 millis"), Effect.orElseSucceed(() => undefined)),
+    companions.bootstrap(profile.id, "recall").pipe(Effect.timeout("350 millis"), Effect.orElseSucceed(() => undefined)),
+  ], { concurrency: "unbounded" })
+  const lines = recent?.lines.map(({ date, role, text }) => ({ date, speaker: role === "user" ? "human" : "self", text }))
+  const query = Companion.bounded(topic || lines?.at(-1)?.text || "", 512)
+  const memory = notes && query ? relatedLine(query, notes.text)?.text : undefined
+  return lines?.length || memory ? { direct: lines, memory } : undefined
+})
+
 export const companionContinuity = Effect.fn("Session.companionContinuity")(function* (input: {
   companions: Companion.Interface
   sessions: Session.Interface
@@ -99,55 +169,16 @@ export const companionContinuity = Effect.fn("Session.companionContinuity")(func
   const allows = (operation: string, target: string) => Permission.evaluate(operation, target, rules).action === "allow"
   const first = !input.history.slice(0, current).some((m) => m.info.role === "user" && spoken(m))
   if (first && input.historyTool && allows("session_query", `companion:${profile.id}`)) {
-    const previous = Database.use((db) =>
-      db
-        .select({ id: SessionTable.id })
-        .from(SessionTable)
-        .where(
-          and(
-            eq(SessionTable.companion_id, profile.id),
-            eq(SessionTable.mode, "chat"),
-            eq(SessionTable.directory, session.directory),
-            ne(SessionTable.id, session.id),
-            isNull(SessionTable.parent_id),
-            isNull(SessionTable.time_archived),
-            isNull(SessionTable.revert),
-            exists(
-              db.select({ id: MessageTable.id }).from(MessageTable).where(eq(MessageTable.session_id, SessionTable.id)),
-            ),
-          ),
-        )
-        .orderBy(desc(SessionTable.time_updated), desc(SessionTable.id))
-        .limit(1)
-        .get(),
-    )
-    if (previous) {
-      const messages = yield* input.sessions.messages({ sessionID: previous.id, limit: 8 })
-      // 261118 Red 保存一句不等于整轮都覆盖：只 retain 偏好时整轮排除会把同一句里
-      // 没入档的经历一起丢掉。允许短引文与长期记忆重叠，也别让没保存的原话消失。
-      const recent = messages
-        .flatMap((m) => {
-          if (m.info.role === "assistant" && (m.info.summary || m.info.error || !m.info.time.completed)) return []
-          if (m.info.role === "user" && ["queued", "pending_steer"].includes(m.info.delivery ?? "")) return []
-          const line = spoken(m)
-          return line
-            ? [
-                {
-                  date: path.posix.basename(Companion.diaryPath(profile.timezone, m.info.time.created), ".md"),
-                  role: m.info.role,
-                  text: Companion.bounded(line, 380),
-                },
-              ]
-            : []
-        })
-        .slice(-4)
-      if (recent.length) context.push(`Previous conversation (${previous.id}): ${JSON.stringify(recent)}`)
-    }
+    const previous = yield* recentConversation(input.sessions, profile, session)
+    if (previous?.lines.length) context.push(`Previous conversation (${previous.id}): ${JSON.stringify(previous.lines)}`)
   }
+  // A direct follow-up like “刚才群里怎么回事？” need not repeat the words in a group anecdote.
+  const group = /群里|群聊|我们仨|\b(?:group chat|us three)\b/i.test(text)
+  const query = group ? Companion.bounded(`${GROUP_MEMORY_LABEL} ${text}`, 512) : text
   if (
     input.diary &&
     allows("companion_memory", "*") &&
-    text.length >= 4 &&
+    (group || text.length >= 4) &&
     text.length <= 256 &&
     Buffer.byteLength(text) <= 512
   ) {
@@ -156,11 +187,13 @@ export const companionContinuity = Effect.fn("Session.companionContinuity")(func
         (file) => file.startsWith("memory/") && allows("read", path.join(profile.directory, file)),
       )
       if (paths.length) {
-        const found = yield* input.companions.search({ id: profile.id, query: text, paths, limit: 5 })
+        const found = yield* input.companions.search({ id: profile.id, query, paths, limit: 5, newestFirst: group })
         const matches = found.results
           .flatMap((hit) => {
             const line = relatedLine(text, hit.text)
-            return line ? [{ ...line, path: hit.path }] : []
+            if (line) return [{ ...line, path: hit.path }]
+            const latest = group && hit.text.split(/\r?\n/).findLast(value => value.startsWith("> " + GROUP_MEMORY_LABEL))
+            return latest ? [{ text: Companion.bounded(latest, 640), score: 0, path: hit.path }] : []
           })
           .sort((a, b) => b.score - a.score)
         if (matches.length) return `Related diary (${matches[0].path}): ${JSON.stringify(matches[0].text)}`

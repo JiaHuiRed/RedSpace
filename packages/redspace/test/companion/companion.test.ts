@@ -354,6 +354,8 @@ describe("companion profiles and memories", () => {
     expect(all.results.map((item) => item.startLine)).toEqual([4, 8])
     expect(all.results[0]?.text).toContain("alpha beta first")
     expect(all.results[1]?.text).toContain("alpha beta second")
+    const recent = yield* service.search({ id: "maple", query: "alpha beta", newestFirst: true })
+    expect(recent.results.map(item => item.startLine)).toEqual([12, 8])
     expect((yield* service.search({ id: "maple", query: "absent" })).results).toEqual([])
     expect((yield* service.search({ id: "maple", query: "third" })).results).toHaveLength(1)
   })
@@ -409,6 +411,10 @@ describe("companion profiles and memories", () => {
     expect(bootstrap.text).not.toContain("\uFFFD")
     expect(bootstrap.text).toContain("truncated")
     expect(bootstrap.sources).toContain("memory/2026-03-09.md")
+    const recall = yield* service.bootstrap("maple", "recall")
+    expect(recall.text).toContain("LATEST_EVENT")
+    expect(recall.text).not.toMatch(/truncated|Earlier diary entries omitted|\uFFFD/)
+    expect(Buffer.byteLength(recall.text)).toBeLessThanOrEqual(Companion.Limits.bootstrap)
   })
 
   profileTest("rejects undecodable diary entries without rewriting them or hiding the other memories", function* () {

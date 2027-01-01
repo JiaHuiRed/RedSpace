@@ -838,6 +838,44 @@ const scenarios: Scenario[] = [
       check(body.text === "generated text", "generate should collect visible text")
     }),
   http.protected
+    .post("/experimental/group-chat", "experimental.groupChat")
+    .withLlm()
+    .mutating()
+    .seeded((ctx) => Companion.Service.use((service) => Effect.gen(function* () {
+      const people = yield* service.list()
+      const speaker = people[0] ?? (yield* service.initialize()).profile
+      const peer = people[1] ?? (yield* service.create({ requestID: "http-exercise-trio" })).profile
+      yield* ctx.llmText("Happy New Year! [[keep: We met at midnight.]] [[peer]]")
+      return { speakerID: speaker.id, peerID: peer.id, profiles: { speaker: speaker.createdAt, peer: peer.createdAt } }
+    })).pipe(Effect.provide(Companion.defaultLayer), Effect.orDie))
+    .at((ctx) => ({
+      path: "/experimental/group-chat", headers: ctx.headers(),
+      body: { ...ctx.state, model: { providerID: "test", modelID: "test-model" }, history: [], pins: [], memories: [], direct: true, language: "en", occasion: "open" },
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(body.text === "Happy New Year!" && body.next === "peer", "expected one group bubble and a handoff")
+      object(body.memory)
+      check(body.memory.personal === true && body.memory.text === "We met at midnight.", "expected a separate recollection")
+    }),
+  http.protected
+    .post("/experimental/group-memory", "experimental.groupMemory")
+    .mutating()
+    .seeded(() => Companion.Service.use((service) => Effect.gen(function* () {
+      const people = yield* service.list()
+      const speaker = people[0] ?? (yield* service.initialize()).profile
+      const peer = people[1] ?? (yield* service.create({ requestID: "http-exercise-trio" })).profile
+      return { speakerID: speaker.id, peerID: peer.id, profiles: { speaker: speaker.createdAt, peer: peer.createdAt } }
+    })).pipe(Effect.provide(Companion.defaultLayer), Effect.orDie))
+    .at((ctx) => ({
+      path: "/experimental/group-memory", headers: ctx.headers(),
+      body: { ...ctx.state, messageID: "new-year", text: "We met at midnight." },
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(body.saved === true, "expected the speaker's group recollection to be saved")
+    }),
+  http.protected
     .get("/experimental/session", "experimental.session.list")
     .at((ctx) => ({ path: "/experimental/session?roots=false&archived=false", headers: ctx.headers() }))
     .json(200, array),
@@ -2703,6 +2741,7 @@ const scenarios: Scenario[] = [
 ]
 
 const llmScenarios = new Set([
+  "experimental.groupChat",
   "session.init",
   "session.sideChat",
   "session.prompt",

@@ -1817,6 +1817,20 @@ export type GeneratePayload = {
   }
 }
 
+export type GroupMemoryResult = {
+  saved: boolean
+}
+
+export type GroupChatReply = {
+  text: string
+  next: "peer" | "self" | "end"
+  memory?: {
+    text: string
+    personal: boolean
+  }
+  error?: "identity" | "invalid" | "failed"
+}
+
 export type McpResource = {
   name: string
   uri: string
@@ -6886,6 +6900,98 @@ export type ExperimentalResourceListResponses = {
 
 export type ExperimentalResourceListResponse =
   ExperimentalResourceListResponses[keyof ExperimentalResourceListResponses]
+
+export type ExperimentalGroupChatData = {
+  body: {
+    speakerID: string
+    peerID: string
+    profiles?: {
+      speaker: number
+      peer: number
+    }
+    direct?: boolean
+    memories?: Array<{
+      speaker: "human" | "self" | "peer"
+      text: string
+    }>
+    model: {
+      providerID: string
+      modelID: string
+      variant?: string
+    }
+    language: "zh" | "en"
+    occasion: "open" | "chat" | "answer"
+    history: Array<{
+      speaker: "human" | "self" | "peer"
+      text: string
+    }>
+    pins: Array<{
+      speaker: "human" | "self" | "peer"
+      text: string
+    }>
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/group-chat"
+}
+
+export type ExperimentalGroupChatErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+}
+
+export type ExperimentalGroupChatError = ExperimentalGroupChatErrors[keyof ExperimentalGroupChatErrors]
+
+export type ExperimentalGroupChatResponses = {
+  /**
+   * One completed group chat message or a pass
+   */
+  200: GroupChatReply
+}
+
+export type ExperimentalGroupChatResponse = ExperimentalGroupChatResponses[keyof ExperimentalGroupChatResponses]
+
+export type ExperimentalGroupMemoryData = {
+  body: {
+    speakerID: string
+    peerID: string
+    profiles: {
+      speaker: number
+      peer: number
+    }
+    messageID: string
+    text: string
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/group-memory"
+}
+
+export type ExperimentalGroupMemoryErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+}
+
+export type ExperimentalGroupMemoryError = ExperimentalGroupMemoryErrors[keyof ExperimentalGroupMemoryErrors]
+
+export type ExperimentalGroupMemoryResponses = {
+  /**
+   * Whether the speaker's personal diary contains the group memory
+   */
+  200: GroupMemoryResult
+}
+
+export type ExperimentalGroupMemoryResponse = ExperimentalGroupMemoryResponses[keyof ExperimentalGroupMemoryResponses]
 
 export type ExperimentalGenerateData = {
   body?: GeneratePayload

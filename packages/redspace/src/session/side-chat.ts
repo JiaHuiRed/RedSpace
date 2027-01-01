@@ -26,12 +26,13 @@ import { hashSoul, readSoulVersion, render } from "./soul"
 const MAX_ANSWER = 16_000
 const MAX_HISTORY = 24_000
 const Identifier = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
-const Identity = Identifier.check(Schema.isPattern(Soul.ID_PATTERN))
+export const Identity = Identifier.check(Schema.isPattern(Soul.ID_PATTERN))
+export const Model = Schema.Struct({ providerID: Identifier, modelID: Identifier, variant: Schema.optional(Identifier) })
 const Question = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(4_000))
 
 export const Input = Schema.Struct({
   mode: Schema.Literals(["code", "chat"]),
-  model: Schema.Struct({ providerID: Identifier, modelID: Identifier, variant: Schema.optional(Identifier) }),
+  model: Model,
   soul: Schema.optional(Identity),
   companionID: Schema.optional(Identity),
   context: Schema.optional(Schema.String.check(Schema.isMaxLength(12_000))),
@@ -158,7 +159,13 @@ export const make = Effect.gen(function* () {
 // A standalone request has no source session, voice, tools, or previous turns. Keep the
 // provider transport shared so OAuth, cancellation, redaction and limits stay identical.
 type Standalone = { model: Pick<Input["model"], "providerID" | "modelID">; prompt: string }
-type TextRequest = (Input & { kind: "side"; persona: string }) | (Standalone & { kind: "standalone" })
+type TextRequest = (Input & { kind: "side"; persona: string }) | (Standalone & { kind: "standalone" }) | {
+  kind: "group"
+  model: Input["model"]
+  affinity: string
+  persona: string
+  transcript: string
+}
 
 export const makeStandalone = Effect.gen(function* () {
   const send = yield* makeTextStream
@@ -171,7 +178,7 @@ export const makeStandalone = Effect.gen(function* () {
   })
 })
 
-const makeTextStream = Effect.gen(function* () {
+export const makeTextStream = Effect.gen(function* () {
   const providers = yield* Provider.Service
   const auth = yield* Auth.Service
   const config = yield* Config.Service
@@ -193,17 +200,20 @@ const makeTextStream = Effect.gen(function* () {
       const provider = catalog[model.providerID]
       const redact = modelContentRedactor(credentials, cfg, catalog)
       const standalone = input.kind === "standalone"
-      const system = standalone
+      const group = input.kind === "group"
+      const system = group ? redact(input.persona) : standalone
         ? "Answer this standalone text request using only its contents."
         : SYSTEM + redact(input.persona)
-      if (Buffer.byteLength(system) > Buffer.byteLength(SYSTEM) + Soul.MAX_SOUL_BYTES + 256 + 5)
+      if (Buffer.byteLength(system) > Soul.MAX_SOUL_BYTES + (group ? 4096 : Buffer.byteLength(SYSTEM) + 256 + 5))
         return failure("identity")
-      const turns: ModelMessage[] = standalone
-        ? [{ role: "user", content: redact(input.prompt) }]
+      const turns: ModelMessage[] = standalone || group
+        ? [{ role: "user", content: redact(group ? input.transcript : input.prompt) }]
         : messages(input, redact)
 
       // Never share a provider thread, tool hooks, arbitrary request overrides or a diagnostic bucket with the main loop.
-      const id = `${standalone ? "standalone" : "side-chat"}-v1-${crypto.randomUUID()}`
+      // Group routing is stable per speaker. Cancellation and diagnostics still belong to one request.
+      const requestID = `${group ? "group" : standalone ? "standalone" : "side-chat"}-v1-${crypto.randomUUID()}`
+      const id = group ? input.affinity : requestID
       const options = ProviderTransform.options({ model, sessionID: id, providerOptions: provider.options })
       const variant = standalone ? undefined : input.model.variant
       if (variant && variant !== "default") {
@@ -248,7 +258,7 @@ const makeTextStream = Effect.gen(function* () {
         (url) => typeof url === "string" && url.startsWith("https://opencode.ai/"),
       )
       const evidence = RequestEvidence.create(
-        { sessionID: id, modelKey: `${model.providerID}/${model.id}`, runtime: "ai-sdk", model },
+        { sessionID: requestID, modelKey: `${model.providerID}/${model.id}`, runtime: "ai-sdk", model },
         ConfigRequestEvidence.resolve(cfg.experimental?.requestEvidence),
       )
       const maxTokens = Math.min(8_192, ProviderTransform.maxOutputTokens(model, flags.outputTokenMax))
@@ -266,7 +276,7 @@ const makeTextStream = Effect.gen(function* () {
             ...(oauth ? { "session-id": id, "thread-id": id, originator: "redcode" } : {}),
             ...(zen ? { "x-opencode-session": id } : {}),
             ...(model.providerID.startsWith("redcode")
-              ? { "x-redcode-session": id, "x-redcode-request": id, "x-redcode-client": flags.client }
+              ? { "x-redcode-session": id, "x-redcode-request": requestID, "x-redcode-client": flags.client }
               : {}),
           },
           // Codex OAuth rejects max_output_tokens. The stream limit and deadline apply to every transport.

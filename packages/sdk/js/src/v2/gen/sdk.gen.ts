@@ -62,6 +62,10 @@ import type {
   ExperimentalConsoleSwitchOrgResponses,
   ExperimentalGenerateErrors,
   ExperimentalGenerateResponses,
+  ExperimentalGroupChatErrors,
+  ExperimentalGroupChatResponses,
+  ExperimentalGroupMemoryErrors,
+  ExperimentalGroupMemoryResponses,
   ExperimentalResourceListErrors,
   ExperimentalResourceListResponses,
   ExperimentalSessionListErrors,
@@ -1573,6 +1577,133 @@ export class Workspace extends HeyApiClient {
 }
 
 export class Experimental extends HeyApiClient {
+  /**
+   * Request one companion's group chat reply
+   *
+   * Generate one group message with optional personal recall. Never auto-retry.
+   */
+  public groupChat<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      speakerID?: string
+      peerID?: string
+      profiles?: {
+        speaker: number
+        peer: number
+      }
+      direct?: boolean
+      memories?: Array<{
+        speaker: "human" | "self" | "peer"
+        text: string
+      }>
+      model?: {
+        providerID: string
+        modelID: string
+        variant?: string
+      }
+      language?: "zh" | "en"
+      occasion?: "open" | "chat" | "answer"
+      history?: Array<{
+        speaker: "human" | "self" | "peer"
+        text: string
+      }>
+      pins?: Array<{
+        speaker: "human" | "self" | "peer"
+        text: string
+      }>
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "speakerID" },
+            { in: "body", key: "peerID" },
+            { in: "body", key: "profiles" },
+            { in: "body", key: "direct" },
+            { in: "body", key: "memories" },
+            { in: "body", key: "model" },
+            { in: "body", key: "language" },
+            { in: "body", key: "occasion" },
+            { in: "body", key: "history" },
+            { in: "body", key: "pins" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ExperimentalGroupChatResponses,
+      ExperimentalGroupChatErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/group-chat",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Save an accepted group memory in the speaker's diary
+   *
+   * Retrying the same message for the same profiles is idempotent.
+   */
+  public groupMemory<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      speakerID?: string
+      peerID?: string
+      profiles?: {
+        speaker: number
+        peer: number
+      }
+      messageID?: string
+      text?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "speakerID" },
+            { in: "body", key: "peerID" },
+            { in: "body", key: "profiles" },
+            { in: "body", key: "messageID" },
+            { in: "body", key: "text" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ExperimentalGroupMemoryResponses,
+      ExperimentalGroupMemoryErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/group-memory",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
   /**
    * Generate text with a model
    *

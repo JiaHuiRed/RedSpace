@@ -1,9 +1,11 @@
 import { workspaceFocus, type WorkspaceFocus } from "@redcode-ai/core/util/workspace-focus"
 import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
-import { createContext, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
+import { createContext, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { CompanionAvatar } from "./companion-actions"
+import { GroupChatPanel, groupTitle } from "./group-chat"
+import type { GroupChat } from "./group-chat-store"
 import type { WorkspaceEntry } from "./workspace-sessions"
 import { SIDE_TEXT_LIMIT, type BackgroundReply, type SideChat } from "./side-chat-store"
 import { sideChatT as t } from "./side-chat.strings"
@@ -24,6 +26,7 @@ export function createSideDock(
   recipient: () => WorkspaceEntry | undefined,
   preserve: (change: () => void) => void,
   selection: () => WorkspaceFocus | undefined,
+  group: () => GroupChat | undefined,
 ) {
   const [workspace, setWorkspace] = createSignal<Workspace>()
   const [daily, setDaily] = createSignal<Editor>()
@@ -35,7 +38,7 @@ export function createSideDock(
   const temporary = createMemo(() => workspace()?.temporary, undefined, {
     equals: (a, b) => a?.store === b?.store,
   })
-  const store = () => temporary()?.store
+  const store = () => group() ? undefined : temporary()?.store
   let pending: { text: string; file?: File; directory?: string }[] = []
   let timer: ReturnType<typeof setTimeout> | undefined
   onCleanup(() => clearTimeout(timer))
@@ -47,9 +50,19 @@ export function createSideDock(
   }
 
   let last: { store: SideChat; id: string; recipient?: string } | undefined
+  let lastGroup = false
+  let splitGroup = false
+  createEffect(on(group, () => {
+    lastGroup = false
+    splitGroup = false
+  }))
   // A narrow layout can hide a pane without changing the user's split preference.
   let preferred: { store: SideChat; id: string } | undefined
   function restoreSplit() {
+    if (group()) {
+      if (state.open && state.wide && splitGroup) set("split", true)
+      return
+    }
     const chat = store()
     if (!state.open || !state.wide || state.split || !chat || preferred?.store !== chat) return
     if (!chat.threads().some((thread) => thread.id === preferred?.id && !thread.archived)) {
@@ -60,6 +73,7 @@ export function createSideDock(
   }
 
   function resume() {
+    if (group() && lastGroup) return show("temporary")
     const chat = store()
     const thread = chat?.active()
     const restore = last && chat === last.store && last.recipient === recipient()?.id &&
@@ -68,6 +82,7 @@ export function createSideDock(
   }
 
   function close() {
+    lastGroup = state.active === "temporary" && !!group()
     const chat = store()
     const thread = chat?.active()
     last = state.active === "temporary" && chat && thread
@@ -82,7 +97,14 @@ export function createSideDock(
 
   function show(pane: Pane, text?: string) {
     const chat = store()
-    if (pane === "temporary") {
+    const room = group()
+    if (pane === "temporary" && room) {
+      if (text && !room.quote(text)) {
+        notice(zh ? "草稿放不下这段引用，请选短一些。" : "Select a shorter passage to fit the draft.")
+        return false
+      }
+      if (text) queueMicrotask(() => document.querySelector<HTMLTextAreaElement>('.group-chat textarea')?.focus())
+    } else if (pane === "temporary") {
       if (!chat) return false
       if (text && text.length > SIDE_TEXT_LIMIT) {
         notice(t("selectionTooLong"))
@@ -110,7 +132,11 @@ export function createSideDock(
       const chat = store()
       if (state.split) {
         preferred = undefined
+        splitGroup = false
         merge()
+      } else if (state.wide && group()) {
+        splitGroup = true
+        set("split", true)
       } else if (state.wide && chat && (chat.visible() || chat.open())) {
         const thread = chat.active()
         if (thread) preferred = { store: chat, id: thread.id }
@@ -121,7 +147,7 @@ export function createSideDock(
 
   // Archiving the last empty tab, Escape and changing workspace can all remove the temporary panel.
   createEffect(() => {
-    if (!store()?.visible()) set({ split: false, active: "daily" })
+    if (!group() && !store()?.visible()) set({ split: false, active: "daily" })
   })
 
   function insert(editor: Editor, text: string, file?: File) {
@@ -162,7 +188,7 @@ export function createSideDock(
   }
 
   return {
-    state, name, recipient, workspace, temporary, store, show, resume, close, toggleSplit, toDaily, toWorkspace, notice,
+    state, name, recipient, workspace, temporary, group, store, show, resume, close, toggleSplit, toDaily, toWorkspace, notice,
     focus() {
       const target = selection()
       if (!target) return
@@ -221,6 +247,7 @@ export function BackgroundSideChats(props: { replies: BackgroundReply[] }) {
 }
 
 export function SideInbox(props: { dock: ReturnType<typeof createSideDock> }) {
+  const group = props.dock.group
   const store = props.dock.store
   const unread = () => !!store()?.unread()
   const targets = createMemo(() => store()?.threads().filter((item) => !item.archived &&
@@ -233,7 +260,7 @@ export function SideInbox(props: { dock: ReturnType<typeof createSideDock> }) {
     store()?.select(id)
     props.dock.show("temporary")
   }
-  return <Show when={targets().length}>
+  return <Show when={group()} fallback={<Show when={targets().length}>
     <button type="button" data-action="dock-inbox" aria-label={label() + " " + targets().length}
       onClick={() => targets().length === 1 ? visit(targets()[0].id) : dialog.showModal()}>
       <SideBadge store={store()} />
@@ -246,6 +273,15 @@ export function SideInbox(props: { dock: ReturnType<typeof createSideDock> }) {
         {thread.title || (zh ? "临时讨论" : "Temporary chat")}
       </button>}</For>
     </dialog>
+  </Show>}>
+    {room => <Show when={!props.dock.state.open || (!props.dock.state.split && props.dock.state.active === "daily")}>
+      <Show when={room().state.running !== undefined || room().state.unread}>
+        <button type="button" data-action="group-inbox" aria-label={groupTitle}
+          data-v2-tooltip={groupTitle} onClick={() => props.dock.show("temporary")}>
+          <span class="side-dock-badge" data-unread={!!room().state.unread}>{room().state.unread || "…"}</span>
+        </button>
+      </Show>
+    </Show>}
   </Show>
 }
 
@@ -310,7 +346,7 @@ export function SideDockPanel(props: {
                 </button>
               )}</For>
             </div>
-            <button type="button" data-action="dock-temporary" aria-pressed={state.active === "temporary"}
+            <Show when={dock.group()} fallback={<button type="button" data-action="dock-temporary" aria-pressed={state.active === "temporary"}
               aria-controls="dock-temporary" aria-disabled={!dock.store()}
               data-v2-tooltip={!dock.store() ? (zh ? "在工作区会话中开启临时讨论" : "Open a workspace session first") : undefined}
               onClick={() => dock.store() && select("temporary")}>
@@ -319,9 +355,15 @@ export function SideDockPanel(props: {
                 fallback={<SideBadge store={dock.store()} />}>
                 <span class="side-dock-count">{tabs()}</span>
               </Show>
-            </button>
+            </button>}>
+              {room => <button type="button" data-action="dock-group" aria-label={groupTitle} data-v2-tooltip={groupTitle}
+                aria-pressed={state.split || state.active === "temporary"} aria-controls="dock-temporary" onClick={() => select("temporary")}>
+                <Icon name="prompt" /><span>{groupTitle}</span>
+                <Show when={room().state.unread}><span class="side-dock-badge" data-unread>{room().state.unread}</span></Show>
+              </button>}
+            </Show>
           </div>
-          <Show when={dock.store()}>
+          <Show when={dock.group() || dock.store()}>
             <button type="button" data-action="dock-split" aria-pressed={state.split} aria-disabled={!state.wide}
               aria-label={label()} data-v2-tooltip={title()} onClick={dock.toggleSplit}>
               <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
@@ -347,7 +389,13 @@ export function SideDockPanel(props: {
         </div>
         <div id="dock-temporary" class="side-dock-body" hidden={!state.split && state.active !== "temporary"}
           onFocusIn={() => dock.activate("temporary")} onPointerDown={() => dock.activate("temporary")}>
-          <Show when={dock.temporary()} keyed>{(panel) => <Show when={panel.store.visible()}>{panel.render()}</Show>}</Show>
+          <Show when={dock.group()} keyed fallback={
+            <Show when={dock.temporary()} keyed>{panel => <Show when={panel.store.visible()}>{panel.render()}</Show>}</Show>
+          }>
+            {room => <Show when={state.split || state.active === "temporary"}>
+              <GroupChatPanel room={room} client={props.client} notice={dock.notice} />
+            </Show>}
+          </Show>
         </div>
       </div>
     </aside>

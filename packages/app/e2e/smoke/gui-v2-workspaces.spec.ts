@@ -103,7 +103,7 @@ test("daily chat, workspace drafts and companion management share the same home"
   expect(errors).toEqual([])
 })
 
-test("side chat switches companions without losing drafts or temporary discussion", async ({ page }, info) => {
+test("side chat keeps separate private drafts and a single group room across switches", async ({ page }, info) => {
   const companions = [
     { id: "summer", name: "小满", directory: "C:/RedCode/companions/summer" },
     { id: "qiuqiu", name: "秋秋", directory: "C:/RedCode/companions/qiuqiu" },
@@ -129,10 +129,12 @@ test("side chat switches companions without losing drafts or temporary discussio
   await draft.fill("给秋秋")
   await expect(summer).toBeVisible()
   await expect(qiuqiu).toHaveAttribute("aria-pressed", "true")
+  await expect(side.locator('[data-action="dock-group"]')).toBeVisible()
+  await expect(side.locator('[data-action="dock-temporary"]')).toHaveCount(0)
   await side.locator('[data-action="dock-split"]').click()
-  const temporary = side.locator('[data-slot="side-chat-input"]')
-  await temporary.fill("讨论草稿")
-  for (const editor of [draft, temporary]) {
+  const group = side.locator('[data-slot="group-chat"] textarea')
+  await group.fill("群聊草稿")
+  for (const editor of [draft, group]) {
     await editor.focus()
     await page.keyboard.press("Control+Alt+m")
     await expect(page.locator("main textarea[data-slot=draft]")).toBeFocused()
@@ -140,11 +142,12 @@ test("side chat switches companions without losing drafts or temporary discussio
     await expect(editor).toBeFocused()
   }
   await page.keyboard.press("Control+Shift+k")
-  await expect(temporary).toBeFocused()
+  await expect(side.locator('.group-menu input')).toBeFocused()
+  await page.keyboard.press("Escape")
   await summer.click()
   await expect(draft).toHaveValue("")
   await draft.fill("给小满")
-  await expect(temporary).toHaveValue("讨论草稿")
+  await expect(group).toHaveValue("群聊草稿")
   await expect(side).toHaveAttribute("data-split", "true")
   await captureVisual(page, info, "split.png")
   await qiuqiu.click()
@@ -156,7 +159,7 @@ test("side chat switches companions without losing drafts or temporary discussio
   await captureVisual(page, info, "narrow.png")
   await page.setViewportSize({ width: 1640, height: 950 })
   await expect(side).toHaveAttribute("data-split", "true")
-  await expect(temporary).toHaveValue("讨论草稿")
+  await expect(group).toHaveValue("群聊草稿")
   await side.locator('[data-action="dock-close"]').click()
   await toggle.click()
   await expect(side).toHaveAttribute("data-split", "true")

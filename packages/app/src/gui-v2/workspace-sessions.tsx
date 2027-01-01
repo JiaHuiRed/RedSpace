@@ -33,7 +33,7 @@ const SessionReader = lazy(() => import("./session-reader").then(({ SessionReade
 export const preloadSessionReader = () => SessionReader.preload()
 const rowDate = new Intl.DateTimeFormat(guiV2Locale, { month: "short", day: "numeric" })
 
-export type WorkspaceEntry = { id: string; title: string; directory: string; detail: string; sandboxes?: string[] }
+export type WorkspaceEntry = { id: string; title: string; directory: string; detail: string; sandboxes?: string[]; companionCreatedAt?: number }
 export type AttachmentWriter = (directory: string, filename: string, data: Uint8Array) => Promise<string>
 type Location = { mode: ProductMode; ownerID?: string; sessionID?: string; homeCompanionID?: string }
 export type WorkspaceLink = { location: Location; explicit: boolean }
