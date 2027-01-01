@@ -25,9 +25,11 @@ export function attachmentUsage(db: Database) {
   `)
   // Older databases have no blob table. Prepare the lookup only on a real
   // reference and count bytes without loading or exporting the original.
+  const volume = db.query("SELECT 1 FROM pragma_table_info('attachment_blob') WHERE name='storage'").get()
   function shared(id: string, digest: string) {
     return db.query<{ size: number }, [string, string]>(`
-      SELECT length(data) AS size FROM part_attachment JOIN attachment_blob USING(digest)
+      SELECT ${volume ? "coalesce(CAST(storage AS INTEGER), length(data))" : "length(data)"} AS size
+      FROM part_attachment JOIN attachment_blob USING(digest)
       WHERE part_id = ? AND digest = ?
     `).get(id, digest)?.size
   }

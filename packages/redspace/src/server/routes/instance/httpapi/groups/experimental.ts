@@ -3,6 +3,7 @@ import { MCP } from "@/mcp"
 import { ProviderID, ModelID } from "@/provider/schema"
 import { Session } from "@/session/session"
 import { GroupChat } from "@/session/group-chat"
+import { GroupHistory } from "@/session/group-history"
 import { Worktree } from "@/worktree"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
 import { Schema } from "effect"
@@ -115,6 +116,7 @@ export const ExperimentalPaths = {
   generate: "/experimental/generate",
   groupChat: "/experimental/group-chat",
   groupMemory: "/experimental/group-memory",
+  groupHistory: "/experimental/group-history",
 } as const
 
 export const ExperimentalApi = HttpApi.make("experimental")
@@ -266,6 +268,16 @@ export const ExperimentalApi = HttpApi.make("experimental")
           identifier: "experimental.groupMemory",
           summary: "Save an accepted group memory in the speaker's diary",
           description: "Retrying the same message for the same profiles is idempotent.",
+        })),
+        HttpApiEndpoint.post("groupHistory", ExperimentalPaths.groupHistory, {
+          query: WorkspaceRoutingQuery,
+          payload: GroupHistory.Input,
+          success: described(GroupHistory.Reply, "Room history, settings revision or a requested image"),
+          error: HttpApiError.BadRequest,
+        }).annotateMerge(OpenApi.annotations({
+          identifier: "experimental.groupHistory",
+          summary: "Read or append persistent group chat history",
+          description: "Use the canonical profile pair to page messages, append idempotently, save settings or fetch a room image.",
         })),
         HttpApiEndpoint.post("generate", ExperimentalPaths.generate, {
           query: WorkspaceRoutingQuery,

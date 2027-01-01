@@ -123,7 +123,7 @@ function matchLegacyOpenApi(input: Record<string, unknown>) {
       if (operation.requestBody) {
         // The legacy OpenAPI surface never marked request bodies as required.
         // Keep that SDK surface stable while the HttpApi spec is tightened.
-        if (!sideChat && path !== "/experimental/group-chat" && path !== "/experimental/group-memory")
+        if (!sideChat && !["/experimental/group-chat", "/experimental/group-memory", "/experimental/group-history"].includes(path))
           delete operation.requestBody.required
         const body = operation.requestBody.content?.["application/json"]
         if (body?.schema) body.schema = stripOptionalNull(structuredClone(body.schema))

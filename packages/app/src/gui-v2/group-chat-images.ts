@@ -19,6 +19,44 @@ export async function groupImage(file: File) {
   return blob
 }
 
+// Each visible thumbnail owns its URL. Offscreen rows release their bytes and queued
+// requests; even a fast scroll through many pages decodes at most two originals at once.
+export function historyImages(load: (id: string, signal: AbortSignal) => Promise<string | Blob | undefined>) {
+  const waiting = new Set<() => void>()
+  let running = 0
+  function pump() {
+    while (running < 2 && waiting.size) {
+      const job = waiting.values().next().value!
+      waiting.delete(job)
+      running++
+      job()
+    }
+  }
+  return (id: string, signal: AbortSignal) => new Promise<Blob | undefined>((resolve) => {
+    const job = () => {
+      void load(id, signal).then(value => {
+        if (signal.aborted) return resolve(undefined)
+        if (typeof value !== "string") return resolve(value)
+        if (value.length > 4 * Math.ceil(GROUP_IMAGE_BYTES / 3) + 32) return resolve(undefined)
+        const prefix = /^data:(image\/(?:png|jpeg|webp));base64,/.exec(value)
+        if (!prefix) return resolve(undefined)
+        const bytes = Uint8Array.from(atob(value.slice(prefix[0].length)), c => c.charCodeAt(0))
+        const { mime, width, height } = inspectImageHeader(bytes)
+        if (bytes.length > GROUP_IMAGE_BYTES || mime !== prefix[1] || width * height > 32_000_000) return resolve(undefined)
+        resolve(new Blob([bytes], { type: mime }))
+      }).catch(() => resolve(undefined)).finally(() => {
+        running--
+        pump()
+      })
+    }
+    signal.addEventListener("abort", () => {
+      if (waiting.delete(job)) resolve(undefined)
+    }, { once: true })
+    waiting.add(job)
+    pump()
+  })
+}
+
 // Only opaque IDs go in the room's localStorage snapshot. Keep the originals as Blobs
 // so ordinary messages never re-encode old screenshots or consume the text draft quota.
 export function groupImageStorage(room: string) {

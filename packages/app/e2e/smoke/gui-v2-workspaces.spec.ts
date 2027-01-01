@@ -105,8 +105,8 @@ test("daily chat, workspace drafts and companion management share the same home"
 
 async function groupWorkspace(page: Page) {
   const companions = [
-    { id: "summer", name: "小满", directory: "C:/RedCode/companions/summer" },
-    { id: "qiuqiu", name: "秋秋", directory: "C:/RedCode/companions/qiuqiu" },
+    { id: "summer", name: "小满", directory: "C:/RedCode/companions/summer", createdAt: 101 },
+    { id: "qiuqiu", name: "秋秋", directory: "C:/RedCode/companions/qiuqiu", createdAt: 102 },
   ]
   await page.setViewportSize({ width: 1680, height: 900 })
   await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
@@ -185,6 +185,11 @@ test("side chat keeps separate private drafts and a single group room across swi
 
 test("group chat sends a screenshot without a caption and keeps the image after reload", async ({ page, context }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const history: string[] = []
+  await page.route((url) => url.pathname === "/experimental/group-history", route => {
+    history.push(route.request().method())
+    return route.fulfill({ status: 404 })
+  })
   await groupWorkspace(page)
   const requests: { images?: string[]; history: { speaker: string }[] }[] = []
   await page.route((url) => url.pathname === "/experimental/group-chat", (route) => {
@@ -244,6 +249,12 @@ test("group chat sends a screenshot without a caption and keeps the image after 
   await page.setViewportSize({ width: 390, height: 740 })
   await expect(bubble).toBeVisible()
   await captureVisual(chat, info, "group-images-narrow.png")
+  await input.fill("只发这句")
+  await input.press("Enter")
+  await expect.poll(() => requests.length).toBe(3)
+  expect(requests[2].images).toBeUndefined()
+  expect(JSON.stringify(requests[2])).not.toContain("data:image/")
+  expect(history).toEqual([])
 })
 
 test("side chat offers a choice before opening a conversation without a default companion", async ({ page }, info) => {

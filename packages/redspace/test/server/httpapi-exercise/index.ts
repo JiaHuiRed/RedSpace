@@ -876,6 +876,26 @@ const scenarios: Scenario[] = [
       check(body.saved === true, "expected the speaker's group recollection to be saved")
     }),
   http.protected
+    .post("/experimental/group-history", "experimental.groupHistory")
+    .mutating()
+    .seeded(() => Companion.Service.use((service) => Effect.gen(function* () {
+      const people = yield* service.list()
+      const first = people[0] ?? (yield* service.initialize()).profile
+      const second = people[1] ?? (yield* service.create({ requestID: "http-exercise-trio" })).profile
+      const [speaker, peer] = first.id < second.id ? [first, second] : [second, first]
+      return { directory: speaker.directory, speakerID: speaker.id, peerID: peer.id,
+        profiles: { speaker: speaker.createdAt, peer: peer.createdAt } }
+    })).pipe(Effect.provide(Companion.defaultLayer), Effect.orDie))
+    .at((ctx) => ({
+      path: `/experimental/group-history?directory=${encodeURIComponent(ctx.state.directory)}`,
+      headers: ctx.headers(),
+      body: { speakerID: ctx.state.speakerID, peerID: ctx.state.peerID, profiles: ctx.state.profiles, action: "page" },
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(!body.error && Array.isArray(body.lines) && typeof body.revision === "number", "expected group history")
+    }),
+  http.protected
     .get("/experimental/session", "experimental.session.list")
     .at((ctx) => ({ path: "/experimental/session?roots=false&archived=false", headers: ctx.headers() }))
     .json(200, array),

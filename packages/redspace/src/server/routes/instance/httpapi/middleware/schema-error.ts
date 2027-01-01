@@ -28,7 +28,9 @@ export class SchemaErrorMiddleware extends HttpApiMiddleware.Service<SchemaError
 export const schemaErrorLayer = HttpApiMiddleware.layerSchemaErrorTransform(SchemaErrorMiddleware, (error, context) => {
   // Rejected side chat inputs can contain private excerpts and earlier turns.
   const reason =
-    ["sideChat", "groupChat", "groupMemory"].includes(context.endpoint.name) ? "Invalid side chat request" : truncateReason(error.cause.message)
+    ["sideChat", "groupChat", "groupMemory", "groupHistory"].includes(context.endpoint.name)
+      ? "Invalid side chat request"
+      : truncateReason(error.cause.message)
   log.warn("schema rejection", { kind: error.kind, reason })
   if (context.endpoint.path.startsWith("/api/")) {
     return Effect.fail(

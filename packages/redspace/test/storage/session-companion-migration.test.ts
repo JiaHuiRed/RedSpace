@@ -20,7 +20,7 @@ test("upgrades existing sessions to Code without altering their Soul, permission
     "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES ('legacy-message', 'legacy-session', 1, 2, '{\"role\":\"user\"}')",
   )
   const previous = sqlite.query("SELECT id, soul, permission, title, time_created, time_updated FROM session").all()
-  const messages = sqlite.query("SELECT * FROM message").all()
+  const messages = sqlite.query("SELECT *, NULL AS storage FROM message").all()
   migrate(db, migrations.slice(index))
   expect(sqlite.query("SELECT id, soul, permission, title, time_created, time_updated FROM session").all()).toEqual(
     previous,

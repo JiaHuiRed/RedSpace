@@ -1817,6 +1817,23 @@ export type GeneratePayload = {
   }
 }
 
+export type GroupHistoryReply = {
+  lines: Array<GroupHistoryLine>
+  before?: number
+  settings?: string
+  revision: number
+  url?: string
+  error?: "identity" | "invalid" | "conflict" | "failed"
+}
+
+export type GroupHistoryLine = {
+  id: string
+  from: -1 | 0 | 1
+  time: number
+  text: string
+  images?: Array<string>
+}
+
 export type GroupMemoryResult = {
   saved: boolean
 }
@@ -2950,6 +2967,12 @@ export type GlobalStorage = {
   storedBytes: number
   references: number
   sourceBytes: number
+  historyBytes?: number
+  mediaBytes?: number
+  historyVolumes?: number
+  mediaVolumes?: number
+  mediaPayloadBytes?: number
+  historyEnabled?: boolean
 }
 
 export type GlobalRuntimeStats = {
@@ -6993,6 +7016,52 @@ export type ExperimentalGroupMemoryResponses = {
 }
 
 export type ExperimentalGroupMemoryResponse = ExperimentalGroupMemoryResponses[keyof ExperimentalGroupMemoryResponses]
+
+export type ExperimentalGroupHistoryData = {
+  body: {
+    speakerID: string
+    peerID: string
+    profiles: {
+      speaker: number
+      peer: number
+    }
+    action: "page" | "append" | "settings" | "image"
+    before?: number
+    lines?: Array<GroupHistoryLine>
+    photos?: Array<{
+      id: string
+      url: string
+    }>
+    settings?: string
+    imageID?: string
+    revision?: number
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/group-history"
+}
+
+export type ExperimentalGroupHistoryErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+}
+
+export type ExperimentalGroupHistoryError = ExperimentalGroupHistoryErrors[keyof ExperimentalGroupHistoryErrors]
+
+export type ExperimentalGroupHistoryResponses = {
+  /**
+   * Room history, settings revision or a requested image
+   */
+  200: GroupHistoryReply
+}
+
+export type ExperimentalGroupHistoryResponse =
+  ExperimentalGroupHistoryResponses[keyof ExperimentalGroupHistoryResponses]
 
 export type ExperimentalGenerateData = {
   body?: GeneratePayload

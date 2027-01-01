@@ -8,6 +8,7 @@ import { Provider } from "@/provider/provider"
 import { Session } from "@/session/session"
 import { SideChat } from "@/session/side-chat"
 import { GroupChat } from "@/session/group-chat"
+import { GroupHistory } from "@/session/group-history"
 import { ToolJsonSchema } from "@/tool/json-schema"
 import { ToolRegistry } from "@/tool/registry"
 import { Worktree } from "@/worktree"
@@ -172,6 +173,7 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
     // Home tips and office fiction share a text-only endpoint, never a conversation.
     const standalone = yield* SideChat.makeStandalone
     const groupChat = yield* GroupChat.make
+    const groupHistory = yield* GroupHistory.make
     const generate = Effect.fn("ExperimentalHttpApi.generate")(function* (ctx: {
       payload: typeof GeneratePayload.Type
       request: HttpServerRequest.HttpServerRequest
@@ -200,6 +202,7 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
       .handle("groupChat", ({ payload, request }) =>
         groupChat(payload, request.source instanceof Request ? request.source.signal : undefined))
       .handle("groupMemory", ({ payload }) => GroupChat.remember(payload))
+      .handle("groupHistory", ({ payload, query }) => groupHistory(payload, query.directory))
       .handle("generate", generate)
   }),
 )

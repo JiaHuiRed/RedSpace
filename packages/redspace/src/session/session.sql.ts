@@ -118,6 +118,8 @@ export const MessageTable = sqliteTable(
       .references(() => SessionTable.id, { onDelete: "cascade" }),
     ...Timestamps,
     data: text({ mode: "json" }).notNull().$type<InfoData>(),
+    // Only summary.diffs may be external. Branch pointers stay writable here.
+    storage: text(),
   },
   (table) => [
     index("message_session_time_created_id_idx").on(table.session_id, table.time_created, table.id),
@@ -149,6 +151,7 @@ export const PartTable = sqliteTable(
     session_id: text().$type<SessionID>().notNull(),
     ...Timestamps,
     data: text({ mode: "json" }).notNull().$type<PartData>(),
+    storage: text(),
   },
   (table) => [
     index("part_message_id_id_idx").on(table.message_id, table.id),
@@ -183,6 +186,11 @@ export const PartTable = sqliteTable(
     // 而 scope 化后没有任何查询消费者。
   ],
 )
+
+// Only use this for content, never selection predicates or index definitions.
+// Pagination and access control still apply to the small rows in the main DB.
+export const partContent = sql<string>`(CASE WHEN ${PartTable.storage} IS NULL
+  THEN ${PartTable.data} ELSE redspace_history(${PartTable.storage}) END)`
 
 export const TodoTable = sqliteTable(
   "todo",

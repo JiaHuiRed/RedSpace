@@ -14,15 +14,21 @@ function bytes(n: number) {
   const i = Math.min(units.length - 1, Math.floor(Math.log2(Math.max(n, 1)) / 10))
   return number.format(n / 1024 ** i) + " " + units[i]
 }
+const mainDisk = (stats: GlobalStorage) => stats.fileBytes + stats.walBytes
+const totalDisk = (stats: GlobalStorage) => mainDisk(stats) + (stats.historyBytes ?? 0) + (stats.mediaBytes ?? 0)
+// External originals live in media volumes, not in the main file's page allocation.
+const mainPayload = (stats: GlobalStorage) => Math.max(0, stats.storedBytes - (stats.mediaPayloadBytes ?? 0))
 
 function Allocation(props: { stats: GlobalStorage }) {
   const stats = () => props.stats
-  const segments = () =>
-    [
-      { id: "bodies", size: stats().storedBytes },
-      { id: "other", size: Math.max(0, stats().pageBytes - stats().freeBytes - stats().storedBytes) },
+  const segments = () => {
+    const bodies = mainPayload(stats())
+    return [
+      { id: "bodies", size: bodies },
+      { id: "other", size: Math.max(0, stats().pageBytes - stats().freeBytes - bodies) },
       { id: "free", size: stats().freeBytes },
     ] as const
+  }
   return (
     <div class="storage-overview">
       <div class="storage-summary">
@@ -32,8 +38,36 @@ function Allocation(props: { stats: GlobalStorage }) {
             {label("files", { db: bytes(stats().fileBytes), wal: bytes(stats().walBytes) })}
           </span>
         </div>
-        <strong>{bytes(stats().fileBytes + stats().walBytes)}</strong>
+        <strong>{bytes(totalDisk(stats()))}</strong>
       </div>
+      <Show when={stats().historyEnabled !== undefined}>
+        <div class="storage-breakdown" role="group" aria-label={label("breakdown")}>
+          <span>
+            {label("mainVolume")} <b>{bytes(mainDisk(stats()))}</b>
+          </span>
+          <span>
+            {label("historyVolume")} <b>{bytes(stats().historyBytes ?? 0)}</b>
+            {" · " + label("volumeCount", { count: number.format(stats().historyVolumes ?? 0) })}
+          </span>
+          <span>
+            {label("mediaVolume")} <b>{bytes(stats().mediaBytes ?? 0)}</b>
+            {" · " + label("volumeCount", { count: number.format(stats().mediaVolumes ?? 0) })}
+          </span>
+        </div>
+        <Show
+          when={stats().historyEnabled}
+          fallback={
+            <div class="storage-archive" data-enabled="false">
+              <span class="gui-v2-settings-row-hint">{label("archiveHint")}</span>
+              <code dir="ltr">redspace storage enable --backup "RedSpace-backup.db" --compact</code>
+            </div>
+          }
+        >
+          <div class="storage-archive" data-enabled="true">
+            <span class="gui-v2-settings-row-hint">{label("archiveOn")}</span>
+          </div>
+        </Show>
+      </Show>
       <div class="gui-v2-settings-row-hint">
         {label("allocation", { used: bytes(stats().pageBytes - stats().freeBytes), size: bytes(stats().pageBytes) })}
       </div>

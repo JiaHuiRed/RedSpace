@@ -136,9 +136,17 @@
   cursor: zoom-in;
 }
 .group-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.group-photos .group-photo { aspect-ratio: 1; }
-.group-photos .group-photo:only-child { aspect-ratio: auto; }
-.group-photos .group-photo:only-child img { height: auto; max-height: min(64cqi, 300px); object-fit: contain; }
+.group-thumbnail { display: grid; min-width: 0; aspect-ratio: 1; grid-template-rows: minmax(0, 1fr); }
+.group-thumbnail .group-photo { width: 100%; height: 100%; }
+.group-thumbnail:only-child img { object-fit: contain; }
+.group-thumbnail .group-missing { place-self: center; }
+.group-chat .group-earlier {
+  display: block;
+  flex: none;
+  margin-inline: auto;
+  font-size: var(--v2-type-secondary);
+  color: var(--dock-iris);
+}
 .group-missing { color: var(--v2-text-text-muted); font-size: var(--v2-type-meta); }
 [data-highlight] .group-bubble { box-shadow: 0 0 0 2px var(--dock-iris); }
 .group-actions { display: flex; flex-direction: column; align-self: center; }

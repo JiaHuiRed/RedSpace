@@ -40,6 +40,30 @@ function digest(data: Buffer) {
   return createHash("sha256").update(data).digest("hex")
 }
 
+function bytes(hash: string, inline: Uint8Array, storage: string | null) {
+  const data = storage ? Database.volumes().read("media", storage) : Buffer.from(inline.buffer, inline.byteOffset, inline.byteLength)
+  if (digest(data) !== hash) throw new Error("Attachment payload failed verification")
+  return data
+}
+
+export function readBlob(db: Database.TxOrDb, hash: string) {
+  const row = db.get<{ data: Uint8Array; storage: string | null }>(sql`
+    SELECT data, storage FROM attachment_blob WHERE digest = ${hash}`)
+  if (!row) throw new Error("Missing attachment payload")
+  return bytes(hash, row.data, row.storage)
+}
+
+export function putBlob(db: Database.TxOrDb, data: Buffer, hash = digest(data)) {
+  const inserted = db.insert(Blob).values({ digest: hash, data }).onConflictDoNothing().returning({ digest: Blob.digest }).get()
+  if (!inserted) {
+    const row = db.get<{ storage: string | null; same: number }>(sql`
+      SELECT storage, data = ${data} AS same FROM attachment_blob WHERE digest = ${hash}`)
+    if (!row || !(row.storage ? Database.volumes().read("media", row.storage).equals(data) : row.same))
+      throw new Error("Conflicting attachment payload")
+  }
+  return hash
+}
+
 function transform(part: Part, replace: (file: File, index: number) => File): Part {
   if (part.type === "file") return replace(part, 0)
   if (
@@ -91,14 +115,7 @@ export function link(db: Database.TxOrDb, id: string, pending: Pending) {
       SELECT 1 FROM part_attachment JOIN attachment_blob USING(digest)
       WHERE part_id = ${id} AND digest = ${digest}
     `)) throw new Error("Missing attachment payload for this part")
-    const inserted = db
-      .insert(Blob)
-      .values({ digest, data })
-      .onConflictDoNothing()
-      .returning({ digest: Blob.digest })
-      .get()
-    if (!inserted && !db.get(sql`SELECT 1 FROM attachment_blob WHERE digest = ${digest} AND data = ${data}`))
-      throw new Error("Conflicting attachment payload")
+    putBlob(db, data, digest)
     db.insert(Link)
       .values({ part_id: id, digest, copies })
       .onConflictDoUpdate({
@@ -125,9 +142,9 @@ export function restore(parts: Part[], attachments?: "reference"): Part[] {
   // A user upload may share its digest with a tool result on the same page.
   const originals = attachments ? stored.flatMap((part) => part.type === "file" ? [part.url.slice(marker.length)] : []) : []
   const statement = Database.Client().$client.prepare<
-    { digest: string; owners: string; data: Uint8Array | null }, [number, string, string]
+    { digest: string; owners: string; data: Uint8Array | null; storage: string | null }, [number, string, string]
   >(`
-    SELECT links.digest, links.owners,
+    SELECT links.digest, links.owners, b.storage,
       CASE WHEN ? OR links.digest IN (SELECT value FROM json_each(?)) THEN b.data END AS data
     FROM (
       SELECT digest, json_group_array(part_id) AS owners
@@ -146,8 +163,7 @@ export function restore(parts: Part[], attachments?: "reference"): Part[] {
         bodies.set(row.digest, { owners })
         continue
       }
-      const data = Buffer.from(row.data.buffer, row.data.byteOffset, row.data.byteLength)
-      if (digest(data) !== row.digest) throw new Error("Attachment payload failed verification")
+      const data = bytes(row.digest, row.data, row.storage)
       bodies.set(row.digest, { owners, body: data.toString("base64") })
     }
   } finally {

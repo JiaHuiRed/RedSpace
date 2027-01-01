@@ -71,6 +71,7 @@ test("storage separates disk usage from reusable pages and waits for confirmatio
   await expect(pane).toContainText("640 MiB")
   await expect(pane).toContainText("在用 9.38 GiB")
   await expect(pane).toContainText("10.09 GiB")
+  await expect(pane.locator(".storage-breakdown, .storage-archive")).toHaveCount(0)
   await expect(pane.getByRole("radio", { name: "仅去重" })).toBeChecked()
   expect(actions).toEqual([])
   await captureVisual(page, info, "storage-initial.png")
@@ -93,6 +94,63 @@ test("storage separates disk usage from reusable pages and waits for confirmatio
   await expect(pane).toContainText("1.5 GiB")
   await expect(apply).toHaveCount(0)
   expect(actions).toEqual(["scan", "continue", "apply", "continue"])
+})
+
+test("archive volumes add to total disk while the allocation bar stays on the main database", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const withArchive = {
+    ...stats,
+    mediaPayloadBytes: 1024 * MiB,
+    historyBytes: 512 * MiB,
+    mediaBytes: 1536 * MiB,
+    historyVolumes: 1,
+    mediaVolumes: 2,
+    historyEnabled: true,
+  }
+  await page.route((url) => url.pathname === "/global/storage", (route) => json(route, withArchive))
+  const pane = await openStorage(page)
+  const overview = pane.locator(".storage-overview")
+  await expect(overview.locator(".storage-summary strong")).toHaveText("12.09 GiB")
+  await expect(overview.locator(".storage-breakdown")).toContainText("主库 10.09 GiB")
+  await expect(overview.locator(".storage-breakdown")).toContainText("历史卷 512 MiB · 1 个卷")
+  await expect(overview.locator(".storage-breakdown")).toContainText("媒体卷 1.5 GiB · 2 个卷")
+  await expect(overview.locator(".storage-legend")).toContainText("主库附件原件 3 GiB")
+  await expect(overview.locator(".storage-archive")).toContainText("历史归档已开启")
+  await expect(overview.locator(".storage-archive code")).toHaveCount(0)
+  await captureVisual(page, info, "storage-archive.png")
+})
+
+test("archive activation stays a quiet CLI hint without an enable button", async ({ page }, info) => {
+  await page.setViewportSize({ width: 440, height: 820 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "en" })))
+  await mockRedCodeServer(page, { ...fixture, pageMessages })
+  const archiveOff = {
+    ...stats,
+    storedBytes: 3072 * MiB,
+    mediaPayloadBytes: 0,
+    historyBytes: 0,
+    mediaBytes: 0,
+    historyVolumes: 0,
+    mediaVolumes: 0,
+    historyEnabled: false,
+  }
+  await page.route((url) => url.pathname === "/global/storage", (route) => json(route, archiveOff))
+  const pane = await openStorage(page)
+  const overview = pane.locator(".storage-overview")
+  await expect(overview.locator(".storage-summary strong")).toHaveText("10.09 GiB")
+  await expect(overview.locator(".storage-breakdown")).toContainText("Main 10.09 GiB")
+  await expect(overview.locator(".storage-breakdown")).toContainText("History volumes 0 B · 0 volumes")
+  await expect(overview.locator(".storage-breakdown")).toContainText("Media volumes 0 B · 0 volumes")
+  await expect(overview.locator(".storage-legend")).toContainText("Shared files in main 3 GiB")
+  await expect(overview.locator(".storage-archive")).toContainText("close the app")
+  const command = overview.locator(".storage-archive code")
+  await expect(command).toHaveText('redspace storage enable --backup "RedSpace-backup.db" --compact')
+  expect(await command.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await expect(overview.locator(".storage-archive button")).toHaveCount(0)
+  expect(await pane.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await captureVisual(page, info, "storage-archive-off.png")
 })
 
 test("a finished scan expires without polling and closing settings releases a fresh preview", async ({ page }) => {

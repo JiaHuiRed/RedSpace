@@ -101,6 +101,12 @@ const GlobalStorage = Schema.Struct({
   storedBytes: NonNegativeInt,
   references: NonNegativeInt,
   sourceBytes: NonNegativeInt,
+  historyBytes: Schema.optional(NonNegativeInt),
+  mediaBytes: Schema.optional(NonNegativeInt),
+  historyVolumes: Schema.optional(NonNegativeInt),
+  mediaVolumes: Schema.optional(NonNegativeInt),
+  mediaPayloadBytes: Schema.optional(NonNegativeInt),
+  historyEnabled: Schema.optional(Schema.Boolean),
 }).annotate({ identifier: "GlobalStorage" })
 
 const attachmentMode = Schema.Literals(["duplicates", "compact"])

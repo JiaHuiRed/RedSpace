@@ -11,6 +11,7 @@ import {
   GoalTable,
   MessageTable,
   PartTable,
+  partContent,
   RecoveryTable as runs,
   RecoveryCallTable as calls,
   SessionTable,
@@ -105,7 +106,7 @@ function current(db: Db, row: Row) {
     const parts = db
       .select({
         type: sql<string>`json_extract(${PartTable.data}, '$.type')`,
-        text: sql<string | null>`json_extract(${PartTable.data}, '$.text')`,
+        text: sql<string | null>`json_extract(${partContent}, '$.text')`,
       })
       .from(PartTable)
       .where(and(eq(PartTable.message_id, leaf.id), sql`json_extract(${PartTable.data}, '$.type') IN ('tool', 'text')`))

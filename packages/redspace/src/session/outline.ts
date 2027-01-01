@@ -18,7 +18,7 @@
 import { Database } from "@/storage/db"
 import { and, asc, eq, inArray, sql } from "drizzle-orm"
 import { Schema } from "effect"
-import { MessageTable, PartTable, SessionTable } from "./session.sql"
+import { MessageTable, PartTable, SessionTable, partContent } from "./session.sql"
 import { attachedMessage } from "./message-v2"
 import type { MessageID, SessionID } from "./schema"
 
@@ -69,7 +69,7 @@ function suffix(db: Database.TxOrDb, sessionID: SessionID, from?: Cursor) {
   // SQLite's unary + keeps the redundant session check but prevents choosing the
   // session-wide part index for every correlated lookup.
   const text = sql<string | null>`(
-    SELECT substr(json_extract(${PartTable.data}, '$.text'), 1, ${SQL_CLIP})
+    SELECT substr(json_extract(${partContent}, '$.text'), 1, ${SQL_CLIP})
     FROM ${PartTable}
     WHERE ${PartTable.message_id} = ${MessageTable.id}
       AND +${PartTable.session_id} = ${sessionID}

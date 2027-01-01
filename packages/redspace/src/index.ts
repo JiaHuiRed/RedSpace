@@ -29,6 +29,7 @@ const { FormatError } = await import("./cli/error")
 const { ServeCommand } = await import("./cli/cmd/serve")
 const { Filesystem } = await import("@/util/filesystem")
 const { DebugCommand } = await import("./cli/cmd/debug")
+const { StorageCommand } = await import("./cli/cmd/storage")
 const { GithubCommand } = await import("./cli/cmd/github")
 const { AttachCommand } = await import("./cli/cmd/tui/attach")
 const { TuiThreadCommand } = await import("./cli/cmd/tui/thread")
@@ -126,6 +127,9 @@ const cli = yargs(args)
       run_id: processMetadata.runID,
     })
 
+    // Schema generation needs no DB, and backup must run before any migration.
+    // Even session_diff cleanup would open and migrate the live database.
+    if (opts._[0] === "storage" || opts._[0] === "generate") return
     const marker = path.join(Global.Path.data, "redcode.db")
     if (!(await Filesystem.exists(marker))) {
       const tty = process.stderr.isTTY
@@ -171,6 +175,7 @@ const cli = yargs(args)
   .command(AttachCommand)
   .command(GenerateCommand)
   .command(DebugCommand)
+  .command(StorageCommand)
   .command(ServeCommand)
   .command(WebCommand)
   .command(GithubCommand)

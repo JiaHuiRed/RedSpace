@@ -1,6 +1,7 @@
 import { bundledResources } from "@redcode-ai/core/profile"
 import { Context, Effect, Layer } from "effect"
 import { Database, type TxOrDb } from "./storage/db"
+import * as History from "./storage/history"
 import { DataMigrationTable } from "./data-migration.sql"
 import * as Log from "@redcode-ai/core/util/log"
 import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm"
@@ -425,6 +426,15 @@ export const layer = Layer.effect(
             .onConflictDoNothing()
             .run(),
         )
+      }
+
+      // Opt-in only, after startup backfills. The layer owns the maintenance
+      // loop; no transaction or pending volume write survives a yield.
+      if (!History.enabled(Database.Client())) return
+      while (true) {
+        for (const _ of History.sweep()) yield* Effect.sleep("30 millis")
+        yield* Effect.sleep("24 hours")
+        if (!History.enabled(Database.Client())) return
       }
     }).pipe(
       Effect.tapCause((cause) =>

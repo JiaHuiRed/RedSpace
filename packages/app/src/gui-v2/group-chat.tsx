@@ -55,6 +55,7 @@ export function GroupChatPanel(props: {
   let find!: HTMLButtonElement
   let trigger: HTMLButtonElement | undefined
   let frame = 0
+  let mounted = true
   const busy = () => state.running !== undefined
   const who = (seat: 0 | 1 | undefined) => seat === undefined ? "" : room.name(seat)
   const matches = createMemo<Array<GroupMessage & Pick<GroupMemory, "diary">>>(() => {
@@ -109,8 +110,26 @@ export function GroupChatPanel(props: {
     scrolled()
     return true
   }
-  function jump(line: GroupMessage) {
-    if (!reveal(line.id, 14)) return props.notice(zh ? "原消息已超出本机保留范围，群记忆仍在。" : "Only the saved bookmark remains.")
+  async function earlier() {
+    if (!await room.older() || !mounted) return false
+    const saved = room.position
+    if (saved) reveal(saved.id, saved.offset)
+    else latest()
+    return true
+  }
+  function loadMore() {
+    return <Show when={state.before !== undefined}>
+      <button class="group-earlier" type="button" disabled={state.paging} onClick={() => void earlier()}>
+        {state.paging ? (zh ? "正在加载…" : "Loading…") : state.pageFailed ? (zh ? "加载失败，重试" : "Retry loading")
+          : (zh ? "加载更早的消息" : "Load earlier messages")}
+      </button>
+    </Show>
+  }
+  async function jump(line: GroupMessage) {
+    while (!reveal(line.id, 14)) {
+      if (state.before === undefined) return props.notice(zh ? "未找到原消息，群记忆仍在。" : "Only the saved bookmark remains.")
+      if (!await earlier() || !view.menu) return
+    }
     close()
     set("target", line.id)
     trigger?.focus({ preventScroll: true })
@@ -157,9 +176,10 @@ export function GroupChatPanel(props: {
     input.focus()
     void room.attach(files)
   }
-  function picture(id: string) {
-    return <Show when={room.images[id]} keyed fallback={
-      <span class="group-missing">{state.reading ? "…" : zh ? "图片不可用" : "Image unavailable"}</span>
+  function picture(id: string, history = false) {
+    const [photo, update] = createStore({ blob: undefined as Blob | undefined, failed: false })
+    const content = <Show when={history ? photo.blob : room.images[id]} keyed fallback={
+      <span class="group-missing">{(history ? !photo.failed : state.reading) ? "…" : zh ? "图片不可用" : "Image unavailable"}</span>
     }>{blob => {
       const src = URL.createObjectURL(blob)
       onCleanup(() => URL.revokeObjectURL(src))
@@ -169,7 +189,36 @@ export function GroupChatPanel(props: {
         }} />
       </button>
     }}</Show>
+    if (!history) return content
+    let slot!: HTMLDivElement
+    onMount(() => {
+      let reading: AbortController | undefined
+      const observer = new IntersectionObserver(([entry]) => {
+        if (!mounted || !slot.isConnected) return
+        if (!entry.isIntersecting) {
+          reading?.abort()
+          reading = undefined
+          update({ blob: undefined, failed: false })
+          return
+        }
+        if (reading) return
+        reading = new AbortController()
+        const { signal } = reading
+        void room.picture(id, signal).then(blob => {
+          if (!signal.aborted) update({ blob, failed: !blob })
+        })
+      }, { root: list, rootMargin: "200px" })
+      observer.observe(slot)
+      onCleanup(() => {
+        observer.disconnect()
+        reading?.abort()
+      })
+    })
+    return <div class="group-thumbnail" ref={slot}>{content}</div>
   }
+  createEffect(on(() => state.loading, loading => {
+    if (!loading) set("settings", !room.ready() || !state.lines.length)
+  }, { defer: true }))
   createEffect(on(() => state.lines.at(-1)?.id, () => {
     if (!view.bottom) return
     cancelAnimationFrame(frame)
@@ -190,6 +239,7 @@ export function GroupChatPanel(props: {
     }
     document.addEventListener("pointerdown", outside, true)
     onCleanup(() => {
+      mounted = false
       room.viewing(false)
       resize.disconnect()
       cancelAnimationFrame(frame)
@@ -222,27 +272,32 @@ export function GroupChatPanel(props: {
           data-v2-tooltip={settings} onClick={() => set("settings", !view.settings)}><Icon name="sliders" size="small" /></button>
       </header>
       <div class="side-chat-choices group-models" hidden={!view.settings}>
-        <For each={seats}>{seat => <div>
+        <Show when={!state.loading}><For each={seats}>{seat => <div>
           <span>{room.name(seat)}</span>
           <SessionModelPicker client={props.client} directory={room.pair[seat].directory}
             recentCompanionID={room.pair[seat].id} restoreRecent initialModel={state.models[seat]}
             initialVariant={state.models[seat]?.variant}
             sideChat={{ get locked() { return busy() }, placeholder: side("choose"), search: side("search") }}
             onSelect={(model, variant) => model && room.model(seat, { ...model, variant })} />
-        </div>}</For>
+        </div>}</For></Show>
         <div class="group-options">
-          <button type="button" aria-pressed={state.direct} disabled={busy()} onClick={() => room.toggle("direct")}
+          <button type="button" aria-pressed={state.direct} disabled={busy() || state.loading} onClick={() => room.toggle("direct")}
             data-v2-tooltip={zh ? "发言时将自己的近期私聊和相关回忆带给所选模型" : "Use the speaker’s recent chats and related memories with their model"}>
             <Icon name={state.direct ? "check" : "plus"} size="small" />{zh ? "带上各自的私聊" : "Personal context"}
           </button>
-          <button type="button" aria-pressed={state.diary} disabled={busy()} onClick={() => room.toggle("diary")}
+          <button type="button" aria-pressed={state.diary} disabled={busy() || state.loading} onClick={() => room.toggle("diary")}
             data-v2-tooltip={zh ? "伙伴可以把自己喜欢的群记忆写进自己的日记" : "Let each speaker keep their favorite moments in their own diary"}>
             <Icon name={state.diary ? "check" : "plus"} size="small" />{zh ? "伙伴可写日记" : "Personal diaries"}
           </button>
         </div>
       </div>
       <div class="group-stage">
-        <div class="group-feed" ref={list} role="log" aria-label={groupTitle} onScroll={scrolled}>
+        <div class="group-feed" ref={list} role="log" aria-label={groupTitle} onScroll={() => {
+          scrolled()
+          if (!view.bottom && list.scrollTop <= 24 && state.before !== undefined && !state.paging && !state.pageFailed)
+            void earlier()
+        }}>
+          {loadMore()}
           <Show when={!state.lines.length}>
             <div class="group-empty">
               <div class="group-portraits">{avatar(0)}{avatar(1)}</div>
@@ -271,7 +326,7 @@ export function GroupChatPanel(props: {
                   <Show when={person !== -1 && !grouped()}><span>{room.name(person)}</span></Show>
                   <div class="group-bubble">
                     <Show when={line.images?.length}>
-                      <div class="group-photos"><For each={line.images}>{picture}</For></div>
+                      <div class="group-photos"><For each={line.images}>{id => picture(id, true)}</For></div>
                     </Show>
                     <Show when={line.text}><span>{line.text}</span></Show>
                   </div>
@@ -344,6 +399,7 @@ export function GroupChatPanel(props: {
                     </Show>
                   </div>}
                 </For>
+                <Show when={view.menu === "history"}>{loadMore()}</Show>
               </div>
             }>
               <For each={seats}>{seat =>
@@ -354,7 +410,14 @@ export function GroupChatPanel(props: {
         </Show>
       </div>
       <div class="group-status" role="status">
-        <Show when={!room.ready() && !view.settings}>
+        <Show when={state.loading}>{zh ? "正在读取群聊…" : "Loading group history…"}</Show>
+        <Show when={state.syncFailed || state.conflict}>
+          <button type="button" onClick={() => void room.retrySync()}>
+            {state.conflict ? (zh ? "群设置有冲突 · 用本窗口设置覆盖" : "Settings conflict · Replace with this window’s settings")
+              : (zh ? "群聊未同步 · 重试" : "Group history not synced · Retry")}
+          </button>
+        </Show>
+        <Show when={!state.loading && !room.ready() && !view.settings}>
           <button type="button" onClick={() => set("settings", true)}>{zh ? "给两位伙伴选模型" : "Choose both models"}</button>
         </Show>
         <Show when={busy()}>{who(state.running)}{zh ? "正在输入…" : " is typing…"}</Show>

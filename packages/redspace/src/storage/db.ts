@@ -13,6 +13,7 @@ import { readFileSync, readdirSync, existsSync } from "fs"
 import { Flag } from "@redcode-ai/core/flag/flag"
 import { EffectBridge } from "@/effect/bridge"
 import { init } from "#db"
+import { Volumes } from "./volumes"
 import { Effect, Schema } from "effect"
 
 declare const REDCODE_MIGRATIONS: { sql: string; timestamp: number; name: string }[] | undefined
@@ -87,6 +88,12 @@ function migrations(dir: string): Journal {
 
 let client: Client | undefined
 let loaded = false
+let files: Volumes | undefined
+
+export function volumes() {
+  if (!files) throw new Error("Database is not open")
+  return files
+}
 
 export const Client = Object.assign(
   (flags?: DatabaseFlags): Client => {
@@ -122,12 +129,24 @@ export const Client = Object.assign(
       }
     }
 
+    const storage = new Volumes(dbPath)
+    // The pinned Bun runtime supports scalar functions (ahead of @types/bun).
+    // Never re-enter the primary connection: the bytes live in independent files.
+    const sqlite = db.$client
+    if (!("function" in sqlite) || typeof sqlite.function !== "function") {
+      sqlite.close()
+      throw new Error("Database history requires SQLite scalar functions")
+    }
+    sqlite.function("redspace_history", { directOnly: true }, (ref: string) => storage.read("history", ref).toString("utf8"))
+    files = storage
     client = db
     loaded = true
     return db
   },
   {
     reset: () => {
+      files?.close()
+      files = undefined
       loaded = false
       client = undefined
     },

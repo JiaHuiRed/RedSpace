@@ -64,6 +64,8 @@ import type {
   ExperimentalGenerateResponses,
   ExperimentalGroupChatErrors,
   ExperimentalGroupChatResponses,
+  ExperimentalGroupHistoryErrors,
+  ExperimentalGroupHistoryResponses,
   ExperimentalGroupMemoryErrors,
   ExperimentalGroupMemoryResponses,
   ExperimentalResourceListErrors,
@@ -132,6 +134,7 @@ import type {
   GlobalStorageResponses,
   GlobalUpgradeErrors,
   GlobalUpgradeResponses,
+  GroupHistoryLine,
   InstanceDisposeErrors,
   InstanceDisposeResponses,
   LspNavigateErrors,
@@ -1696,6 +1699,71 @@ export class Experimental extends HeyApiClient {
       ThrowOnError
     >({
       url: "/experimental/group-memory",
+      ...options,
+      ...params,
+      headers: {
+        "Content-Type": "application/json",
+        ...options?.headers,
+        ...params.headers,
+      },
+    })
+  }
+
+  /**
+   * Read or append persistent group chat history
+   *
+   * Use the canonical profile pair to page messages, append idempotently, save settings or fetch a room image.
+   */
+  public groupHistory<ThrowOnError extends boolean = false>(
+    parameters?: {
+      directory?: string
+      workspace?: string
+      speakerID?: string
+      peerID?: string
+      profiles?: {
+        speaker: number
+        peer: number
+      }
+      action?: "page" | "append" | "settings" | "image"
+      before?: number
+      lines?: Array<GroupHistoryLine>
+      photos?: Array<{
+        id: string
+        url: string
+      }>
+      settings?: string
+      imageID?: string
+      revision?: number
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "body", key: "speakerID" },
+            { in: "body", key: "peerID" },
+            { in: "body", key: "profiles" },
+            { in: "body", key: "action" },
+            { in: "body", key: "before" },
+            { in: "body", key: "lines" },
+            { in: "body", key: "photos" },
+            { in: "body", key: "settings" },
+            { in: "body", key: "imageID" },
+            { in: "body", key: "revision" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).post<
+      ExperimentalGroupHistoryResponses,
+      ExperimentalGroupHistoryErrors,
+      ThrowOnError
+    >({
+      url: "/experimental/group-history",
       ...options,
       ...params,
       headers: {

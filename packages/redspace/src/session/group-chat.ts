@@ -15,15 +15,16 @@ const line = (limit: number) => Schema.Struct({
   speaker: Speaker,
   text: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(limit)),
 })
-const Pair = {
+export const Pair = {
   speakerID: SideChat.Identity,
   peerID: SideChat.Identity,
 }
-const Profiles = Schema.Struct({ speaker: Schema.Finite, peer: Schema.Finite })
+export const Profiles = Schema.Struct({ speaker: Schema.Finite, peer: Schema.Finite })
 const Note = Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(240), Schema.isPattern(/^[^\r\n]+$/))
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 const MAX_IMAGE_URL = "data:image/jpeg;base64,".length + 4 * Math.ceil(MAX_IMAGE_BYTES / 3)
-const Images = Schema.Array(Schema.String.check(Schema.isMaxLength(MAX_IMAGE_URL))).check(Schema.isMaxLength(4))
+export const ImageURL = Schema.String.check(Schema.isMaxLength(MAX_IMAGE_URL))
+const Images = Schema.Array(ImageURL).check(Schema.isMaxLength(4))
 
 export const Input = Schema.Struct({
   ...Pair,
@@ -60,8 +61,9 @@ const instructions = [
   "Text or [[pass]]. Optional suffixes: [[peer]] peer next, [[again]] you next, [[end]] stop, [[memory: note]] group memory, [[keep: note]] group + your diary. Note max 240 chars.",
 ].join("\n")
 
-function validImages(images: readonly string[]) {
+export function decodeImages(images: readonly string[]) {
   if (!Schema.is(Images)(images)) return false
+  const decoded: { bytes: Buffer; mime: string }[] = []
   let remaining = MAX_IMAGE_BYTES
   for (const image of images) {
     const header = /^data:(image\/(?:png|jpeg|webp));base64,/.exec(image)
@@ -76,8 +78,9 @@ function validImages(images: readonly string[]) {
     if (!mime || mime !== header[1]) return false
     const size = imageDimensions(bytes, mime)
     if (!size || !size.width || !size.height || size.width * size.height > MAX_SOURCE_PIXELS) return false
+    decoded.push({ bytes, mime })
   }
-  return true
+  return decoded
 }
 
 function parse(text: string, automatic: boolean): Reply {
@@ -105,13 +108,13 @@ function parse(text: string, automatic: boolean): Reply {
   return { text: body, next, ...(memory && { memory }) }
 }
 
-const members = Effect.fnUntraced(function* (
+export const members = Effect.fnUntraced(function* (
   companions: Companion.Interface,
   input: Pick<Input, "speakerID" | "peerID" | "profiles">,
 ) {
   if (input.speakerID === input.peerID) return
   const [speaker, peer] = yield* Effect.all([companions.get(input.speakerID), companions.get(input.peerID)])
-  if (!speaker || !peer) return
+  if (speaker?.id !== input.speakerID || peer?.id !== input.peerID) return
   if (input.profiles && (speaker.createdAt !== input.profiles.speaker || peer.createdAt !== input.profiles.peer)) return
   return { speaker, peer }
 })
@@ -147,7 +150,7 @@ export const make = Effect.gen(function* () {
         return { text: "", next: "end", error: "invalid" } as const
       const images = input.images ?? []
       const split = input.history.findLastIndex((line) => line.speaker === "human") + 1
-      if (images.length && (!split || !validImages(images)))
+      if (images.length && (!split || !decodeImages(images)))
         return { text: "", next: "end", error: "invalid" } as const
       const pair = yield* members(companions, input)
       if (!pair) return { text: "", next: "end", error: "identity" } as const

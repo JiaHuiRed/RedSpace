@@ -40,7 +40,7 @@ function normalize(text: string): string {
 
 // The version-stamped root help is checked by the smoke test. Cover the
 // retained service and TUI commands here without snapshotting the banner.
-const TOP_LEVEL = ["acp", "attach", "serve", "web", "github"] as const
+const TOP_LEVEL = ["acp", "attach", "serve", "web", "github", "storage"] as const
 const SUBCOMMANDS = [["github", "run"]] as const
 
 // Fixed wrap width so a developer's terminal doesn't affect snapshots.

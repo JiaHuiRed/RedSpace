@@ -50,7 +50,7 @@ export function latestEdits(sessionID: SessionID) {
           AND (boundary.id IS NULL OR (m.time_created, m.id) < (boundary.time_created, boundary.id))
       )
       SELECT json_extract(m.data, '$.path.root') AS root, json_extract(p.data, '$.tool') AS tool,
-             json_remove(json_extract(p.data, '$.state.metadata'), '$.diagnostics',
+             json_remove(json_extract(CASE WHEN p.storage IS NULL THEN p.data ELSE redspace_history(p.storage) END, '$.state.metadata'), '$.diagnostics',
                CASE WHEN json_extract(p.data, '$.tool') = 'apply_patch' THEN '$.diff' ELSE '$.files' END) AS metadata
       FROM edits e JOIN ${PartTable} p ON p.id = e.id JOIN ${MessageTable} m ON m.id = e.assistant
       WHERE e.turn = (SELECT turn FROM edits ORDER BY created DESC, assistant DESC, id DESC LIMIT 1)

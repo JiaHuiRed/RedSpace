@@ -113,3 +113,23 @@ Options:
       --event       GitHub mock event to run the agent for                                  [string]
       --token       GitHub personal access token (github_pat_********)                      [string]"
 `;
+
+exports[`redcode CLI help-text snapshots every documented command emits stable help text: redcode storage --help 1`] = `
+"redcode storage <action>
+
+Back up, verify or partition the local database with the desktop closed
+
+Positionals:
+  action             [required] [choices: "backup", "restore", "verify", "enable", "run", "disable"]
+
+Options:
+  -h, --help         show help                                                             [boolean]
+  -v, --version      show version number                                                   [boolean]
+      --print-logs   print logs to stderr                                                  [boolean]
+      --log-level    log level                  [string] [choices: "DEBUG", "INFO", "WARN", "ERROR"]
+      --pure         run without external plugins                                          [boolean]
+      --backup       New portable backup path for backup/enable, source for restore/verify  [string]
+      --destination  Restore to a new database file, never overwrite                        [string]
+      --compact      Rebuild the main file after enabling and verifying (needs extra disk space)
+                                                                                           [boolean]"
+`;

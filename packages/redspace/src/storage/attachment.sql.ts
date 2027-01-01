@@ -6,6 +6,7 @@ import { PartTable } from "../session/session.sql"
 export const AttachmentBlobTable = sqliteTable("attachment_blob", {
   digest: text().primaryKey(),
   data: blob({ mode: "buffer" }).notNull(),
+  storage: text(),
 })
 
 export const PartAttachmentTable = sqliteTable(

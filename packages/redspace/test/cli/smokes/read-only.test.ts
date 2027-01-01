@@ -1,5 +1,8 @@
 import { describe, expect } from "bun:test"
+import { Database } from "bun:sqlite"
 import { Effect } from "effect"
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import { cliIt } from "../../lib/cli-process"
 
 describe("RedSpace terminal entrypoints", () => {
@@ -11,7 +14,7 @@ describe("RedSpace terminal entrypoints", () => {
         redcode.expectExit(result, 0, "--help")
         expect(result.stderr).toContain("redcode [project]")
         expect(result.stderr).toContain("--partner")
-        for (const name of ["attach", "acp", "serve", "web", "github"]) {
+        for (const name of ["attach", "acp", "serve", "web", "github", "storage"]) {
           expect(result.stderr).toContain("redcode " + name)
         }
         expect(result.stderr).not.toMatch(
@@ -19,6 +22,28 @@ describe("RedSpace terminal entrypoints", () => {
         )
       }),
     60_000,
+  )
+
+  cliIt.live(
+    "OpenAPI generation leaves the profile alone and storage backs up before migration",
+    ({ redcode, home }) =>
+      Effect.gen(function* () {
+        const file = join(home, "legacy.db")
+        const env = { REDCODE_DB: file }
+        redcode.expectExit(yield* redcode.spawn(["generate"], { env }), 0, "generate")
+        expect(existsSync(file)).toBeFalse()
+        const original = new Database(file, { create: true })
+        original.exec("CREATE TABLE original(id TEXT PRIMARY KEY)")
+        original.close()
+        const snapshot = join(home, "backup.db")
+        const result = yield* redcode.spawn(["storage", "backup", "--backup", snapshot], { env })
+        redcode.expectExit(result, 0, "storage backup")
+        for (const path of [file, snapshot]) {
+          using db = new Database(path, { readonly: true })
+          expect(db.query("SELECT name FROM sqlite_schema WHERE type='table'").all()).toEqual([{ name: "original" }])
+        }
+      }),
+    90_000,
   )
 
   cliIt.live(

@@ -1,7 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
-import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createOpencodeClient, type OpencodeClient } from "@redcode-ai/sdk/v2/client"
 import { createRoot } from "solid-js"
-import { createGroupChat } from "./group-chat-store"
+import { render } from "solid-js/web"
+import { GroupChatPanel } from "./group-chat"
+import { createGroupChat, type GroupMessage } from "./group-chat-store"
+import * as groupImages from "./group-chat-images"
+import { identityChanged } from "./account-change"
 import type { WorkspaceEntry } from "./workspace-sessions"
 
 const people: WorkspaceEntry[] = ["秋秋", "大肥鱼"].map((title, i) => ({
@@ -182,4 +186,277 @@ test("an exchange is bounded, changes perspective and resumes only for the same 
   const changed = setup(reply, [people[0], { ...people[1], companionCreatedAt: 123 }])
   expect(changed.room.state.lines).toBeEmpty()
   expect(changed.room.state.pins).toBeEmpty()
+})
+
+const historyKey = 'RedSpace.gui-v2.group.v1:["desktop:local",["0","/0",1],["1","/1",2]]'
+const models = ["A", "B"].map(modelID => ({ providerID: "test", modelID }))
+type History = NonNullable<Parameters<OpencodeClient["experimental"]["groupHistory"]>[0]>
+
+function historyRoom(history: (input: History) => unknown, server = "desktop:local", roster = people) {
+  const chats: Request[] = []
+  const client = {
+    config: { providers: async () => ({ data: { providers: [] } }) },
+    companion: { get: async () => ({ data: {} }) },
+    provider: { quota: async () => ({ data: [] }) },
+    experimental: {
+      groupHistory: async (input: History) => ({ data: await history(input) }),
+      groupChat: async (input: Request) => {
+        chats.push(input)
+        return { data: { next: "end", text: "" } }
+      },
+    },
+  } as unknown as OpencodeClient
+  return createRoot(dispose => {
+    cleanups.push(dispose)
+    return { room: createGroupChat(client, server, roster), dispose, chats, client }
+  })
+}
+
+function historyLines(count: number): GroupMessage[] {
+  return Array.from({ length: count }, (_, index) => ({ id: `line-${index}`, text: `消息 ${index}`, time: index, from: -1 }))
+}
+
+test("the generated SDK sends history to the speaker directory with the sorted profile pair", async () => {
+  const calls: { url: URL; method: string; body: History }[] = []
+  const client = createOpencodeClient({
+    baseUrl: "http://group-chat.test",
+    fetch: Object.assign(async (input: RequestInfo | URL) => {
+      const request = new Request(input)
+      const body = await request.json() as History
+      calls.push({ url: new URL(request.url), method: request.method, body })
+      return Response.json({ lines: [], revision: body.action === "settings" ? 1 : 0 })
+    }, { preconnect() {} }),
+  })
+  localStorage.setItem(historyKey, JSON.stringify({ models, lines: historyLines(1) }))
+  const room = createRoot(dispose => {
+    cleanups.push(dispose)
+    return createGroupChat(client, "desktop:local", people.slice().reverse())
+  })
+  await room.initialized
+  expect(room.state.syncFailed).toBeFalse()
+  expect(calls.map(c => c.body.action)).toEqual(["page", "append", "settings"])
+  for (const { url, method, body } of calls) {
+    expect(method).toBe("POST")
+    expect(url.pathname).toBe("/experimental/group-history")
+    expect(url.searchParams.get("directory")).toBe("/0")
+    expect(body).toMatchObject({ speakerID: "0", peerID: "1", profiles: { speaker: 1, peer: 2 } })
+  }
+  expect(calls[1].body.lines).toEqual(historyLines(1))
+  expect(calls[2].body.revision).toBe(0)
+})
+
+test("desktop migration checkpoints batches and legacy photos, leaves the original intact and never uploads drafts", async () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
+  const photo = crypto.randomUUID()
+  const blob = new Blob([Buffer.from(png, "base64")], { type: "image/png" })
+  const reads: string[] = []
+  using storage = spyOn(groupImages, "groupImageStorage").mockImplementation(room => ({
+    async read(ids) {
+      reads.push(...ids)
+      return ids.map(id => [id, room === historyKey && id === photo ? blob : undefined] as [string, Blob | undefined])
+    },
+    async write() { throw new Error("Unexpected write") },
+    close() {},
+  }))
+  const lines = historyLines(515)
+  lines[64].images = [photo]
+  const legacy = JSON.stringify({ lines, models, pins: [lines[1]], direct: false, draftImages: [] })
+  localStorage.setItem(historyKey, legacy)
+  localStorage.setItem(historyKey + ":draft", "never send this")
+  const calls: History[] = []
+  const database: GroupMessage[] = []
+  let settings: string | undefined
+  let fail = true
+  function history(input: History) {
+    calls.push(input)
+    if (input.action === "page") {
+      const end = input.before ?? database.length
+      return { lines: database.slice(Math.max(end - 64, 0), end), before: end > 64 ? end - 64 : undefined, settings, revision: settings ? 1 : 0 }
+    }
+    if (input.action === "append") {
+      if (database.length === 65 && fail) throw new Error("interrupted")
+      database.push(...input.lines!)
+    }
+    if (input.action === "settings") settings = input.settings
+    return { lines: [], revision: settings ? 1 : 0 }
+  }
+  const first = historyRoom(history, "desktop:local", people.slice().reverse())
+  await first.room.initialized
+  expect(calls[0]).toMatchObject({ speakerID: "0", peerID: "1", profiles: { speaker: 1, peer: 2 }, directory: "/0" })
+  expect(first.room.state.syncFailed).toBeTrue()
+  expect(database).toHaveLength(65)
+  expect(first.room.state.lines).toHaveLength(515)
+  expect(calls[2].photos).toEqual([{ id: photo, url: "data:image/png;base64," + png }])
+  expect(calls[2].lines).toHaveLength(1)
+  first.dispose()
+  fail = false
+  const second = historyRoom(history)
+  await second.room.initialized
+  expect(second.room.state.syncFailed).toBeFalse()
+  expect(database.map(line => line.id)).toEqual(lines.map(line => line.id))
+  expect(calls.every(call => (call.lines?.length ?? 0) <= 64)).toBeTrue()
+  expect(calls.filter(call => call.photos?.length)).toHaveLength(1)
+  expect(JSON.stringify(calls)).not.toContain("never send this")
+  expect(JSON.parse(settings!)).toMatchObject({ direct: false, models })
+  expect(JSON.parse(settings!)).not.toHaveProperty("lines")
+  expect(JSON.parse(settings!)).not.toHaveProperty("draftImages")
+  expect(localStorage.getItem(historyKey)).toBe(legacy)
+  second.dispose()
+  calls.length = reads.length = 0
+  const restored = historyRoom(history)
+  await restored.room.initialized
+  expect(restored.room.state.lines).toHaveLength(64)
+  expect(restored.room.state.draft).toBe("never send this")
+  expect(restored.room.state.pins[0].id).toBe(lines[1].id)
+  const start = restored.room.state.start
+  while (restored.room.state.before !== undefined) expect(await restored.room.older()).toBeTrue()
+  expect(restored.room.state.lines.map(line => line.id)).toEqual(lines.map(line => line.id))
+  expect(restored.room.state.start).toBe(start)
+  expect(reads).toBeEmpty()
+  expect(calls.every(call => call.action === "page")).toBeTrue()
+  await restored.room.chat()
+  expect(restored.chats[0].history?.[0].text).toBe(lines.find(line => line.id === start)?.text)
+  expect(restored.chats[0].images).toBeUndefined()
+})
+
+test("old sidecar stays usable; a lost append receipt replays the same ID without resending to the model", async () => {
+  const offline = historyRoom(() => { throw new Error("404") }, "sidecar")
+  await offline.room.initialized
+  expect(offline.room.state.syncFailed).toBeTrue()
+  offline.room.model(0, models[0])
+  offline.room.model(1, models[1])
+  offline.room.draft("offline")
+  await offline.room.send()
+  const id = offline.room.state.lines[0].id
+  offline.dispose()
+  const attempts: string[] = []
+  const online = historyRoom(input => {
+    if (input.action === "append") {
+      attempts.push(input.lines![0].id)
+      if (attempts.length === 1) throw new Error("lost receipt")
+    }
+    return { revision: 0, lines: [] }
+  }, "sidecar")
+  await online.room.initialized
+  expect(online.room.state.syncFailed).toBeTrue()
+  await online.room.retrySync()
+  expect(online.room.state.syncFailed).toBeFalse()
+  expect(online.chats).toBeEmpty()
+  expect(attempts).toEqual([id, id])
+  expect(online.room.state.lines.map(line => line.id)).toEqual([id])
+})
+
+test("a second window's checkpoint cannot drop another window's unsent messages", async () => {
+  const offline = () => { throw new Error("offline") }
+  const a = historyRoom(offline)
+  const b = historyRoom(offline)
+  await Promise.all([a.room.initialized, b.room.initialized])
+  for (const [index, window] of [a, b].entries()) {
+    window.room.model(0, models[0])
+    window.room.model(1, models[1])
+    window.room.draft("message-" + index)
+    await window.room.send()
+    window.dispose()
+  }
+  const saved: string[] = []
+  const next = historyRoom(input => {
+    if (input.action === "append") saved.push(...input.lines!.map(line => line.id))
+    return { lines: [], revision: 0 }
+  })
+  await next.room.initialized
+  expect(saved.sort()).toEqual([a.room.state.lines[0].id, b.room.state.lines[0].id].sort())
+})
+
+test("a settings conflict never silently overwrites a newer revision", async () => {
+  const calls: History[] = []
+  localStorage.setItem(historyKey, JSON.stringify({ models, direct: false }))
+  const { room } = historyRoom(input => {
+    calls.push(input)
+    if (input.action === "page") return { lines: [], settings: JSON.stringify({ direct: true }), revision: 3 }
+    if (input.revision !== 3) return { lines: [], revision: 3, error: "conflict" }
+    return { lines: [], revision: 4 }
+  })
+  await room.initialized
+  expect(room.state.conflict).toBeTrue()
+  expect(calls.filter(call => call.action === "settings").map(call => call.revision)).toEqual([0])
+  await room.retrySync()
+  expect(room.state.conflict).toBeFalse()
+  expect(calls.at(-1)?.revision).toBe(3)
+  expect(JSON.parse(calls.at(-1)!.settings!).direct).toBeFalse()
+})
+
+test("remote or incomplete profiles never probe history, and a replaced profile cannot claim the backup", async () => {
+  const calls: History[] = []
+  const history = (input: History) => {
+    calls.push(input)
+    return { revision: 0, lines: [] }
+  }
+  const lines = historyLines(513)
+  const legacy = JSON.stringify({ lines, models })
+  localStorage.setItem(historyKey, legacy)
+  localStorage.setItem(historyKey.replace("desktop:local", "remote"), legacy)
+  const remote = historyRoom(history, "remote")
+  remote.room.draft("one more")
+  await remote.room.send()
+  expect(historyRoom(history, "remote").room.state.lines).toHaveLength(514)
+  await historyRoom(history, "desktop:local", [people[0], { ...people[1], companionCreatedAt: undefined }]).room.initialized
+  expect(calls).toBeEmpty()
+  const changed = historyRoom(history, "desktop:local", [people[0], { ...people[1], companionCreatedAt: 42 }])
+  await changed.room.initialized
+  expect(changed.room.state.lines).toBeEmpty()
+  expect(calls.map(call => call.action)).toEqual(["page"])
+})
+
+test("desktop panel prepends older messages at the reading anchor and defers room-scoped photos", async () => {
+  const lines = historyLines(65)
+  const imageID = crypto.randomUUID()
+  lines[0].images = [imageID]
+  const calls: History[] = []
+  const { room, client } = historyRoom(input => {
+    calls.push(input)
+    if (input.action === "image") return {
+      lines: [], revision: 3,
+      url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==",
+    }
+    return input.before ? { revision: 3, lines: lines.slice(0, 1) }
+      : { revision: 3, settings: JSON.stringify({ models }), before: 2, lines: lines.slice(1) }
+  })
+  const root = document.body.appendChild(document.createElement("div"))
+  const dispose = render(() => GroupChatPanel({ client, room, notice: () => {} }), root)
+  try {
+    await room.initialized
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    const feed = root.querySelector<HTMLElement>(".group-feed")!
+    expect(feed.querySelectorAll("article")).toHaveLength(64)
+    const first = feed.querySelector("article")!
+    room.position = { id: first.dataset.groupId!, offset: 4 }
+    using rect = spyOn(first, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 70, 200, 32))
+    feed.querySelector<HTMLButtonElement>(".group-earlier")!.click()
+    await Bun.sleep(0)
+    expect(feed.querySelectorAll("article")).toHaveLength(65)
+    expect(feed.scrollTop).toBe(66)
+    expect(calls.map(call => call.action)).toEqual(["page", "page"])
+    expect(calls[1].before).toBe(2)
+    const blob = await room.picture(imageID, new AbortController().signal)
+    expect(blob?.type).toBe("image/png")
+    expect(calls[2]).toMatchObject({ action: "image", imageID, profiles: { speaker: 1, peer: 2 } })
+    expect(feed.querySelector(".group-earlier")).toBeNull()
+  } finally {
+    dispose()
+    root.remove()
+  }
+})
+
+test("late history after a change of identity or room disposal cannot update the room or checkpoint", async () => {
+  for (const invalidate of ["identity", "dispose"]) {
+    const result = Promise.withResolvers<unknown>()
+    const { room, dispose } = historyRoom(() => result.promise)
+    if (invalidate === "identity") identityChanged()
+    else dispose()
+    result.resolve({ revision: 1, lines: historyLines(1), settings: JSON.stringify({ models }) })
+    await room.initialized
+    expect(room.state.lines).toBeEmpty()
+    expect(localStorage.getItem(historyKey + ":history")).toBeNull()
+    dispose()
+  }
 })

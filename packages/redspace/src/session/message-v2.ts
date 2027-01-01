@@ -23,7 +23,7 @@ import { SyncEvent } from "../sync"
 import { Database } from "@/storage/db"
 import { NotFoundError } from "@/storage/storage"
 import { and, asc, desc, eq, getTableColumns, inArray, sql, type SQL } from "drizzle-orm"
-import { MessageTable, PartTable, SessionTable } from "./session.sql"
+import { MessageTable, PartTable, SessionTable, partContent } from "./session.sql"
 import * as ProviderError from "@/provider/error"
 import { errorMessage } from "@/util/error"
 import { isMedia } from "@/util/media"
@@ -819,12 +819,14 @@ export const cursor = {
   },
 }
 
-const info = (row: typeof MessageTable.$inferSelect) =>
-  ({
-    ...row.data,
-    id: row.id,
-    sessionID: row.session_id,
-  }) as Info
+function info(row: typeof MessageTable.$inferSelect): Info {
+  const value = { ...row.data, id: row.id, sessionID: row.session_id } as Info
+  if (row.storage && value.role === "user") {
+    const diffs = JSON.parse(Database.volumes().read("history", row.storage).toString("utf8"))
+    value.summary = { ...value.summary, diffs }
+  }
+  return value
+}
 
 // 260928 Red Mark compact rows so legacy missing patch fields are never synthesized.
 const STORED_PATCH_MARKER = "_redcodePatchStoredOnce"
@@ -881,12 +883,15 @@ type PartRow = Omit<StoredRow, "data"> & { data: StoredRow["data"] | string }
 
 function readParts(select: (db: Database.TxOrDb) => PartRow[], attachments?: "reference") {
   function read(db: Database.TxOrDb) {
-    const parts = select(db).map((row) => ({
-      ...(typeof row.data === "string" ? JSON.parse(row.data) : row.data),
-      id: row.id,
-      sessionID: row.session_id,
-      messageID: row.message_id,
-    } as Part))
+    const parts = select(db).map((row) => {
+      const data = row.storage ? Database.volumes().read("history", row.storage).toString("utf8") : row.data
+      return {
+        ...(typeof data === "string" ? JSON.parse(data) : data),
+        id: row.id,
+        sessionID: row.session_id,
+        messageID: row.message_id,
+      } as Part
+    })
     return Attachment.restore(parts, attachments).map(publicStoredPart)
   }
   // A plain Database.use context isn't a transaction, but Database.transaction
@@ -916,7 +921,12 @@ function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryPar
   if (ids.length > 0) {
     const raw = PartTable.data
     const data = projection === "prompt"
-      ? sql<string>`CASE WHEN length(CAST(${raw} AS BLOB)) > 8192
+      ? sql<string>`CASE WHEN ${PartTable.storage} IS NOT NULL THEN
+          CASE WHEN json_extract(${raw}, '$.tool') IN ('edit', 'write', 'apply_patch')
+            AND json_extract(${raw}, '$.state.status') = 'completed' AND CAST(${PartTable.storage} AS INTEGER) > 8192
+          THEN json_remove(${partContent}, '$.state.metadata.diff', '$.state.metadata.filediff', '$.state.metadata.diagnostics')
+          ELSE ${partContent} END
+        WHEN length(CAST(${raw} AS BLOB)) > 8192
           AND (instr(${raw}, '"diff"') > 0 OR instr(${raw}, '"filediff"') > 0 OR instr(${raw}, '"diagnostics"') > 0)
           AND json_extract(${raw}, '$.type') = 'tool'
           AND json_extract(${raw}, '$.tool') IN ('edit', 'write', 'apply_patch')
@@ -926,7 +936,7 @@ function hydrate(rows: (typeof MessageTable.$inferSelect)[], reader?: HistoryPar
       : raw
     const loaded = readParts((db) =>
       db
-        .select({ ...getTableColumns(PartTable), data })
+        .select({ ...getTableColumns(PartTable), data, storage: projection === "prompt" ? sql<null>`null` : PartTable.storage })
         .from(PartTable)
         .where(inArray(PartTable.message_id, ids))
         .orderBy(PartTable.message_id, PartTable.id)
@@ -1781,7 +1791,7 @@ function messageRows(
       END`
       : MessageTable.data
   return db
-    .select({ ...getTableColumns(MessageTable), data })
+    .select({ ...getTableColumns(MessageTable), data, storage: projection === "prompt" ? sql<null>`null` : MessageTable.storage })
     .from(MessageTable)
     .where(and(where, attachedMessage))
     .orderBy(order(MessageTable.time_created), order(MessageTable.id))
@@ -2077,7 +2087,7 @@ export function toolOutputKeys(sessionID: SessionID, ids: readonly PartID[]): Ma
     db
       .select({
         id: PartTable.id,
-        output: sql<string | null>`${PartTable.data} -> '$.state.output'`,
+        output: sql<string | null>`${partContent} -> '$.state.output'`,
         reminder: sql<string | null>`${PartTable.data} -> '$.state.metadata.repeatReminder'`,
       })
       .from(PartTable)

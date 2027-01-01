@@ -14,16 +14,24 @@ export function stats() {
   `)!
   // SQLite can measure a BLOB without loading the content. Avoid reading
   // message JSON entirely until the user asks for a legacy scan.
-  const blobs = db.get<{ uniqueFiles: number; storedBytes: number; references: number; sourceBytes: number }>(sql`
-    SELECT count(*) AS uniqueFiles, coalesce(sum(length(data)), 0) AS storedBytes,
-           coalesce(sum(n), 0) AS "references", coalesce(sum(n * length(data)), 0) AS sourceBytes
-    FROM attachment_blob JOIN (SELECT digest, sum(copies) AS n FROM part_attachment GROUP BY digest) USING(digest)
+  const blobs = db.get<{ uniqueFiles: number; storedBytes: number; references: number; sourceBytes: number; mediaPayloadBytes: number }>(sql`
+    WITH owners AS (
+      SELECT digest, copies FROM part_attachment UNION ALL SELECT digest, 1 FROM group_history_image
+    ), sizes AS (
+      SELECT coalesce(CAST(storage AS INTEGER),length(data)) AS size, storage, n
+      FROM attachment_blob JOIN (SELECT digest, sum(copies) AS n FROM owners GROUP BY digest) USING(digest)
+    )
+    SELECT count(*) AS uniqueFiles, coalesce(sum(size), 0) AS storedBytes, coalesce(sum(n), 0) AS "references",
+           coalesce(sum(n * size), 0) AS sourceBytes, coalesce(sum(size) FILTER (WHERE storage IS NOT NULL), 0) AS mediaPayloadBytes
+    FROM sizes
   `)!
   return {
     fileBytes: path === ":memory:" ? 0 : (statSync(path, { throwIfNoEntry: false })?.size ?? 0),
     walBytes: path === ":memory:" ? 0 : (statSync(path + "-wal", { throwIfNoEntry: false })?.size ?? 0),
     ...pages,
     ...blobs,
+    ...Database.volumes().stats(),
+    historyEnabled: !!db.get(sql`SELECT 1 FROM history_config WHERE id = 1 AND enabled = 1`),
   }
 }
 
@@ -133,7 +141,7 @@ function scan(db: Client, job: Job, until: number) {
   >(`
     SELECT rowid AS n, id, length(CAST(data AS blob)) AS size,
       CASE WHEN length(CAST(data AS blob)) BETWEEN ? AND ? THEN data END AS raw
-    FROM part WHERE rowid > ? AND rowid <= ? ORDER BY rowid
+    FROM part WHERE rowid > ? AND rowid <= ? AND storage IS NULL ORDER BY rowid
   `)
   try {
     for (const row of statement.iterate(Math.ceil(Attachment.minimumBytes / 3) * 4, limit, job.cursor, job.end)) {
@@ -156,7 +164,7 @@ function apply(row: Candidate, job: Job) {
   return Database.transaction(
     (db) => {
       const current = db.get<{ data: string }>(
-        sql`SELECT data FROM part WHERE id = ${row.id} AND length(CAST(data AS blob)) <= ${limit}`,
+        sql`SELECT data FROM part WHERE id = ${row.id} AND storage IS NULL AND length(CAST(data AS blob)) <= ${limit}`,
       )
       if (!current || hash(current.data) !== row.hash) return false
       const { stored, pending } = Attachment.prepare(JSON.parse(current.data), job.eligible)

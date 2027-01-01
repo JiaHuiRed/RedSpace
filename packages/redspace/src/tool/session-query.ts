@@ -7,7 +7,7 @@ import { NativeCompaction } from "@/config/native-compaction"
 import type { WorkspaceID } from "@/control-plane/schema"
 import { InstanceState } from "@/effect/instance-state"
 import type { ProjectID } from "@/project/schema"
-import { MessageTable, PartTable, SessionTable } from "@/session/session.sql"
+import { MessageTable, PartTable, SessionTable, partContent } from "@/session/session.sql"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import * as Database from "@/storage/db"
 import { Token } from "@/util/token"
@@ -167,13 +167,13 @@ type Spec = ReturnType<typeof resolve> & { selectedBranchOnly?: boolean }
 const body = sql<string | null>`case
   when json_extract(${PartTable.data}, '$.type') = 'text'
     and json_extract(${PartTable.data}, '$.ignored') is not 1
-    then json_extract(${PartTable.data}, '$.text')
+    then json_extract(${partContent}, '$.text')
   when json_extract(${PartTable.data}, '$.type') = 'tool'
     and json_extract(${PartTable.data}, '$.tool') != 'session_query'
     and json_extract(${PartTable.data}, '$.state.status') in ('completed', 'error')
     then json_extract(${PartTable.data}, '$.tool') || char(10) ||
       'input: ' || coalesce(json_extract(${PartTable.data}, '$.state.input'), '') || char(10) ||
-      coalesce(json_extract(${PartTable.data}, '$.state.output'), json_extract(${PartTable.data}, '$.state.error'), '')
+      coalesce(json_extract(${partContent}, '$.state.output'), json_extract(${PartTable.data}, '$.state.error'), '')
   end`
 
 const ROLE = sql<"user" | "assistant">`json_extract(${MessageTable.data}, '$.role')`
@@ -354,7 +354,7 @@ export const run = Effect.fn("SessionQuery.run")(function* (db: Database.TxOrDb,
 
 function slice(db: Database.TxOrDb, part: PartID, spec: Spec, offset?: number) {
   // Only inspect part JSON after the bounded metadata page. Never sort or search tool bodies for history.
-  const evidence = spec.history ? sql`case when ${originalText} then json_extract(${PartTable.data}, '$.text') end` : body
+  const evidence = spec.history ? sql`case when ${originalText} then json_extract(${partContent}, '$.text') end` : body
   const position = offset === undefined ? sql`instr(text, ${spec.query}) - 1` : sql`${offset}`
   const start = offset === undefined ? sql`max(0, ${position} - 40)` : sql`min(${position}, length(text))`
   const count = spec.history

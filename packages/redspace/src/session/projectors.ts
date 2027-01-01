@@ -166,7 +166,7 @@ export default [
           time_created,
           data: rest,
         })
-        .onConflictDoUpdate({ target: MessageTable.id, set: { data: rest } })
+        .onConflictDoUpdate({ target: MessageTable.id, set: { data: rest, storage: null } })
         .run()
       // 261021 Red 审计 RC21-04：assistant 的 cost/tokens 是原地累计（upsert 不产生新行、
       //   也不动 time_created），指纹看不见。首页看板缓存必须跟着作废，否则后台生成完成后
@@ -254,7 +254,7 @@ export default [
           data: rest,
         })
         .onConflictDoUpdate({
-          target: PartTable.id, set: { data: rest },
+          target: PartTable.id, set: { data: rest, storage: null },
           setWhere: sources?.has(messageID) ? sql`${PartTable.data} <> excluded.data` : undefined,
         })
       if (evidence || pending.size || hasCachedHistoryParts()) {
