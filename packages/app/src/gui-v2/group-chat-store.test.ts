@@ -65,11 +65,11 @@ test("a user can interrupt an exchange even if the transport ignores cancellatio
 
 test("a shared memory survives a failed diary write, retry and reload for its own author only", async () => {
   let fail = true
-  const note = { text: "大肥鱼炫耀她的雪碧", personal: true }
+  const note = { text: "一号群记忆", personal: true }
   const { room, calls, writes } = setup(() => calls.length === 1
-    ? { text: "我的！", next: "peer", memory: note }
-    : { text: "他喝什么？", next: "end", memory: { text: "秋秋追问", personal: false } }, people, () => !fail)
-  room.draft("@大肥鱼 喝什么？")
+    ? { text: "第一条", next: "peer", memory: note }
+    : { text: "第二条", next: "end", memory: { text: "二号群记忆", personal: false } }, people, () => !fail)
+  room.draft("@大肥鱼 首条消息")
   await room.send()
   expect(calls[0]).toMatchObject({ direct: true, profiles: { speaker: 2, peer: 1 } })
   expect(calls[1].memories).toEqual([{ speaker: "peer", text: note.text }])
@@ -84,7 +84,7 @@ test("a shared memory survives a failed diary write, retry and reload for its ow
   expect(room.state.memories[0].diary).toBe("saved")
   room.toggle("direct")
   room.toggle("diary")
-  const next = setup(() => ({ text: "接着说", next: "end", memory: { text: "又一瓶", personal: true } }), people.slice().reverse())
+  const next = setup(() => ({ text: "接着说", next: "end", memory: { text: "三号群记忆", personal: true } }), people.slice().reverse())
   expect(next.room.state.memories[0].diary).toBe("saved")
   next.room.draft("@大肥鱼 然后呢")
   await next.room.send()
@@ -98,19 +98,19 @@ test("a shared memory survives a failed diary write, retry and reload for its ow
 
 test("a matching old memory can return after the chat window rolls, without displacing pins", async () => {
   const { room, calls } = setup(() => ({
-    text: "好", next: "end", memory: { text: calls.length === 1 ? "那瓶雪碧" : "新年愿望" + calls.length, personal: false },
+    text: "好", next: "end", memory: { text: calls.length === 1 ? "旧话题的回忆" : "近期回忆" + calls.length, personal: false },
   }))
   for (let i = 0; i < 34; i++) {
     room.draft("第" + i + "次")
     await room.send()
     if (!i) room.pin(room.state.lines[0])
   }
-  expect(calls.at(-1)?.memories?.map(m => m.text)).not.toContain("那瓶雪碧")
-  room.draft("雪碧呢？")
+  expect(calls.at(-1)?.memories?.map(m => m.text)).not.toContain("旧话题的回忆")
+  room.draft("旧话题")
   await room.send()
   expect(calls.at(-1)?.history?.[0].text).not.toBe("第0次")
   expect(calls.at(-1)?.memories).toHaveLength(6)
-  expect(calls.at(-1)?.memories?.map(m => m.text)).toContain("那瓶雪碧")
+  expect(calls.at(-1)?.memories?.map(m => m.text)).toContain("旧话题的回忆")
   expect(calls.at(-1)?.pins?.[0].text).toBe("第0次")
 })
 

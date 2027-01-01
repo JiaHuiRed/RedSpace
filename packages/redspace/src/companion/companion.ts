@@ -53,7 +53,7 @@ export interface Interface {
   readonly details: (id: string) => Effect.Effect<Details, CompanionError>
   readonly update: (id: string, input: UpdateInput) => Effect.Effect<Details, CompanionError>
   readonly contextRevision: (id: string) => Effect.Effect<string, CompanionError>
-  readonly bootstrap: (id: string) => Effect.Effect<Bootstrap, CompanionError>
+  readonly bootstrap: (id: string, purpose?: "chat" | "recall") => Effect.Effect<Bootstrap, CompanionError>
   readonly sources: (id: string) => Effect.Effect<string[], CompanionError>
   readonly search: (input: SearchInput) => Effect.Effect<SearchResult, CompanionError>
   readonly read: (input: ReadInput) => Effect.Effect<ReadResult, CompanionError>
@@ -398,7 +398,7 @@ export const layer = Layer.effect(
       return yield* details(id)
     })
 
-    const bootstrap = Effect.fn("Companion.bootstrap")(function* (id: string) {
+    const bootstrap = Effect.fn("Companion.bootstrap")(function* (id: string, purpose: "chat" | "recall" = "chat") {
       const profile = yield* requireProfile(id)
       return yield* io(async () => {
         const notes = await memoryFiles(profile.directory)
@@ -410,7 +410,9 @@ export const layer = Layer.effect(
         const sources: string[] = []
         const warnings: string[] = []
         const sections: string[] = []
-        if (introductionOf(profile) === "active") sections.push(INTRODUCTION_PROMPT)
+        // Recall matches archive text. Chat-only guidance must never become a remembered event.
+        const chat = purpose === "chat"
+        if (chat && introductionOf(profile) === "active") sections.push(INTRODUCTION_PROMPT)
         for (const file of ["MEMORY.md", "USER.md", "IDENTITY.md", ...recent]) {
           const text = await optionalText(profile.directory, file, warnings)
           if (text === undefined) continue
@@ -419,12 +421,12 @@ export const layer = Layer.effect(
           sources.push(file)
           const content = file === "MEMORY.md" || file.startsWith("memory/") ? withoutReferences(text) : text
           const excerpt = file.startsWith("memory/")
-            ? tail(content, cap)
-            : bounded(content, cap, "\n[Excerpt truncated; use companion memory read for the source.]")
-          sections.push(`### ${file}\n${excerpt}`)
+            ? tail(content, cap, chat ? "[Earlier diary entries omitted; read the source for full history.]\n" : "")
+            : bounded(content, cap, chat ? "\n[Excerpt truncated; use companion memory read for the source.]" : "")
+          sections.push(chat ? `### ${file}\n${excerpt}` : excerpt)
         }
         return new Bootstrap({
-          text: bounded(sections.join("\n\n"), Limits.bootstrap, "\n[Personal context truncated.]"),
+          text: bounded(sections.join("\n\n"), Limits.bootstrap, chat ? "\n[Personal context truncated.]" : ""),
           sources,
           warnings,
         })
@@ -960,9 +962,8 @@ function dreamStamp(timezone: string, timestamp: number) {
   }
 }
 
-function tail(value: string, bytes: number) {
+function tail(value: string, bytes: number, marker: string) {
   if (Buffer.byteLength(value) <= bytes) return value
-  const marker = "[Earlier diary entries omitted; read the source for full history.]\n"
   const data = Buffer.from(value)
   let start = data.length - bytes + Buffer.byteLength(marker)
   while (start < data.length && (data[start] & 0xc0) === 0x80) start++

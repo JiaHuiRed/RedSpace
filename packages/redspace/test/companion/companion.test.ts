@@ -411,6 +411,10 @@ describe("companion profiles and memories", () => {
     expect(bootstrap.text).not.toContain("\uFFFD")
     expect(bootstrap.text).toContain("truncated")
     expect(bootstrap.sources).toContain("memory/2026-03-09.md")
+    const recall = yield* service.bootstrap("maple", "recall")
+    expect(recall.text).toContain("LATEST_EVENT")
+    expect(recall.text).not.toMatch(/truncated|Earlier diary entries omitted|\uFFFD/)
+    expect(Buffer.byteLength(recall.text)).toBeLessThanOrEqual(Companion.Limits.bootstrap)
   })
 
   profileTest("rejects undecodable diary entries without rewriting them or hiding the other memories", function* () {

@@ -131,14 +131,16 @@ it.live("group traffic grows a separate provider prefix for each voice without t
   }),
 )
 
-it.live("a speaker brings their own direct chat to the group and can keep a shared story once", () =>
+it.live("group context stays separate from visible messages and diary writes are idempotent", () =>
   provideTmpdirServer(({ dir, llm }) => Effect.gen(function* () {
-    const fish = yield* seedCompanion({ id: "fish", files: { "MEMORY.md": "雪碧杯底有一条鱼" } })
-    const autumn = yield* seedCompanion({ id: "autumn" })
+    const author = yield* seedCompanion({ id: "author", files: { "MEMORY.md": "topic-alpha topic-beta archive-only" } })
+    const other = yield* seedCompanion({ id: "other" })
     const companions = yield* Companion.Service
+    yield* companions.update(author.id, { introduction: "active" })
+    expect((yield* companions.bootstrap(author.id)).text).toContain("Getting acquainted is active")
     const sessions = yield* Session.Service
-    const session = yield* sessions.create({ mode: "chat", companionID: fish.id }).pipe(provideInstance(fish.directory))
-    for (const [text, queued] of [["那瓶雪碧没有吸管", false], ["排队中的消息", true]] as const) {
+    const session = yield* sessions.create({ mode: "chat", companionID: author.id }).pipe(provideInstance(author.directory))
+    for (const [text, queued] of [["direct-only", false], ["排队中的消息", true]] as const) {
       const msg = yield* sessions.updateMessage({
         id: MessageID.ascending(), sessionID: session.id, role: "user", agent: "auto",
         delivery: queued ? "queued" : undefined, model, time: { created: Date.now() },
@@ -150,39 +152,44 @@ it.live("a speaker brings their own direct chat to the group and can keep a shar
     }
     const send = yield* GroupChat.make
     const input = {
-      speakerID: fish.id, peerID: autumn.id, profiles: { speaker: fish.createdAt, peer: autumn.createdAt },
-      direct: true, model, language: "zh", history: [{ speaker: "human", text: "雪碧杯底" }], pins: [], occasion: "answer",
+      speakerID: author.id, peerID: other.id, profiles: { speaker: author.createdAt, peer: other.createdAt },
+      direct: true, model, language: "zh", history: [{ speaker: "human", text: "topic-alpha topic-beta" }], pins: [], occasion: "answer",
     } as const
-    const text = "大肥鱼领走一整瓶雪碧"
-    const message = "秋秋，我有一整瓶！"
+    const text = "shared-note"
+    const message = "public-message"
     yield* llm.text(`${message} [[keep: ${text}]] [[peer]]`)
-    yield* llm.text("那他喝什么？ [[end]] [[memory：秋秋担心没人喝水]]")
-    yield* llm.text("[[keep: 没说出口]] [[pass]]")
+    yield* llm.text("second-message [[end]] [[memory：second-note]]")
+    yield* llm.text("[[keep: discarded-note]] [[pass]]")
+    yield* llm.text("Plain reply")
     const first = yield* send(input)
     expect(first).toEqual({ text: message, next: "peer", memory: { text, personal: true } })
-    expect((yield* companions.bootstrap(fish.id)).text).not.toContain(text)
+    expect((yield* companions.bootstrap(author.id)).text).not.toContain(text)
     const next = yield* send({
-      ...input, speakerID: autumn.id, peerID: fish.id, history: [{ speaker: "peer", text: first.text }],
+      ...input, speakerID: other.id, peerID: author.id, history: [{ speaker: "peer", text: first.text }],
       memories: [{ speaker: "peer", text }],
     })
-    expect(next).toEqual({ text: "那他喝什么？", next: "end", memory: { text: "秋秋担心没人喝水", personal: false } })
+    expect(next).toEqual({ text: "second-message", next: "end", memory: { text: "second-note", personal: false } })
     expect(yield* send({ ...input, direct: false })).toEqual({ text: "", next: "end" })
-    const [own, peer, off] = (yield* llm.inputs).map(body => JSON.stringify(body.messages))
-    expect(own).toContain("那瓶雪碧没有吸管")
-    expect(own).toContain("雪碧杯底有一条鱼")
+    const plain = yield* send({ ...input, history: [{ speaker: "human", text: "Getting acquainted" }] })
+    expect(plain).toEqual({ text: "Plain reply", next: "end" })
+    const [own, peer, off, onboarding] = (yield* llm.inputs).map(body => JSON.stringify(body.messages))
+    expect(onboarding).toContain("direct-only")
+    expect(onboarding).not.toContain("Getting acquainted is active")
+    expect(own).toContain("direct-only")
+    expect(own).toContain("topic-alpha topic-beta archive-only")
     expect(peer).toContain(message)
     expect(peer).toContain(text)
-    expect(peer + off).not.toContain("没有吸管")
+    expect(peer + off).not.toContain("direct-only")
     expect(own + peer + off).not.toMatch(/排队中的消息|隐藏上下文/)
-    const revision = yield* companions.contextRevision(fish.id)
+    const revision = yield* companions.contextRevision(author.id)
     const save = { ...input, messageID: "group-message", text }
     expect((yield* GroupChat.remember({ ...save, profiles: { ...save.profiles, speaker: 9 } })).saved).toBeFalse()
     for (let i = 0; i < 2; i++) expect((yield* GroupChat.remember(save)).saved).toBeTrue()
     expect((yield* GroupChat.remember({ ...save, text: "changed" })).saved).toBeFalse()
-    expect((yield* companions.bootstrap(fish.id)).text.split(text)).toHaveLength(2)
-    expect((yield* companions.bootstrap(autumn.id)).text).not.toContain(text)
-    expect((yield* companions.read({ id: fish.id, path: "MEMORY.md" })).text).toBe("雪碧杯底有一条鱼")
-    expect(yield* companions.contextRevision(fish.id)).toBe(revision)
+    expect((yield* companions.bootstrap(author.id)).text.split(text)).toHaveLength(2)
+    expect((yield* companions.bootstrap(other.id)).text).not.toContain(text)
+    expect((yield* companions.read({ id: author.id, path: "MEMORY.md" })).text).toBe("topic-alpha topic-beta archive-only")
+    expect(yield* companions.contextRevision(author.id)).toBe(revision)
     expect(yield* sessions.messages({ sessionID: session.id })).toHaveLength(2)
   }).pipe(Effect.provideService(Companion.directory, path.join(dir, "companions"))), { config }),
 )

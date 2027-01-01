@@ -131,7 +131,7 @@ export const groupContinuity = Effect.fn("Session.groupContinuity")(function* (
 ) {
   const [recent, notes] = yield* Effect.all([
     recentConversation(sessions, profile).pipe(Effect.timeout("350 millis"), Effect.orElseSucceed(() => undefined)),
-    companions.bootstrap(profile.id).pipe(Effect.timeout("350 millis"), Effect.orElseSucceed(() => undefined)),
+    companions.bootstrap(profile.id, "recall").pipe(Effect.timeout("350 millis"), Effect.orElseSucceed(() => undefined)),
   ], { concurrency: "unbounded" })
   const lines = recent?.lines.map(({ date, role, text }) => ({ date, speaker: role === "user" ? "human" : "self", text }))
   const query = Companion.bounded(topic || lines?.at(-1)?.text || "", 512)
