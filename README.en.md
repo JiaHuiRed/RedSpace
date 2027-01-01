@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · English
 
-[![Version](https://badgen.net/badge/Version/1.4.6/blue)](CHANGELOG.md)
+[![Version](https://badgen.net/badge/Version/1.4.7/blue)](CHANGELOG.md)
 [![Platform](https://badgen.net/badge/Platform/Windows%2010%2F11/green)](https://github.com/JiaHuiRed/RedSpace)
 [![License](https://badgen.net/badge/License/MIT/grey)](LICENSE)
 
@@ -54,9 +54,11 @@ Once you’ve decided what to change, switch to **RedMind** to make and verify t
 
 **Keep project knowledge across sessions.** Each workspace has a [RedSpace.md](MANUAL.md#47-自定义-code-搭档) file you and your partner maintain together. New sessions read your working agreements at the top and look up technical notes as needed. In the example above, the rule worth keeping is that zero is a valid quantity. Only a missing value should default to one.
 
+**Find an earlier conversation.** Remember a phrase but not the session? Press `Ctrl+K` in a Code workspace and select **Workspace** to search messages in the current directory, including archived sessions. Click a result to jump to the original message or drag an excerpt into your draft. You can still search and resume sessions after [moving older content into separate volumes](MANUAL.md#历史分卷).
+
 **Track usage and data sharing.** Inspect [context usage, cache hits, and costs](MANUAL.md#63-看懂上下文和花费) and set an automatic compaction threshold for each model. With a local server, sessions and settings stay on your computer. When you use a cloud model, the messages, code, and tool output in each request [go to the provider you choose](MANUAL.md#101-哪些内容会离开本机).
 
-There’s also room for a [companion](MANUAL.md#51-认识一位伙伴) alongside your workspace. You choose their name and personality. Each companion has a journal and long-term memories of their own. While the tests run, open [Side chat](MANUAL.md#24-在主会话旁侧聊) to pick up this morning’s conversation, even if you’ve switched projects. In [RedMind](MANUAL.md#72-权限门控), your companion can look up release notes in another project you’ve worked on in Code without switching workspaces.
+While the tests run, open [Side chat](MANUAL.md#24-在主会话旁侧聊) to pick up this morning’s conversation with a [companion](MANUAL.md#51-认识一位伙伴), even if you’ve switched projects. You choose each companion’s name and personality, and each has a journal and long-term memories of their own. If you have two companions, open **Us three**, share a screenshot, and see what they have to say to each other. In [RedMind](MANUAL.md#72-权限门控), your companion can look up release notes in another project you’ve worked on in Code without switching workspaces.
 
 ## Development and integrations
 
