@@ -849,9 +849,9 @@ export class Global extends HeyApiClient {
   }
 
   /**
-   * Inspect or deduplicate historical attachments
+   * Inspect or compact historical attachments
    *
-   * Scan in batches, then explicitly apply the preview using its short-lived token. Continue or cancel with that token.
+   * Set mode on scan only: duplicates (default), or compact to also move single originals of at least 64 KiB. Continue, apply or cancel with the preview token. Estimated payload savings exclude SQLite overhead.
    */
   public storageAttachments<ThrowOnError extends boolean = false>(
     parameters?: {

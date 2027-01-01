@@ -11,6 +11,7 @@
 - **同行 V2**　[日常记录、工作区初生与固定前缀](notes/implemented/architecture/2026-12-28-workspace-partner-v2.md) · [本地交接与旧资料整理](plans/2026-12-28-workspace-partner-v2-handoff.md) · [项目导读](../RedSpace.md)。
 - **赤豆桌面版**　[0.5 至 1.0 路线与拆分方案](plans/2026-12-25-chidou-desktop-roadmap.md)说明自主行为、双人互动、小游戏和只读存档的边界。
 - **长会话缓存**　[请求完整性和前缀复用](plans/2026-12-22-long-session-prefix.md)记录读图、桌面授权、目标变化、大附件恢复和未命中统计的对照方法。
+- **历史附件整理**　[零重复时的 Base64 开销与无损整理](notes/implemented/architecture/2027-01-01-legacy-attachment-migration.md)对照预览收益、SQLite 在用页和回看耗时。新消息写入和原件生命周期见[附件共享与去重](notes/implemented/architecture/2026-12-30-attachment-storage.md)。
 - **检索与长任务**　[真实模型对照](plans/2026-12-21-rci-verification-first.md)记录首次有效修改和用户实际等待。按[压缩成本](plans/2026-12-20-rci-compaction.md)计算摘要、缓存重建和补读。[工具与交接](plans/2026-12-19-harness-efficiency.md)、[执行收敛](notes/implemented/feature/2026-10-14-execute-prompt-convergence.md)和[历史图片](notes/implemented/feature/2026-10-24-media-eviction.md)共用任务结果。
 - **代码与数据**　[交付与清理](plans/2026-12-21-verification-worktree.md)核对无快照补丁和忽略文件的保留范围。[后端性能](notes/proposed/architecture/2026-12-11-backend-hot-path-optimization.md)记录可见分支点查与事件写入。相关边界有[历史费用币种](notes/implemented/bug-fix/2026-09-30-session-cost-currency-truth.md)、[消息树第四阶段](notes/implemented/feature/2026-11-14-message-tree-branching.md)及[MCP 健康检查](notes/implemented/feature/2026-11-05-zcode-v3.17.2-absorption.md)。
 - **GUI V2**　[第二轮界面评审](plans/2026-12-23-gui-v2-visual-review.md)记录会话布局和后台字号的复核方法，以及主题、胶囊、伙伴小屋、字体分组与飞行记录仪的五项建议。

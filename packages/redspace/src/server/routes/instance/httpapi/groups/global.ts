@@ -103,19 +103,25 @@ const GlobalStorage = Schema.Struct({
   sourceBytes: NonNegativeInt,
 }).annotate({ identifier: "GlobalStorage" })
 
+const attachmentMode = Schema.Literals(["duplicates", "compact"])
 const GlobalAttachmentInput = Schema.Struct({
   action: Schema.Literals(["scan", "continue", "apply", "cancel"]),
+  mode: Schema.optional(attachmentMode),
   token: Schema.optional(Schema.String),
 }).annotate({ identifier: "GlobalAttachmentInput" })
 
 const GlobalAttachmentProgress = Schema.Struct({
   phase: Schema.Literals(["scanning", "ready", "applying", "done", "expired", "cancelled", "busy"]),
+  mode: attachmentMode,
   token: Schema.String,
   scannedParts: NonNegativeInt,
   inlineFiles: NonNegativeInt,
   inlineBytes: NonNegativeInt,
   duplicates: NonNegativeInt,
   duplicateBytes: NonNegativeInt,
+  targetFiles: NonNegativeInt,
+  targetParts: NonNegativeInt,
+  estimatedPayloadSavingsBytes: NonNegativeInt,
   changedParts: NonNegativeInt,
   skippedParts: NonNegativeInt,
 }).annotate({ identifier: "GlobalAttachmentProgress" })
@@ -174,13 +180,13 @@ export const GlobalApi = HttpApi.make("global").add(
       ),
       HttpApiEndpoint.post("storageAttachments", GlobalPaths.storageAttachments, {
         payload: GlobalAttachmentInput,
-        success: described(GlobalAttachmentProgress, "Attachment scan or deduplication progress"),
+        success: described(GlobalAttachmentProgress, "Attachment scan or migration progress"),
         error: HttpApiError.InternalServerError,
       }).annotateMerge(
         OpenApi.annotations({
           identifier: "global.storageAttachments",
-          summary: "Inspect or deduplicate historical attachments",
-          description: "Scan in batches, then explicitly apply the preview using its short-lived token. Continue or cancel with that token.",
+          summary: "Inspect or compact historical attachments",
+          description: "Set mode on scan only: duplicates (default), or compact to also move single originals of at least 64 KiB. Continue, apply or cancel with the preview token. Estimated payload savings exclude SQLite overhead.",
         }),
       ),
       HttpApiEndpoint.get("event", GlobalPaths.event, {

@@ -2907,18 +2907,23 @@ export type GlobalEvent = {
 
 export type GlobalAttachmentProgress = {
   phase: "scanning" | "ready" | "applying" | "done" | "expired" | "cancelled" | "busy"
+  mode: "duplicates" | "compact"
   token: string
   scannedParts: number
   inlineFiles: number
   inlineBytes: number
   duplicates: number
   duplicateBytes: number
+  targetFiles: number
+  targetParts: number
+  estimatedPayloadSavingsBytes: number
   changedParts: number
   skippedParts: number
 }
 
 export type GlobalAttachmentInput = {
   action: "scan" | "continue" | "apply" | "cancel"
+  mode?: "duplicates" | "compact"
   token?: string
 }
 
@@ -6057,7 +6062,7 @@ export type GlobalStorageAttachmentsError = GlobalStorageAttachmentsErrors[keyof
 
 export type GlobalStorageAttachmentsResponses = {
   /**
-   * Attachment scan or deduplication progress
+   * Attachment scan or migration progress
    */
   200: GlobalAttachmentProgress
 }

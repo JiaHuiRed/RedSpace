@@ -458,7 +458,7 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Attachment scan or deduplication progress",
+            "description": "Attachment scan or migration progress",
             "content": {
               "application/json": {
                 "schema": {
@@ -488,8 +488,8 @@
             }
           }
         },
-        "description": "Scan in batches, then explicitly apply the preview using its short-lived token. Continue or cancel with that token.",
-        "summary": "Inspect or deduplicate historical attachments",
+        "description": "Set mode on scan only: duplicates (default), or compact to also move single originals of at least 64 KiB. Continue, apply or cancel with the preview token. Estimated payload savings exclude SQLite overhead.",
+        "summary": "Inspect or compact historical attachments",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24585,6 +24585,10 @@
             "type": "string",
             "enum": ["scanning", "ready", "applying", "done", "expired", "cancelled", "busy"]
           },
+          "mode": {
+            "type": "string",
+            "enum": ["duplicates", "compact"]
+          },
           "token": {
             "type": "string"
           },
@@ -24613,6 +24617,21 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "targetFiles": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "targetParts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "estimatedPayloadSavingsBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
           "changedParts": {
             "type": "integer",
             "minimum": 0,
@@ -24626,12 +24645,16 @@
         },
         "required": [
           "phase",
+          "mode",
           "token",
           "scannedParts",
           "inlineFiles",
           "inlineBytes",
           "duplicates",
           "duplicateBytes",
+          "targetFiles",
+          "targetParts",
+          "estimatedPayloadSavingsBytes",
           "changedParts",
           "skippedParts"
         ],
@@ -24643,6 +24666,10 @@
           "action": {
             "type": "string",
             "enum": ["scan", "continue", "apply", "cancel"]
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["duplicates", "compact"]
           },
           "token": {
             "type": "string"
