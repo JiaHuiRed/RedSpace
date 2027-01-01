@@ -83,9 +83,8 @@ test("light Yuqi shares inner glass across outputs, verification and settings wi
   await page.keyboard.press("Escape")
   await draft.focus()
   await page.setViewportSize({ width: 390, height: 1050 })
+  await expect(page.locator('[data-action="open-capsules"]')).toHaveAttribute("aria-expanded", "false")
   await expect(draft).toBeFocused()
-  const collapse = page.locator('[data-action="collapse-capsules"]')
-  if (await collapse.isVisible()) await collapse.click()
   await expect(outputs).toBeInViewport()
   await expect(verification).toBeInViewport()
   for (const surface of [composer, outputs]) {

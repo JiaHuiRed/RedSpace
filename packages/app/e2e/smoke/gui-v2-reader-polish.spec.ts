@@ -179,10 +179,7 @@ test("Return to latest keeps the near-tail stats clear of the composer toolbar",
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 780 })
     await page.emulateMedia({ colorScheme: width === 1440 ? "light" : "dark" })
-    if (width === 390) {
-      const collapse = main.locator('[data-action="collapse-capsules"]')
-      if (await collapse.isVisible()) await collapse.click()
-    }
+    if (width === 390) await expect(main.locator('[data-action="open-capsules"]')).toHaveAttribute("aria-expanded", "false")
     await expect.poll(() => viewport.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2)
     await draft.fill("这是还没发送的下一句。")
     const viewportEnd = (await viewport.boundingBox())!.y + (await viewport.boundingBox())!.height
