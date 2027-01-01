@@ -1,17 +1,60 @@
 # DSH 设计采纳路线图
 
-> 2026-08-14 定向:主力模型即 DeepSeek,官方 harness([deepseek-harness](https://github.com/deepseek-ai/deepseek-harness),本地镜像 `E:\AI\deepseek-harness`)与 V4 系列协同设计——模型的 agent 后训练对着它调,它的机制反过来兜模型短板(如长程早停)。RedCode 不迁移、继续独立演进,但系统性吸收其设计,保留自身特色。
->
-> 本文件是采纳工作的权威底本(模式同 `tauri-migration-plan.md`——该文件已从仓库移除),每项落地后更新状态;来源审计详情见 810f2dad 会话(2026-08-14 两轮)。
+RedSpace 独立演进。参考 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 时，工具和界面的改进看能否解决同一个问题；影响模型行为的改动在 DeepSeek、GPT 上分别与自己的基线对照。每项落地后在这里更新状态。
 
-## 保留的特色(明确不搬)
+## 2027-01-01 复查：先让失败能被看见，让新建不会变成覆盖
+
+对照 RedSpace 1.4.6 与 DSH [v0.2.3-alpha.3 → v0.4.1-alpha.1](https://github.com/deepseek-ai/deepseek-harness/compare/841f76d3c51966375ebed9b25512ebce4ac02079...c66d0951286d8351e85186dc50d660ae2703ba4c)。上游区间共 3,160 个提交，去掉合并为 2,502 个。以下按问题归类，不把文件迁移算成新功能。批次从本次复查重新编号。
+
+### 第一批：可靠性，按表中顺序验收
+
+| 状态 | 问题与来源 | RedSpace 验收条件 |
+| --- | --- | --- |
+| 待做 | 1. [子代理停止原因与输出分离](https://github.com/deepseek-ai/deepseek-harness/commit/3dfc4d53e5c5e9fc79c01dde4ff992ef669bf29d) | `task_status` 从历史补查时，先输出「定位到两个入口」再遇到 429，原来只剩半句话和 `error`。应保留已有输出和安全的失败诊断；对照前台、后台和历史回执，不把原始响应体发给父任务，不把用户停止说成限流。 |
+| 待做 | 2. [搜索部分成功](https://github.com/deepseek-ai/deepseek-harness/commit/5f3dc8397e5bf7fbe7f6fb5019488142f25512c3) | 保留可读路径的命中，同时指出未覆盖的范围及原因。区分完整无命中、执行失败、部分失败和展示截断；限制诊断长度与路径范围，不直传 stderr。 |
+| 待做 | 3. [新建时禁止替换已有文件](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/util/file-operations/src/index.ts#L547) | 上游早已有此保护。让另一个写入者在最后一次检查后抢先新建，`write`、`edit` 和补丁新增必须报冲突，保留对方字节。只约束原先判定不存在的目标，已读旧文件的合法更新不变。 |
+
+### 后续批次
+
+| 批次 | 先做什么 | 如何判断值得保留 |
+| --- | --- | --- |
+| 二：程序化工具 | 给 `grep`、`glob`、`read` 增加结构化结果，保留现有文本调用 | 同一批多文件查询，程序按文件去重、筛选行号，只交回需要的片段和未覆盖范围。简单读文件仍可直接调用。 |
+| 三：找回旧决定 | [跨会话正文搜索](https://github.com/deepseek-ai/deepseek-harness/commit/649605406244ed225bc3aedb27aa90bfda1b4205)、[拖入草稿引用](https://github.com/deepseek-ai/deepseek-harness/commit/305c7ecd86570b2c8c60359927f4b1c228c2bf73)、[局部复制 Markdown](https://github.com/deepseek-ai/deepseek-harness/commit/087f4e17649be1d89dd0b40e55f9a40357d74332) | 搜「仅撤销文件」能定位原话；索引未就绪要明示。先限定当前工作区，引用可预览、可撤销，不切会话、不发送、不改变权限。复制选区仍有链接和表格。 |
+| 四：长会话和工具反馈 | [样式重算基准](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/benchmarks/transcript-restyle-browser/README.zh.md#L13)、[工具活动摘要](https://github.com/deepseek-ai/deepseek-harness/commit/b4b1ef5acb4fd357459edaab9537ee2efe7b7bff)、[错误指引](https://github.com/deepseek-ai/deepseek-harness/commit/43d08a3062eb59ff8b2a12443d7d6eccaea2a90f) | 输入一个字、撑高草稿、拖动侧栏和流式追加时，除了测帧耗时，还要查哪些旧消息被重算。只在子调用同类时显示「读取 × 6」，失败可查。鉴权、余额、限流和上下文不足各有下一步。 |
+| 五：压缩与模型评测 | 借鉴[实验审查器的指令摘要](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/experimental/auto-review/src/policy.ts#L59)，不引入审批代理 | 「按第二个来，先别推」须还原具体动作、对象、范围和仍生效的限制。不能把助手建议、工具输出或过期指令变成用户授权。进度说明看是否讲清关键发现、阻塞和转向，不按条数打分。 |
+
+零散候选按需求再排：只归档已结束的会话，推荐选项显示徽标但不代选，电脑操作目标窗显示暂停状态，导入其他客户端 MCP 时先预览、去重并逐项确认。
+
+### 一个工具不一定比 32 个省
+
+DSH Web 现在[默认选用 PTC](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/bundle/web-app/cordis.patch.yml#L724)。同一版本的两份 Web 快照提供同一组 32 个工具，PTC 只直接暴露 `run_code`，把参数和返回类型放进系统提示词。值得借鉴的是[可按路径和行号处理的搜索结果](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/snapshots/web/ptc-round-scoped/system-prompt.expected.md#L291)，不是入口数量。
+
+| DSH 快照 | 系统提示词（B） | 初始工具声明（B） | 合计（B） |
+| --- | ---: | ---: | ---: |
+| `web/fresh-round-trip`（录制） | 6,489 | 28,525 | 35,014 |
+| `web/ptc-round-scoped`（编写） | 57,516 | 4,691 | 62,207 |
+
+复算：取上游终点提交 `snapshots/` 下的 `system-prompt.expected.md` 原文，加上 `tool-schemas.expected.json` 的 `initial` 经 `JSON.stringify` 后的 UTF-8 字节数。PTC 的声明按 `snapshot.yml` 取自 `session/ptc-turn-scoped`。后者大 77.7%，仅四项 `schedule_*` 在提示词里的声明就占约 23.9 KB。这是两个场景的静态体积，不是线上请求、token、成本或模型能力的前后对照。
+
+RedSpace 已有[可选的 run_code](../notes/implemented/feature/2026-10-17-run-code-ptc-tool-presentation.md)。全局开启会影响[部分直连 GPT 路径的原生工具搜索](../../packages/redspace/src/session/llm/tool-search.ts)。第二、五批用新会话固定权限、推理档位和任务，分别在两家模型内对照单文件、跨文件聚合、429 后接手和压缩后纠正。先比完成率、误操作和返工，再看未缓存 token、耗时和费用。[已有 DeepSeek 实测](../notes/implemented/architecture/2026-12-15-parallel-tool-scheduling.md#2026-12-29-真实模型对照)是提示词对照，不是 PTC 性能结论。
+
+### 已覆盖或不跟进
+
+- [侧聊隔离与引用](../notes/implemented/feature/2026-12-15-side-chat.md)、[并行调度](../notes/implemented/architecture/2026-12-15-parallel-tool-scheduling.md)、[单窗操作和预览](../notes/implemented/feature/2026-12-17-computer-use-10.md)已有本地方案。跨会话检索不同于当前会话内搜索，拖入引用不同于打开侧聊。
+- 保留伙伴和 Code 入口、可核对的执行过程。上游也[撤回了默认折叠中间过程的改动](https://github.com/deepseek-ai/deepseek-harness/commit/05fc78a030ecf898ec28f107d51521476e101c07)。不统一照搬[压缩触发线](https://github.com/deepseek-ai/deepseek-harness/commit/50f5a763a466a504ca707a470b61e5ca2340f201)，不让审查模型代替明确授权。
+
+## 2026 年采纳记录
+
+以下保留 2026-08-14 起的原批次、当时的产品名和取舍（首次审计会话 `810f2dad`）。未勾选项是历史候选，不代表本轮排期。
+
+### 保留的特色(明确不搬)
 
 - **毛玻璃/壁纸 GUI 视觉路线** —— DSH 是克制企业风(三层 token:static→alias→specific,dark 只翻 alias 层),流派不同;token 分层纪律可参考,视觉不搬。
 - **中文优先体验与文档**。
 - **多模型支持与按模型分档提示词** —— DSH 的两句话 persona(`You are a coding agent powered by the {{model}} model. Your working directory is {{cwd}}.`)前提是只服务自家后训练模型;RedCode 面向多模型,`prompt/*.md` 分档是对的。
 - **Effect 架构与 SQLite 消息存储** —— Cordis 全插件化 / 事件溯源是重写级,不动;吸收其"渲染时投影"等价技巧即可(head+tail 截断就是这么落的)。
 
-## 已落地
+### 已落地
 
 | 项                                                                                                                                                                                        | DSH 来源                                                             | RedCode 落点                                                                   | 提交     |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------ | -------- |
@@ -29,7 +72,7 @@
 | 圆角改画超椭圆 `superellipse(1.5)`,通配选择器铺满 + 全圆形逐条 opt-out,扫描防回潮                                                                                                         | `2026-09-01-web-superellipse-corner-smoothing`                       | `ui/styles/corner-shape.css` + `.test.ts`                                      | fe9578b4 |
 | 浮层描边统一画进 box-shadow(`--shadow-md-border`),反色面保留真 border,扫描防回潮。**刻意不跟 0.5px**——实测 DPR=1 下 `border:0.5px` 根本不画                                               | `2026-09-01-web-elevation-stroke-shadows`                            | `ui/styles/theme.css` + `dropdown-menu`/`popover`/`hover-card`                 | a93e1b46 |
 
-## 第二批(小机制,高性价比)
+### 第二批(小机制,高性价比)
 
 - [x] **goal 语义三件套**进子代理派活提示词/机制：blocked 必须同一阻塞条件持续 ≥N 轮才准标；"难/不确定/还有活"明文不算 blocked；resume/fork 后自动缴械、需用户明说才续跑。对冲 V4 长程早停。参考 `goal/goal` + `goal/tool-goal` guidance。
   - [x] 260817 ①+② 提示词落地：`session/prompt.ts` activeGoal 注入段加 Blocked rules（同一具体条件持续 ≥3 轮 + 说明具体条件；difficulty/uncertainty/remaining work 明文不算）；`tool/task.md` 加派活纪律第 7 条（子代理同规则）。note 见 `docs/notes/implemented/feature/2026-08-17-goal-semantics-three-piece.md`
@@ -42,7 +85,7 @@
 - [x] **模型切换历史通知**:用户选到不同模型时，在对应 user turn 前投影一条持久的 `[model changed: ...]` 消息；跨模型的 provider metadata 已剥离，目标模型仍能知道上方 assistant 回合属于谁。参考 `core/agent/model-selection.ts`，落点 `session/message-v2.ts` + 回归测试。
 - [x] **step 级设置快照**:每个模型 step 冻结当时的 user、model、agent 与 session 权限，避免 turn 内模型/策略串用；不改变 provider KV cache 命名。参考 Codex `session/step_settings.rs`，落点 `session/prompt.ts` + 权限回归测试。决策见 `docs/notes/implemented/feature/2026-09-10-codex-step-settings.md`
 
-## 第三批(结构性)
+### 第三批(结构性)
 
 - [~] **界面文本快照**(部分落地 260828):TUI 侧已落 —— `test/cli/tui/conversation-snapshot.test.tsx` 5 个场景用**真** `UserMessage`/`AssistantMessage` 渲染整帧,`test/cli/tui/prompt-usage.test.ts` 10 例钉住三档命中率与冻结判据。harness 靠给 `createSimpleContext` 加 `context` 返回字段绕过 7 层 provider 链。**GUI 侧未做**(对应 Playwright `toMatchAriaSnapshot()`)。上游是 33 个场景,本仓 5 个。note 见 `docs/notes/implemented/testing/2026-08-28-tui-transcript-snapshots.md`
 
@@ -53,9 +96,9 @@
 - [ ] **busy_enter 的 UI 收尾**:~~TUI 斜杠~~(138aa422)、~~GUI 斜杠+设置面板下拉~~(本批,DSH 同款形态);剩 steer 模式"已送达"徽标(QUEUED → 送达,需 user 消息 schema 字段 + sync 推送 + 双端渲染)。
 - [ ] **subagent-report 两档投递**:子代理回执 wakeup(唤醒父开新轮)/quiet(仅注入不触发请求)部署级策略,对照现有后台子代理通知机制。
 
-## 记账(等痛点/等时机)
+### 记账(等痛点/等时机)
 
-- [ ] **PTC**(上游 260825 从 Code Mode 改名为 programmatic tool calls,配置值 `tools.mode: 'ptc'`):工具集折叠为 `run_code` + 按 scope 确定性生成 TS/Python SDK(byte-identical 缓存友好),中间值不进上下文,子调用重入完整权限管线。MCP 工具定义成本的终极解法,实现重。参考 `core/tools` Code Mode + `code-runtime`。
+- [x] **PTC 部分采纳**：`run_code` 与原生工具并存，嵌套调用保留权限检查；不整体替换工具集。结构化结果见本轮第二批。
 - [ ] **workflow 工具**:模型写 JS 编排脚本 fan-out 子代理。参考 `workflow/tool-workflow`。
 - [x] ~~**token-meter 式 projectedTokens**~~ **部分落地(9286a867)**:图片那一半已做 —— 事实与定价分离(节点存路由无关事实,读时按当前路由定价)、usage 仍是完成请求的锚。**未做**:逐字移植 v4 视觉计算器(要图片宽高,`FilePart` 不带,为估算而解码每张图不划算);文本侧仍是 chars/4。
 - [ ] **压缩日志锁括号**:compaction start/end 括号日志,crash 留可检测孤儿锁而非假完成。对照现有 compact 实现评估。

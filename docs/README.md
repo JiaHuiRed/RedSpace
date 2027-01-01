@@ -23,7 +23,7 @@
 
 - [Kimi Code 的 400 条提交](audits/2026-12-23-kimi-code-400.md)记录桌面进程回收、透明图转码、缓存读数和 MCP 读帧的实验与验收方法。
 - [决策目录](notes/README.md)按四态维护。[提案](notes/proposed/)保留方案和依赖条件，[归档](notes/archived/)和[否决](notes/rejected/)用于追溯。先查已有主题，避免为同一件事另开记录。
-- [计划](plans/)里除上面的工作外，[FFF 的独立入口](plans/2026-12-20-rci-fff.md)与 [DSH 的可选项](plans/dsh-adoption-plan.md)按实际需求重评。其余保留写作时的基线，包括 [GUI V2 迁移](plans/2026-12-04-gui-v2.md)与[旧版 RCI 回放](plans/2026-12-20-rci-sessions.md)。
+- [DSH 采纳路线图](plans/dsh-adoption-plan.md)从子代理回执、搜索完整性和新建文件保护开始，后续按 DeepSeek 和 GPT 分别验证。[FFF 的独立入口](plans/2026-12-20-rci-fff.md)按实际需求重评。其余[计划](plans/)保留写作时的基线，包括 [GUI V2 迁移](plans/2026-12-04-gui-v2.md)与[旧版 RCI 回放](plans/2026-12-20-rci-sessions.md)。
 - [审计](audits/)、[体验回顾](experience/)、[版本复审](reviews/)、[提示词实验](prompt/)和[交接](kun/)按当时的版本理解。引用旧问题时核对后续提交。原有路径保留，避免破坏历史链接。
 - [视觉方案](Visual/)、[预览与验收页面](previews/)和[素材](assets/)供对照。电脑操作的[离线样页](previews/computer-use-fixture.html)仍用于验收。
 
