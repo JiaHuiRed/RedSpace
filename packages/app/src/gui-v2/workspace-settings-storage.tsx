@@ -1,5 +1,6 @@
-import type { GlobalAttachmentProgress, GlobalStorage, OpencodeClient } from "@redcode-ai/sdk/v2/client"
-import { createResource, createSignal, For, onCleanup, Show } from "solid-js"
+import type { GlobalAttachmentInput, GlobalAttachmentProgress, GlobalStorage, OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import { createResource, createSignal, createUniqueId, For, onCleanup, Show } from "solid-js"
+import { createStore } from "solid-js/store"
 import { guiV2Locale, t } from "./strings"
 import { safeRead } from "./workspace-settings-resource"
 import { storageT as label } from "./workspace-settings-storage.strings"
@@ -7,6 +8,7 @@ import { SettingsButton, SettingsGroup, SettingsPanel, SettingsRow } from "./wor
 import "./workspace-settings-storage.css"
 
 const number = new Intl.NumberFormat(guiV2Locale, { maximumFractionDigits: 2 })
+type Mode = GlobalAttachmentProgress["mode"]
 function bytes(n: number) {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"]
   const i = Math.min(units.length - 1, Math.floor(Math.log2(Math.max(n, 1)) / 10))
@@ -32,7 +34,9 @@ function Allocation(props: { stats: GlobalStorage }) {
         </div>
         <strong>{bytes(stats().fileBytes + stats().walBytes)}</strong>
       </div>
-      <div class="gui-v2-settings-row-hint">{label("allocation", { size: bytes(stats().pageBytes) })}</div>
+      <div class="gui-v2-settings-row-hint">
+        {label("allocation", { used: bytes(stats().pageBytes - stats().freeBytes), size: bytes(stats().pageBytes) })}
+      </div>
       <div class="storage-bar" aria-hidden="true">
         <For each={segments()}>{(s) => <span data-segment={s.id} style={{ "flex-grow": s.size }} />}</For>
       </div>
@@ -51,6 +55,12 @@ function Allocation(props: { stats: GlobalStorage }) {
   )
 }
 
+function repeats(p: GlobalAttachmentProgress) {
+  return p.duplicates
+    ? label("preview", { count: number.format(p.duplicates), size: bytes(p.duplicateBytes) })
+    : label("unique")
+}
+
 function status(p: GlobalAttachmentProgress) {
   switch (p.phase) {
     case "scanning":
@@ -58,9 +68,9 @@ function status(p: GlobalAttachmentProgress) {
     case "applying":
       return label("applying", { count: number.format(p.changedParts) })
     case "ready":
-      return p.duplicates
-        ? label("preview", { count: number.format(p.duplicates), size: bytes(p.duplicateBytes) })
-        : label("empty")
+      if (!p.mode) return p.duplicates ? repeats(p) : label("empty")
+      if (!p.targetParts) return label(p.mode === "compact" ? "emptyCompact" : "empty")
+      return label("estimated", { size: bytes(p.estimatedPayloadSavingsBytes) })
     case "cancelled":
       return label("stopped", { count: number.format(p.changedParts) })
     case "done":
@@ -76,6 +86,14 @@ function status(p: GlobalAttachmentProgress) {
 export function createStoragePreview(client: OpencodeClient) {
   const api = client.global
   const [current, setCurrent] = createSignal<GlobalAttachmentProgress>()
+  // The dialog owns the in-flight request, even while its storage tab is unmounted.
+  const [state, setState] = createStore({
+    mode: "duplicates" as Mode | "legacy",
+    busy: false,
+    stopping: false,
+    failed: false,
+    revision: 0,
+  })
   let deadline = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   function expire() {
@@ -90,22 +108,24 @@ export function createStoragePreview(client: OpencodeClient) {
       timer = setTimeout(expire, 5 * 60_000)
     }
   }
-  onCleanup(() => {
-    clearTimeout(timer)
+  function discard() {
     const token = current()?.token
+    hold()
     if (token) void api.storageAttachments({ globalAttachmentInput: { action: "cancel", token } }).catch(() => {})
-  })
+  }
+  onCleanup(discard)
   function check() {
     if (Date.now() >= deadline) expire()
   }
-  return { client, current, hold, check }
+  return { client, current, hold, check, state, setState, discard }
 }
 
 export function SettingsStorage(props: { preview: ReturnType<typeof createStoragePreview> }) {
   const preview = props.preview
   const api = preview.client.global
+  const { state, setState } = preview
   preview.check()
-  const [stats, { refetch }] = createResource(async () => {
+  const [stats, { refetch }] = createResource(() => state.revision, async () => {
     const { data } = await api.storage({ throwOnError: true })
     if (typeof data?.fileBytes !== "number" || typeof data?.storedBytes !== "number")
       throw new Error("Storage unavailable")
@@ -113,14 +133,26 @@ export function SettingsStorage(props: { preview: ReturnType<typeof createStorag
   })
   const [progress, setResult] = createSignal<GlobalAttachmentProgress>()
   const result = () => preview.current() ?? progress()
-  const [busy, setBusy] = createSignal(false)
-  const [stopping, setStopping] = createSignal(false)
-  const [failed, setFailed] = createSignal(false)
-  const ready = () => result()?.phase === "ready" && !!result()?.duplicates && !failed() && !busy()
+  const group = createUniqueId()
+  const ready = () => {
+    const p = preview.current()
+    if (state.failed || state.busy || p?.phase !== "ready" || !p.token) return false
+    return state.mode === "legacy" ? p.duplicates > 0 : p.mode === state.mode && p.targetParts > 0
+  }
+  let notice: HTMLDivElement | undefined
   let disposed = false
 
-  const request = async (action: "scan" | "apply" | "continue" | "cancel", token?: string) => {
-    const { data } = await api.storageAttachments({ globalAttachmentInput: { action, token } }, { throwOnError: true })
+  function select(mode: Mode) {
+    if (state.busy || mode === state.mode) return
+    preview.discard()
+    setResult(undefined)
+    setState({ mode, failed: false })
+  }
+
+  const request = async (action: GlobalAttachmentInput["action"], token?: string) => {
+    const input: GlobalAttachmentInput =
+      action === "scan" && state.mode === "compact" ? { action, mode: "compact" } : { action, token }
+    const { data } = await api.storageAttachments({ globalAttachmentInput: input }, { throwOnError: true })
     if (!data?.phase || typeof data.token !== "string") throw new Error("Storage scan unavailable")
     return data
   }
@@ -129,36 +161,40 @@ export function SettingsStorage(props: { preview: ReturnType<typeof createStorag
   // schedule another batch or apply the preview in the background.
   onCleanup(() => {
     disposed = true
+    if (state.busy) setState("stopping", true)
   })
 
   async function run(action: "scan" | "apply") {
     preview.check()
-    if (busy() || (action === "apply" && !ready())) return
-    const token = action === "apply" ? result()?.token : undefined
-    setBusy(true)
-    setFailed(false)
-    setStopping(false)
+    if (state.busy || (action === "apply" && !ready())) return
+    const token = action === "apply" ? preview.current()?.token : undefined
+    setState({ busy: true, failed: false, stopping: false })
     setResult(undefined)
     preview.hold()
     try {
       let response = await request(action, token)
       while (true) {
-        if (disposed || stopping()) {
+        if (disposed || state.stopping) {
           if (response.token) response = await request("cancel", response.token)
           if (!disposed) setResult(response)
           break
         }
-        if (response.phase === "ready") preview.hold(response)
-        else setResult(response)
+        if (response.phase === "ready") {
+          // Older servers ignore the scan mode. Never present their token as consent to compact.
+          const expected = state.mode === "compact" ? "compact" : "duplicates"
+          if (response.mode !== undefined && response.mode !== expected) throw new Error("Unexpected attachment scan mode")
+          setState("mode", response.mode ?? "legacy")
+          preview.hold(response)
+        } else setResult(response)
         if (response.phase !== "scanning" && response.phase !== "applying") break
         response = await request("continue", response.token)
       }
     } catch {
-      setFailed(true)
+      setState("failed", true)
     } finally {
-      setBusy(false)
-      setStopping(false)
-      if (!disposed && action === "apply") void refetch()
+      setState({ busy: false, stopping: false })
+      if (!disposed && notice?.isConnected) notice.scrollIntoView({ block: "nearest" })
+      if (action === "apply") setState("revision", (n) => n + 1)
     }
   }
 
@@ -167,7 +203,7 @@ export function SettingsStorage(props: { preview: ReturnType<typeof createStorag
       slot="settings-storage"
       title={t("settings.storage.title")}
       actions={
-        <SettingsButton action="refresh-storage" disabled={busy() || stats.loading} onClick={() => void refetch()}>
+        <SettingsButton action="refresh-storage" disabled={state.busy || stats.loading} onClick={() => void refetch()}>
           {label("refresh")}
         </SettingsButton>
       }
@@ -194,32 +230,62 @@ export function SettingsStorage(props: { preview: ReturnType<typeof createStorag
               />
             </SettingsGroup>
             <SettingsGroup title={label("history")}>
-              <SettingsRow label={label("older")} hint={label("hint")}>
+              <div class="gui-v2-settings-row storage-scan">
+                <div class="gui-v2-settings-row-copy">
+                  <Show when={state.mode !== "legacy"} fallback={<span class="gui-v2-settings-row-label">{label("legacy")}</span>}>
+                    <div class="storage-modes" role="radiogroup" aria-label={label("mode")}>
+                      <For each={["duplicates", "compact"] as const}>
+                        {(mode) => (
+                          <label>
+                            <input
+                              type="radio"
+                              name={group}
+                              value={mode}
+                              checked={state.mode === mode}
+                              disabled={state.busy}
+                              onChange={() => select(mode)}
+                            />
+                            <span>{label(mode)}</span>
+                          </label>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                  <span class="gui-v2-settings-row-hint">
+                    {label("hint")} {state.mode === "compact" && label("large")}
+                  </span>
+                </div>
                 <Show
-                  when={busy()}
+                  when={state.busy}
                   fallback={
                     <SettingsButton action="scan-storage" disabled={stats.loading} onClick={() => void run("scan")}>
-                      {result() || failed() ? label("again") : label("scan")}
+                      {result() || state.failed ? label("again") : label("scan")}
                     </SettingsButton>
                   }
                 >
-                  <SettingsButton action="stop-storage" disabled={stopping()} onClick={() => setStopping(true)}>
-                    {stopping() ? label("stopping") : label("stop")}
+                  <SettingsButton action="stop-storage" disabled={state.stopping} onClick={() => setState("stopping", true)}>
+                    {state.stopping ? label("stopping") : label("stop")}
                   </SettingsButton>
                 </Show>
-              </SettingsRow>
-              <Show when={failed()}>
+              </div>
+              <Show when={state.failed}>
                 <p class="storage-note" role="alert">
                   {label("failed")}
                 </p>
               </Show>
-              <Show when={!failed() && result()}>
+              <Show when={!state.failed && result()}>
                 {(p) => (
-                  <div class="gui-v2-settings-row" data-phase={p().phase}>
+                  <div ref={notice} class="gui-v2-settings-row" data-phase={p().phase}>
                     <div class="gui-v2-settings-row-copy" role="status">
                       <span class="gui-v2-settings-row-label">{status(p())}</span>
+                      <Show when={p().phase === "ready" && p().targetParts > 0}>
+                        <span class="gui-v2-settings-row-hint">
+                          {label("targets", { files: number.format(p().targetFiles), parts: number.format(p().targetParts) })}
+                          {" · "}{repeats(p())}
+                        </span>
+                      </Show>
                       <span class="gui-v2-settings-row-hint">
-                        {p().phase === "ready" &&
+                        {p().phase === "ready" && !p().targetParts &&
                           label("examined", { count: number.format(p().inlineFiles), size: bytes(p().inlineBytes) })}
                         {ready() && " " + label("consent")}
                         {p().phase === "done" && label("freeNote")}
@@ -233,7 +299,7 @@ export function SettingsStorage(props: { preview: ReturnType<typeof createStorag
                         disabled={stats.loading}
                         onClick={() => void run("apply")}
                       >
-                        {label("apply")}
+                        {label(p().mode === "compact" ? "applyCompact" : "apply")}
                       </SettingsButton>
                     </Show>
                   </div>

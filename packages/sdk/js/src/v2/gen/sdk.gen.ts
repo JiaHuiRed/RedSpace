@@ -853,9 +853,9 @@ export class Global extends HeyApiClient {
   }
 
   /**
-   * Inspect or deduplicate historical attachments
+   * Inspect or compact historical attachments
    *
-   * Scan in batches, then explicitly apply the preview using its short-lived token. Continue or cancel with that token.
+   * Set mode on scan only: duplicates (default), or compact to also move single originals of at least 64 KiB. Continue, apply or cancel with the preview token. Estimated payload savings exclude SQLite overhead.
    */
   public storageAttachments<ThrowOnError extends boolean = false>(
     parameters?: {
@@ -1608,6 +1608,7 @@ export class Experimental extends HeyApiClient {
         speaker: "human" | "self" | "peer"
         text: string
       }>
+      images?: Array<string>
       pins?: Array<{
         speaker: "human" | "self" | "peer"
         text: string
@@ -1631,6 +1632,7 @@ export class Experimental extends HeyApiClient {
             { in: "body", key: "language" },
             { in: "body", key: "occasion" },
             { in: "body", key: "history" },
+            { in: "body", key: "images" },
             { in: "body", key: "pins" },
           ],
         },

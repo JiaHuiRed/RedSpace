@@ -794,10 +794,9 @@
   border-color: var(--v2-border-border-base);
 }
 
-/* Share the same wallpaper surface for the composer and the opted-in bubble. */
+/* The composer shares its fill with the session cards in wallpaper-glass.css. */
 @supports (backdrop-filter: blur(1px)) {
   @media (prefers-reduced-transparency: no-preference) {
-    .gui-v2-main[data-reader][data-wallpaper] .session-reader-composer,
     :root[data-theme="yuqi"][data-color-scheme="dark"] .gui-v2-main[data-workspace="code"][data-reader][data-wallpaper]
       .session-reader-row[data-role="user"] > .session-reader-row-body {
       background: color-mix(in srgb, var(--v2-surface-inset) 78%, transparent);

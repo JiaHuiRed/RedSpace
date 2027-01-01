@@ -48,6 +48,11 @@ function config(baseURL: string) {
       test: {
         name: "Test", env: [], npm: "@ai-sdk/openai-compatible", options: { baseURL, apiKey: "test-key" },
         models: {
+          "group-vision": {
+            name: "Group vision",
+            modalities: { input: ["text", "image"], output: ["text"] },
+            limit: { context: 100_000, output: 10_000 },
+          },
           "side-model": {
             name: "Side",
             variants: { high: { reasoningEffort: "high", tools: ["unsafe"], previous_response_id: "leak" } },
@@ -57,7 +62,7 @@ function config(baseURL: string) {
         },
       },
     },
-  }
+  } satisfies Config.Info
 }
 
 const ask = Effect.fnUntraced(function* (id: SessionID, payload: SideChat.Input = input, signal?: AbortSignal) {
@@ -81,6 +86,8 @@ test("bounds every client-controlled text field in UTF-16 code units", () => {
   ])
     expect(valid({ ...input, ...fields })).toBeFalse()
 })
+
+const screenshot = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
 
 it.live("group traffic grows a separate provider prefix for each voice without touching primary sessions", () =>
   provideTmpdirServer(({ dir, llm }) => Effect.gen(function* () {
@@ -121,6 +128,12 @@ it.live("group traffic grows a separate provider prefix for each voice without t
     expect(first.body.tools).toBeUndefined()
     for (const value of ["Private", "Voice B", main.id, "test-key", "old-conversation"])
       expect(JSON.stringify(first.body)).not.toContain(value)
+    yield* llm.text("Seen")
+    yield* send({ ...request, model: { ...request.model, modelID: "group-vision" }, images: [screenshot] })
+    const photo = (yield* llm.hits).at(-1)!
+    expect(photo.body.input).toMatchObject([{}, { role: "user", content: [
+      { type: "input_text" }, { type: "input_image", image_url: screenshot }, { type: "input_text" },
+    ] }])
     expect(yield* sessions.messages({ sessionID: main.id })).toBeEmpty()
     expect(yield* sessions.list()).toHaveLength(1)
   }).pipe(Effect.provideService(Companion.directory, path.join(dir, "companions"))), {
@@ -129,6 +142,57 @@ it.live("group traffic grows a separate provider prefix for each voice without t
       provider: { openai: { ...config(url).provider.test, npm: "@ai-sdk/openai" } },
     }),
   }),
+)
+
+it.live("group images follow the last human, never the later peer or the context", () =>
+  provideTmpdirServer(({ dir, llm }) => Effect.gen(function* () {
+    const a = yield* seedCompanion({ id: "viewer" })
+    const b = yield* seedCompanion({ id: "friend" })
+    const send = yield* GroupChat.make
+    const history = [
+      { speaker: "human", text: "test-key" },
+      { speaker: "human", text: "[图片]" },
+      { speaker: "peer", text: "test-key" },
+    ] as const
+    const request: GroupChat.Input = {
+      model: { ...model, modelID: "group-vision" }, speakerID: a.id, peerID: b.id, history, pins: [], language: "zh", occasion: "answer",
+    }
+    const prefix = "data:image/png;base64,"
+    const image = screenshot
+    const png = image.slice(prefix.length)
+    const huge = Buffer.from(png, "base64")
+    huge.writeUInt32BE(32_000_001, 16)
+    // Extend IDAT so each container fits independently but the pair exceeds 8 MiB.
+    const bytes = Buffer.from(png, "base64")
+    const padded = Buffer.concat([bytes.subarray(0, -16), Buffer.alloc(4 * 1024 * 1024), bytes.subarray(-16)])
+    padded.writeUInt32BE(bytes.readUInt32BE(33) + 4 * 1024 * 1024, 33)
+    const large = prefix + padded.toString("base64")
+    expect(Schema.is(GroupChat.Input)({ ...request, images: Array(5).fill(image) })).toBeFalse()
+    expect(Schema.is(GroupChat.Input)({ ...request, images: [large + large] })).toBeFalse()
+    for (const images of [
+      ["file:///a.png"], ["https://example.org/a.png"], [image + "!!!!"], [image.slice(0, -4)],
+      [image.replace("png", "jpeg")], [prefix + huge.toString("base64")], [large, large], Array(5).fill(image),
+    ]) expect((yield* send({ ...request, images })).error).toBe("invalid")
+    expect((yield* send({ ...request, history: [history[2]], images: [image] })).error).toBe("invalid")
+    expect((yield* send({ ...request, model, images: [image] })).error).toBe("vision")
+    expect(yield* llm.hits).toBeEmpty()
+
+    yield* llm.text("Plain")
+    yield* llm.text("Seen")
+    expect((yield* send(request)).text).toBe("Plain")
+    expect((yield* send({ ...request, images: [image] })).text).toBe("Seen")
+    const [plain, seen] = yield* llm.hits
+    const before = '{"speaker":"human","text":"[REDACTED]"}\n{"speaker":"human","text":"[图片]"}\n'
+    const after = '{"speaker":"peer","text":"[REDACTED]"}\n{"bookmarks":[],"occasion":"answer"}'
+    expect(seen.affinity).toBe(plain.affinity)
+    expect(plain.body.messages).toMatchObject([{}, { role: "user", content: before + after }])
+    expect(seen.body.messages).toMatchObject([{}, { role: "user", content: [
+      { type: "text", text: before },
+      { type: "image_url", image_url: { url: image } },
+      { type: "text", text: after },
+    ] }])
+    expect(JSON.stringify(seen.body).split(png)).toHaveLength(2)
+  }).pipe(Effect.provideService(Companion.directory, path.join(dir, "companions"))), { config }),
 )
 
 it.live("group context stays separate from visible messages and diary writes are idempotent", () =>

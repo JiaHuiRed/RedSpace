@@ -92,6 +92,7 @@ patches:
     status: >-
       261229 在 OpenCode Go 的 DeepSeek V4.1 Flash 上复核：简单独立读搜旧版已能同轮完成。
       不要求凑调用数；命令和路径已有依据时直接使用。构建和读取其产物不能同轮。验证失败却无诊断时，核对输入后只在安全时复跑一次。
+      270101 low 档 failed-check 首次核对后未复跑，配对复测原文和明确退出码的候选都通过。保留原文，复核见 docs/plans/dsh-adoption-plan.md 第五批。
       下次用长任务核对跨工具往返、重复查询、依赖抢跑和交付完整性，按结果收窄或删除。
       对照见 docs/notes/implemented/architecture/2026-12-15-parallel-tool-scheduling.md。
 
@@ -270,11 +271,13 @@ patches:
   - id: compaction-verbatim
     file: packages/redspace/src/session/compaction.ts
     anchor: 'Keep a brief original phrase when it resolves an ambiguity'
-    intent: 压缩摘要歧义处保留原话、说话人与适用范围，不以摘要冒充引用，并沿用后续更正
+    intent: 压缩摘要歧义处保留原话、说话人与适用范围，解开明确指代，沿用后续更正，不把建议或回执当成授权
     review_after: 2027-03-01
     status: >-
       261218 按元英二审 v2 并入 SUMMARY_TEMPLATE 的 Rules 段（原生与传统压缩共用），
       不改 compaction.md 的 system prompt、章节结构或摘要提交边界；新增登记行
       compaction-summary-template。验收看原生与传统压缩夹具的说话人、更正与原意保留。
       261225 区分仍可见的背景和要合并的旧块，原生摘要以 2,000 token 为软目标。
+      270101 原生文字路径与传统摘要明确选择对象、委派范围及仍有效的限制。Codex V2 成功时不发送此模板，单验本地摘录。
+      DeepSeek 和 GPT 的改选与 429 接手对照见 docs/plans/dsh-adoption-plan.md 第五批。
       复核增量摘要是否重复已完成事项，以及压后首个普通请求的实报上下文。

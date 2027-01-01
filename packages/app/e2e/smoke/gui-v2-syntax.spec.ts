@@ -28,8 +28,7 @@ test("assistant Markdown tables share column widths across the header and body",
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 1050 })
     await page.emulateMedia({ colorScheme: width === 390 ? "dark" : "light", reducedMotion: "reduce" })
-    const collapse = page.locator('[data-action="collapse-capsules"]')
-    if (width === 390 && await collapse.isVisible()) await collapse.click()
+    if (width === 390) await expect(page.locator('[data-action="open-capsules"]')).toHaveAttribute("aria-expanded", "false")
     await expect(tables.last()).toBeVisible()
     for (const table of await tables.all()) {
       const [header, ...rows] = await table.evaluate((el: HTMLTableElement) =>

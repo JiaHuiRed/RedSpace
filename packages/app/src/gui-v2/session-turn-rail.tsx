@@ -64,11 +64,13 @@ export function SessionTurnRail(props: {
       setMenu("open", false)
       return
     }
-    if (props.toggleHost && (!menu.open || menu.error)) return
+    // The compiled toggleHost getter can create a memo; read it while this effect owns it.
+    const compact = !!props.toggleHost
+    if (compact && (!menu.open || menu.error)) return
     const request = new AbortController()
     onCleanup(() => request.abort())
-    void read(request.signal, !!props.toggleHost).then((ok) => {
-      if (!request.signal.aborted && props.toggleHost) setMenu({ loading: false, error: !ok })
+    void read(request.signal, compact).then((ok) => {
+      if (!request.signal.aborted && compact) setMenu({ loading: false, error: !ok })
     })
   })
 

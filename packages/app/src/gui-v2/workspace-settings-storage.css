@@ -54,6 +54,56 @@
 .storage-overview [data-segment="free"] {
   background: color-mix(in srgb, var(--v2-text-text-base) 22%, transparent);
 }
+.storage-scan .gui-v2-settings-row-copy {
+  gap: 6px;
+}
+.storage-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.storage-modes label {
+  position: relative;
+  cursor: pointer;
+}
+.storage-modes input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.storage-modes span {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding-inline: 9px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-control);
+  font-size: var(--v2-type-secondary);
+  color: var(--v2-text-text-muted);
+}
+.storage-modes input:not(:disabled):hover + span {
+  background: var(--v2-overlay-simple-overlay-hover);
+}
+.storage-modes input:checked + span {
+  background: var(--v2-workbench-action-wash);
+  border-color: color-mix(in srgb, var(--v2-border-border-focus) 48%, transparent);
+  color: var(--v2-text-text-base);
+  font-weight: 600;
+}
+.storage-modes input:focus-visible + span {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+.storage-modes input:disabled {
+  cursor: default;
+}
+[data-slot="settings-storage"] [data-phase="ready"] .gui-v2-settings-row-label {
+  font-weight: 600;
+}
 [data-slot="settings-storage"] .gui-v2-settings-row-value {
   white-space: normal;
   text-align: end;

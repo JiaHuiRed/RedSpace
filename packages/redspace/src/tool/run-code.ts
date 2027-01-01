@@ -48,7 +48,7 @@ export const DESCRIPTION = [
   "",
   "Inside the program:",
   "- Call tools as `await tools.name(args)`, per the declarations below. A failed call rejects with `ToolCallError`, whose `toolName` names the failed tool and whose `message` is human-readable; catch it to continue.",
-  "- Only what you print with `console.log` or return is program output. Intermediate tool results stay out of the conversation, so extract just what you need.",
+  "- Both `console.log` and `return` go into the conversation. Filter and verify inside the program. Output only requested results and gaps, not raw pages or debug logs.",
   "- Independent read-only calls may run concurrently under `Promise.all`; mutations run in submission order.",
   "- No imports. The program runs in a separate process with the same file permissions as the shell tool.",
 ].join("\n")

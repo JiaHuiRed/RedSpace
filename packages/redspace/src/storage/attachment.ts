@@ -12,7 +12,7 @@ export const maximumBytes = 32 * 1024 * 1024
 type File = MessageV2.FilePart
 type Part = MessageV2.Part
 type Payload = { digest: string; data: Buffer }
-type Pending = Map<string, Payload & { copies: number }>
+type Pending = Map<string, Payload & { copies: number; hasStoredCopy?: boolean }>
 
 export function files(part: Part): readonly File[] {
   if (part.type === "file") return [part]
@@ -68,13 +68,29 @@ export function prepare(part: Part, eligible?: ReadonlySet<string>) {
     else pending.set(item.digest, { ...item, copies: 1 })
     return { ...file, url: marker + item.digest }
   })
+  // A legacy tool may already reference the same bytes. link() replaces the
+  // count for the whole part, including markers before the first inline copy.
+  if (eligible && pending.size) {
+    for (const file of files(part)) {
+      if (typeof file?.url !== "string" || !file.url.startsWith(marker)) continue
+      const item = pending.get(file.url.slice(marker.length))
+      if (!item) continue
+      item.copies++
+      item.hasStoredCopy = true
+    }
+  }
   return { stored, pending }
 }
 
 // Runs in the same transaction as the part. An error here must roll back the
 // projection too, including any trigger-driven release of an old attachment.
 export function link(db: Database.TxOrDb, id: string, pending: Pending) {
-  for (const { digest, data, copies } of pending.values()) {
+  for (const { digest, data, copies, hasStoredCopy } of pending.values()) {
+    // Adding an inline copy must not legitimize a marker that this part never owned.
+    if (hasStoredCopy && !db.get(sql`
+      SELECT 1 FROM part_attachment JOIN attachment_blob USING(digest)
+      WHERE part_id = ${id} AND digest = ${digest}
+    `)) throw new Error("Missing attachment payload for this part")
     const inserted = db
       .insert(Blob)
       .values({ digest, data })

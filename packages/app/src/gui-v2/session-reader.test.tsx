@@ -423,6 +423,19 @@ function storedUser(payload: PromptPayload) {
   }
 }
 
+function promptReceipts() {
+  const stored = new Map<string, PromptPayload>()
+  return {
+    prompt(payload: PromptPayload) {
+      stored.set(payload.messageID!, payload)
+    },
+    lookup(id: string) {
+      const payload = stored.get(id)
+      return payload ? storedDraftUser(payload) : undefined
+    },
+  }
+}
+
 function sendClient(handlers: {
   prompt?: (payload: PromptPayload, options?: { signal?: AbortSignal }) => unknown | Promise<unknown>
   interrupt?: (payload: PromptPayload, options?: { signal?: AbortSignal }) => unknown | Promise<unknown>
@@ -1213,18 +1226,15 @@ test("draft keys are distinct per session and do not reuse the V1 prompt key", (
 test("send releases the first text immediately and a next draft survives the late confirmation", async () => {
   resetReaderStorage()
   const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
-  const stored = new Map<string, PromptPayload>()
+  const receipts = promptReceipts()
   let release!: () => void
   const gate = new Promise<void>((resolve) => (release = resolve))
   const { client, prompts } = sendClient({
     prompt: async (payload) => {
-      stored.set(payload.messageID!, payload)
+      receipts.prompt(payload)
       await gate
     },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
+    lookup: receipts.lookup,
   })
   const view = await mount(fakeFeed({ rows }), client)
   try {
@@ -1256,16 +1266,7 @@ test("send releases the first text immediately and a next draft survives the lat
 
 test("Enter sends while Shift+Enter and IME composition do not", async () => {
   resetReaderStorage()
-  const stored = new Map<string, PromptPayload>()
-  const { client, prompts } = sendClient({
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
-  })
+  const { client, prompts } = sendClient(promptReceipts())
   const view = await mount(fakeFeed({ rows }), client)
   try {
     const field = typeDraft(view.root, "keyboard message")
@@ -1450,17 +1451,14 @@ test("a transport failure keeps the text unconfirmed and does not refill the dra
 test("an unresolved send blocks the next draft until the user recovers or discards it", async () => {
   resetReaderStorage()
   const sentKey = readerUnconfirmedKey(serverKey, directory, sessionID)
-  const stored = new Map<string, PromptPayload>()
+  const receipts = promptReceipts()
   const { client, prompts } = sendClient({
     prompt: (payload) => {
       // 第一条断线未确认；第二条正常受理。
       if (prompts.length === 1) return Promise.reject(new TypeError("network down"))
-      stored.set(payload.messageID!, payload)
+      receipts.prompt(payload)
     },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
+    lookup: receipts.lookup,
   })
   const view = await mount(fakeFeed({ rows }), client)
   try {
@@ -1631,16 +1629,13 @@ test("a late acknowledgment from an unmounted reader cannot erase a newer draft"
   const storedKey = readerDraftKey(serverKey, directory, sessionID)
   let release!: () => void
   const gate = new Promise<void>((resolve) => (release = resolve))
-  const stored = new Map<string, PromptPayload>()
+  const receipts = promptReceipts()
   const { client } = sendClient({
     prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
+      receipts.prompt(payload)
       return gate
     },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
+    lookup: receipts.lookup,
   })
   const view = await mount(fakeFeed({ rows }), client)
   typeDraft(view.root, "sent before leaving")
@@ -1752,15 +1747,8 @@ test("compact daily Chat navigates only RedMind and Auto and sends the chosen ro
 
 test("an explicit model pick overrides the session model and drops its variant", async () => {
   resetReaderStorage()
-  const stored = new Map<string, PromptPayload>()
   const { client, prompts } = sendClient({
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
+    ...promptReceipts(),
     providers: () => ({
       data: { providers: [{ id: "prov", name: "Provider", models: { m1: { id: "m1", name: "Model One" } } }] },
     }),
@@ -2390,18 +2378,11 @@ async function chooseDraftEffort(root: HTMLElement, key: "End") {
 
 test("a new draft keeps changed model/effort/agent across leaving and uses them on the first send", async () => {
   resetDraftBucket()
-  const stored = new Map<string, PromptPayload>()
   const draft = makeDraftClient({
+    ...promptReceipts(),
     providers: () => ({ data: { providers: [draftProvider] } }),
     agents: () => ({ data: [{ name: "plan", displayName: "Plan", hidden: false, mode: "primary" }] }),
     souls: () => ({ data: [draftSoul] }),
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
   })
   const first = await mountDraft(draft.client)
   try {
@@ -2446,18 +2427,11 @@ test("a new draft keeps changed model/effort/agent across leaving and uses them 
 test("a first send that asks for a new worktree creates it once and starts the session inside it", async () => {
   resetDraftBucket()
   const worktreeDirectory = `${draftDirectory}-wt`
-  const stored = new Map<string, PromptPayload>()
   const draft = makeDraftClient({
+    ...promptReceipts(),
     worktree: () => ({ data: { directory: worktreeDirectory } }),
     // 服务端把会话建在请求的目录里；夹具默认钉死草稿目录，这里按请求回。
     create: (payload) => ({ ...makeDraftSession("ses_in_worktree", payload), directory: payload.directory! }),
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
   })
   const view = await mountDraft(draft.client, { createWorktree: true })
   try {
@@ -2662,16 +2636,7 @@ test("a draft that already created its worktree reuses it and never creates a se
   const prepared: DraftSession = { id: "ses_in_worktree", directory: worktreeDirectory, projectID: draftOwner, mode: "code" }
   writeDraftSession(bucket, prepared)
   localStorage.setItem(newDraftWorktreeKey(bucket), worktreeDirectory)
-  const stored = new Map<string, PromptPayload>()
-  const draft = makeDraftClient({
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
-  })
+  const draft = makeDraftClient(promptReceipts())
   draft.sessions.set(prepared.id, { ...makeDraftSession(prepared.id), directory: worktreeDirectory })
   const view = await mountDraft(draft.client, { createWorktree: true })
   try {
@@ -2693,19 +2658,12 @@ test("a failed session create keeps the new worktree for the retry instead of cr
   const worktreeDirectory = `${draftDirectory}-wt`
   const bucket = draftBucket()
   let available = false
-  const stored = new Map<string, PromptPayload>()
   const draft = makeDraftClient({
+    ...promptReceipts(),
     worktree: () => ({ data: { directory: worktreeDirectory } }),
     create: async (payload) => {
       if (!available) throw Object.assign(new Error("create unavailable"), { response: { status: 503 } })
       return { ...makeDraftSession("ses_in_worktree", payload), directory: payload.directory! }
-    },
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
     },
   })
   const view = await mountDraft(draft.client, { createWorktree: true })
@@ -2734,16 +2692,7 @@ test("an attachment-only first send creates once and prompts with the exact file
   resetDraftBucket()
   const bucket = draftBucket()
   localStorage.setItem(newDraftFilesKey(bucket), JSON.stringify([draftAttachment()]))
-  const stored = new Map<string, PromptPayload>()
-  const draft = makeDraftClient({
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
-  })
+  const draft = makeDraftClient(promptReceipts())
   const view = await mountDraft(draft.client, {
     writeAttachment: async () => {
       throw Error("no new upload")
@@ -2769,18 +2718,15 @@ test("an attachment-only first send creates once and prompts with the exact file
 test("a rejected first prompt keeps the prepared session and the retry reuses it", async () => {
   resetDraftBucket()
   const bucket = draftBucket()
-  const accepted = new Map<string, PromptPayload>()
+  const receipts = promptReceipts()
   let rejectPrompt = true
   const draft = makeDraftClient({
     prompt: async (payload) => {
       if (rejectPrompt)
         throw Object.assign(new Error("bad request"), { cause: { status: 400 }, data: { message: "bad model" } })
-      accepted.set(payload.messageID!, payload)
+      receipts.prompt(payload)
     },
-    lookup: (id) => {
-      const payload = accepted.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
+    lookup: receipts.lookup,
   })
   const view = await mountDraft(draft.client)
   try {
@@ -2807,17 +2753,14 @@ test("a rejected first prompt keeps the prepared session and the retry reuses it
 
 test("an unknown first send is not auto-resent and recover then retry reuses the prepared session", async () => {
   resetDraftBucket()
-  const accepted = new Map<string, PromptPayload>()
+  const receipts = promptReceipts()
   let failPrompt = true
   const draft = makeDraftClient({
     prompt: async (payload) => {
       if (failPrompt) throw new TypeError("network down")
-      accepted.set(payload.messageID!, payload)
+      receipts.prompt(payload)
     },
-    lookup: (id) => {
-      const payload = accepted.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
+    lookup: receipts.lookup,
   })
   const view = await mountDraft(draft.client)
   try {
@@ -2983,16 +2926,7 @@ for (const variant of [undefined, "retired", "high", "default"]) {
 test("a Chat draft creates with the companion and never passes a Soul", async () => {
   resetDraftBucket(draftCompanion, "chat")
   writeDraftIdentity(draftBucket(draftCompanion, "chat"), { agent: "plan" })
-  const stored = new Map<string, PromptPayload>()
-  const draft = makeDraftClient({
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
-  })
+  const draft = makeDraftClient(promptReceipts())
   const view = await mountDraft(draft.client, { mode: "chat", ownerID: draftCompanion })
   try {
     typeDraft(view.root, "chat first")
@@ -3029,11 +2963,7 @@ function rejectStorageWrites(onlyKey?: string) {
 
 test("a mounted draft can still finish its authorized send when storage rejects writes", async () => {
   resetDraftBucket()
-  const accepted = new Map<string, PromptPayload>()
-  const client = makeDraftClient({
-    prompt: (value) => accepted.set(value.messageID!, value),
-    lookup: (id) => (accepted.has(id) ? storedDraftUser(accepted.get(id)!) : undefined),
-  })
+  const client = makeDraftClient(promptReceipts())
   const view = await mountDraft(client.client)
   try {
     using noStorage = rejectStorageWrites()
@@ -3051,16 +2981,13 @@ test("a late first-send confirmation cannot clear a newer draft's prepared sessi
   resetDraftBucket()
   const bucket = draftBucket()
   const gate = Promise.withResolvers<void>()
-  const stored = new Map<string, PromptPayload>()
+  const receipts = promptReceipts()
   const draft = makeDraftClient({
     prompt: async (payload) => {
-      stored.set(payload.messageID!, payload)
+      receipts.prompt(payload)
       await gate.promise
     },
-    lookup: (id) => {
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
+    lookup: receipts.lookup,
   })
   const first = await mountDraft(draft.client)
   typeDraft(first.root, "old first send")
@@ -3089,18 +3016,12 @@ test("a late create from an abandoned first send cannot take over the same bucke
   resetDraftBucket()
   const bucket = draftBucket()
   const creates: Array<(session: Session) => void> = []
-  const stored = new Map<string, PromptPayload>()
+  const receipts = promptReceipts()
   let confirmB = false
   const draft = makeDraftClient({
     create: () => new Promise<Session>((resolve) => creates.push(resolve)),
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      if (!confirmB) return undefined
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
+    prompt: receipts.prompt,
+    lookup: (id) => confirmB ? receipts.lookup(id) : undefined,
   })
   const first = await mountDraft(draft.client)
   typeDraft(first.root, "send A")
@@ -3178,18 +3099,12 @@ test("an undiscarded late first send still records its prepared session and unlo
   resetDraftBucket()
   const bucket = draftBucket()
   const creates: Array<(session: Session) => void> = []
-  const stored = new Map<string, PromptPayload>()
+  const receipts = promptReceipts()
   let confirm = false
   const draft = makeDraftClient({
     create: () => new Promise<Session>((resolve) => creates.push(resolve)),
-    prompt: (payload) => {
-      stored.set(payload.messageID!, payload)
-    },
-    lookup: (id) => {
-      if (!confirm) return undefined
-      const payload = stored.get(id)
-      return payload ? storedDraftUser(payload) : undefined
-    },
+    prompt: receipts.prompt,
+    lookup: (id) => confirm ? receipts.lookup(id) : undefined,
   })
   const first = await mountDraft(draft.client)
   typeDraft(first.root, "slow first send")

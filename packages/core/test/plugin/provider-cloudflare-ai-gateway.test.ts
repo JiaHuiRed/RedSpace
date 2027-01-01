@@ -60,6 +60,28 @@ mock.module("ai-gateway-provider/providers/unified", () => ({
   },
 }))
 
+function gatewaySdk(options: Record<string, unknown> = {}, modelID = "openai/gpt-5", pkg = "ai-gateway-provider") {
+  return Effect.gen(function* () {
+    const plugin = yield* PluginV2.Service
+    yield* plugin.add(CloudflareAIGatewayPlugin)
+    return yield* plugin.trigger(
+      "aisdk.sdk",
+      {
+        model: model("cloudflare-ai-gateway", modelID),
+        package: pkg,
+        options: { name: "cloudflare-ai-gateway", ...options },
+      },
+      {},
+    )
+  })
+}
+
+function withoutGatewayCredentials() {
+  return cloudflareEnv({
+    CLOUDFLARE_ACCOUNT_ID: undefined, CLOUDFLARE_GATEWAY_ID: undefined, CLOUDFLARE_API_TOKEN: undefined,
+  })
+}
+
 describe("CloudflareAIGatewayPlugin", () => {
   it.effect("requires account, gateway, and token before creating the unified SDK", () =>
     withEnv(
@@ -69,16 +91,7 @@ describe("CloudflareAIGatewayPlugin", () => {
       },
       () =>
         Effect.gen(function* () {
-          const plugin = yield* PluginV2.Service
-          yield* plugin.add(CloudflareAIGatewayPlugin)
-          const result = yield* plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
-              options: { name: "cloudflare-ai-gateway" },
-            },
-            {},
-          )
+          const result = yield* gatewaySdk()
           expect(result.sdk.languageModel("openai/gpt-5")).toBeDefined()
         }),
     ),
@@ -88,20 +101,10 @@ describe("CloudflareAIGatewayPlugin", () => {
     withEnv(cloudflareEnv(), () =>
       Effect.gen(function* () {
         resetCalls()
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(CloudflareAIGatewayPlugin)
-
-        yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
-            options: {
-              name: "cloudflare-ai-gateway", metadata: { invoked_by: "test", project: "redcode" },
-              cacheTtl: 300, cacheKey: "cache-key", skipCache: true, collectLog: false,
-            },
-          },
-          {},
-        )
+        yield* gatewaySdk({
+          metadata: { invoked_by: "test", project: "redcode" },
+          cacheTtl: 300, cacheKey: "cache-key", skipCache: true, collectLog: false,
+        })
 
         expect(aiGatewayCalls).toHaveLength(1)
         expect(aiGatewayCalls[0]).toEqual({
@@ -119,20 +122,9 @@ describe("CloudflareAIGatewayPlugin", () => {
     withEnv(cloudflareEnv(), () =>
       Effect.gen(function* () {
         resetCalls()
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(CloudflareAIGatewayPlugin)
-
-        yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
-            options: {
-              name: "cloudflare-ai-gateway",
-              headers: { "cf-aig-metadata": JSON.stringify({ invoked_by: "header", project: "redcode" }) },
-            },
-          },
-          {},
-        )
+        yield* gatewaySdk({
+          headers: { "cf-aig-metadata": JSON.stringify({ invoked_by: "header", project: "redcode" }) },
+        })
 
         expect(aiGatewayCalls[0]?.options).toMatchObject({ metadata: { invoked_by: "header", project: "redcode" } })
       }),
@@ -143,20 +135,7 @@ describe("CloudflareAIGatewayPlugin", () => {
     withEnv(cloudflareEnv(), () =>
       Effect.gen(function* () {
         resetCalls()
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(CloudflareAIGatewayPlugin)
-
-        yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
-            options: {
-              name: "cloudflare-ai-gateway", accountId: "auth-account", gateway: "auth-gateway",
-              apiKey: "auth-token",
-            },
-          },
-          {},
-        )
+        yield* gatewaySdk({ accountId: "auth-account", gateway: "auth-gateway", apiKey: "auth-token" })
 
         expect(aiGatewayCalls[0]).toMatchObject({
           accountId: "env-account", gateway: "env-gateway", apiKey: "env-token",
@@ -166,32 +145,15 @@ describe("CloudflareAIGatewayPlugin", () => {
   )
 
   it.effect("accepts gatewayId metadata copied from auth into provider options", () =>
-    withEnv(
-      cloudflareEnv({
-        CLOUDFLARE_ACCOUNT_ID: undefined, CLOUDFLARE_GATEWAY_ID: undefined, CLOUDFLARE_API_TOKEN: undefined,
+    withEnv(withoutGatewayCredentials(), () =>
+      Effect.gen(function* () {
+        resetCalls()
+        yield* gatewaySdk({ accountId: "auth-account", gatewayId: "auth-gateway", apiKey: "auth-token" })
+
+        expect(aiGatewayCalls[0]).toMatchObject({
+          accountId: "auth-account", gateway: "auth-gateway", apiKey: "auth-token",
+        })
       }),
-      () =>
-        Effect.gen(function* () {
-          resetCalls()
-          const plugin = yield* PluginV2.Service
-          yield* plugin.add(CloudflareAIGatewayPlugin)
-
-          yield* plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
-              options: {
-                name: "cloudflare-ai-gateway", accountId: "auth-account", gatewayId: "auth-gateway",
-                apiKey: "auth-token",
-              },
-            },
-            {},
-          )
-
-          expect(aiGatewayCalls[0]).toMatchObject({
-            accountId: "auth-account", gateway: "auth-gateway", apiKey: "auth-token",
-          })
-        }),
     ),
   )
 
@@ -199,108 +161,45 @@ describe("CloudflareAIGatewayPlugin", () => {
     withEnv(cloudflareEnv({ CLOUDFLARE_API_TOKEN: undefined, CF_AIG_TOKEN: "cf-aig-token" }), () =>
       Effect.gen(function* () {
         resetCalls()
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(CloudflareAIGatewayPlugin)
-
-        yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
-            options: { name: "cloudflare-ai-gateway" },
-          },
-          {},
-        )
+        yield* gatewaySdk()
 
         expect(aiGatewayCalls[0]).toMatchObject({ apiKey: "cf-aig-token" })
       }),
     ),
   )
 
-  it.effect("does not create an SDK when account and gateway IDs are missing", () =>
-    withEnv(cloudflareEnv({ CLOUDFLARE_ACCOUNT_ID: undefined, CLOUDFLARE_GATEWAY_ID: undefined }), () =>
-      Effect.gen(function* () {
-        resetCalls()
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(CloudflareAIGatewayPlugin)
-
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
-            options: { name: "cloudflare-ai-gateway" },
-          },
-          {},
-        )
-
-        expect(result.sdk).toBeUndefined()
-        expect(aiGatewayCalls).toHaveLength(0)
-      }),
-    ),
-  )
-
-  it.effect("does not create an SDK when the token is missing", () =>
-    withEnv(cloudflareEnv({ CLOUDFLARE_API_TOKEN: undefined, CF_AIG_TOKEN: undefined }), () =>
-      Effect.gen(function* () {
-        resetCalls()
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(CloudflareAIGatewayPlugin)
-
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
-            options: { name: "cloudflare-ai-gateway" },
-          },
-          {},
-        )
-
-        expect(result.sdk).toBeUndefined()
-        expect(aiGatewayCalls).toHaveLength(0)
-      }),
-    ),
-  )
-
-  it.effect("does not replace a configured baseURL with the Cloudflare AI Gateway SDK", () =>
-    withEnv(
-      cloudflareEnv({
-        CLOUDFLARE_ACCOUNT_ID: undefined, CLOUDFLARE_GATEWAY_ID: undefined, CLOUDFLARE_API_TOKEN: undefined,
-      }),
-      () =>
+  for (const { title, env, options } of [
+    {
+      title: "does not create an SDK when account and gateway IDs are missing",
+      env: cloudflareEnv({ CLOUDFLARE_ACCOUNT_ID: undefined, CLOUDFLARE_GATEWAY_ID: undefined }),
+    },
+    {
+      title: "does not create an SDK when the token is missing",
+      env: cloudflareEnv({ CLOUDFLARE_API_TOKEN: undefined, CF_AIG_TOKEN: undefined }),
+    },
+    {
+      title: "does not replace a configured baseURL with the Cloudflare AI Gateway SDK",
+      env: withoutGatewayCredentials(),
+      options: { baseURL: "https://proxy.example/v1" },
+    },
+  ]) {
+    it.effect(title, () =>
+      withEnv(env, () =>
         Effect.gen(function* () {
           resetCalls()
-          const plugin = yield* PluginV2.Service
-          yield* plugin.add(CloudflareAIGatewayPlugin)
-
-          const result = yield* plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "ai-gateway-provider",
-              options: { name: "cloudflare-ai-gateway", baseURL: "https://proxy.example/v1" },
-            },
-            {},
-          )
-
+          const result = yield* gatewaySdk(options)
           expect(result.sdk).toBeUndefined()
           expect(aiGatewayCalls).toHaveLength(0)
         }),
-    ),
-  )
+      ),
+    )
+  }
 
   it.effect("maps provider/model IDs through the unified Cloudflare provider unchanged", () =>
     withEnv(cloudflareEnv(), () =>
       Effect.gen(function* () {
         resetCalls()
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(CloudflareAIGatewayPlugin)
-
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("cloudflare-ai-gateway", "anthropic/claude-sonnet-4-5"),
-            package: "ai-gateway-provider", options: { name: "cloudflare-ai-gateway" },
-          },
-          {},
-        )
+        const result = yield* gatewaySdk({}, "anthropic/claude-sonnet-4-5")
 
         expect(result.sdk.languageModel("anthropic/claude-sonnet-4-5")).toEqual({
           modelId: { unifiedModelID: "anthropic/claude-sonnet-4-5" }, provider: "cloudflare-ai-gateway",
@@ -316,17 +215,7 @@ describe("CloudflareAIGatewayPlugin", () => {
     withEnv(cloudflareEnv(), () =>
       Effect.gen(function* () {
         resetCalls()
-        const plugin = yield* PluginV2.Service
-        yield* plugin.add(CloudflareAIGatewayPlugin)
-
-        const result = yield* plugin.trigger(
-          "aisdk.sdk",
-          {
-            model: model("cloudflare-ai-gateway", "openai/gpt-5"), package: "@ai-sdk/openai-compatible",
-            options: { name: "cloudflare-ai-gateway" },
-          },
-          {},
-        )
+        const result = yield* gatewaySdk({}, "openai/gpt-5", "@ai-sdk/openai-compatible")
 
         expect(result.sdk).toBeUndefined()
         expect(aiGatewayCalls).toHaveLength(0)

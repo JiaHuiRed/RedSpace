@@ -164,7 +164,7 @@ type TextRequest = (Input & { kind: "side"; persona: string }) | (Standalone & {
   model: Input["model"]
   affinity: string
   persona: string
-  transcript: string
+  transcript: string | { before: string; images: readonly string[]; after: string }
 }
 
 export const makeStandalone = Effect.gen(function* () {
@@ -190,6 +190,8 @@ export const makeTextStream = Effect.gen(function* () {
         ProviderID.make(input.model.providerID),
         ModelID.make(input.model.modelID),
       )
+      const group = input.kind === "group"
+      if (group && typeof input.transcript !== "string" && !model.capabilities.input.image) return failure("vision")
       if (!model.capabilities.input.text || !model.capabilities.output.text) return failure("model")
       const [language, cfg, credentials, catalog] = yield* Effect.all(
         [providers.getLanguage(model), config.get(), auth.all(), providers.list()],
@@ -200,15 +202,23 @@ export const makeTextStream = Effect.gen(function* () {
       const provider = catalog[model.providerID]
       const redact = modelContentRedactor(credentials, cfg, catalog)
       const standalone = input.kind === "standalone"
-      const group = input.kind === "group"
       const system = group ? redact(input.persona) : standalone
         ? "Answer this standalone text request using only its contents."
         : SYSTEM + redact(input.persona)
       if (Buffer.byteLength(system) > Soul.MAX_SOUL_BYTES + (group ? 4096 : Buffer.byteLength(SYSTEM) + 256 + 5))
         return failure("identity")
-      const turns: ModelMessage[] = standalone || group
-        ? [{ role: "user", content: redact(group ? input.transcript : input.prompt) }]
-        : messages(input, redact)
+      const turns: ModelMessage[] = []
+      if (standalone || group) {
+        const text = group ? input.transcript : input.prompt
+        turns.push({
+          role: "user",
+          content: typeof text === "string" ? redact(text) : [
+            { type: "text", text: redact(text.before) },
+            ...text.images.map((image) => ({ type: "image" as const, image })),
+            { type: "text", text: redact(text.after) },
+          ],
+        })
+      } else turns.push(...messages(input, redact))
 
       // Never share a provider thread, tool hooks, arbitrary request overrides or a diagnostic bucket with the main loop.
       // Group routing is stable per speaker. Cancellation and diagnostics still belong to one request.

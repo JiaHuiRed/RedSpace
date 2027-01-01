@@ -200,11 +200,13 @@ const scenarios: Scenario[] = [
     .post("/global/storage/attachments", "global.storageAttachments")
     .global()
     .mutating()
-    .at(() => ({ path: "/global/storage/attachments", body: { action: "scan" } }))
+    .at(() => ({ path: "/global/storage/attachments", body: { action: "scan", mode: "compact" } }))
     .json(200, (body) => {
       object(body)
       check(body.phase === "ready" || body.phase === "scanning", "expected a read-only scan")
       check(body.changedParts === 0 && typeof body.token === "string", "expected a preview")
+      check(body.mode === "compact" && typeof body.targetParts === "number" && typeof body.targetFiles === "number", "expected compact targets")
+      check(typeof body.estimatedPayloadSavingsBytes === "number", "expected estimated payload savings")
     }),
   http.protected
     .get("/global/event", "global.event")

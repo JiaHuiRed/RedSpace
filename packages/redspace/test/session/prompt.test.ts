@@ -3946,6 +3946,27 @@ it.instance("pending steer stays editable and cancellable until promotion, then 
   expect(yield* sessions.promotePendingSteer(chat.id)).toBeUndefined()
 })
 
+const submitPendingSteer = Effect.fnUntraced(function* (
+  sessionID: SessionID,
+  text: string,
+  timeoutMessage = "steer never landed as pending_steer",
+) {
+  const prompt = yield* SessionPrompt.Service
+  const steerID = MessageID.ascending()
+  const steerFiber = yield* prompt
+    .prompt(buildPrompt(sessionID, text, { messageID: steerID, delivery: "steer" }))
+    .pipe(Effect.forkChild)
+  yield* pollWithTimeout(
+    Effect.gen(function* () {
+      const message = yield* MessageV2.get({ sessionID, messageID: steerID }).pipe(Effect.option)
+      if (Option.isNone(message) || message.value.info.role !== "user") return
+      if (message.value.info.delivery === "pending_steer") return true
+    }),
+    timeoutMessage,
+  )
+  return { steerID, steerFiber }
+})
+
 it.instance("busy steer lands as pending_steer and reaches the model only after promotion", function* () {
   const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), busy_enter: "steer" }))
   const { prompt, sessions } = yield* promptServices
@@ -3964,21 +3985,7 @@ it.instance("busy steer lands as pending_steer and reaches the model only after 
   yield* llm.wait(1)
 
   // runner busy：引导落 pending_steer（可编辑的待消费形态）
-  const steerID = MessageID.ascending()
-  const steer = yield* prompt
-    .prompt(buildPrompt(chat.id, "steer mid-turn", { messageID: steerID, delivery: "steer" }))
-    .pipe(Effect.forkChild)
-  yield* pollWithTimeout(
-    Effect.gen(function* () {
-      const message = yield* MessageV2.get({ sessionID: chat.id, messageID: steerID }).pipe(Effect.option)
-      return Option.isSome(message) &&
-        message.value.info.role === "user" &&
-        message.value.info.delivery === "pending_steer"
-        ? (true as const)
-        : undefined
-    }),
-    "steer never landed as pending_steer",
-  )
+  const { steerID, steerFiber } = yield* submitPendingSteer(chat.id, "steer mid-turn")
 
   // 未领取：挂起中的请求看不到引导
   const hidden = yield* llm.hits
@@ -3986,7 +3993,7 @@ it.instance("busy steer lands as pending_steer and reaches the model only after 
 
   held.resolve()
   yield* Fiber.join(run).pipe(Effect.timeout("10 seconds"))
-  yield* Fiber.join(steer).pipe(Effect.timeout("10 seconds"))
+  yield* Fiber.join(steerFiber).pipe(Effect.timeout("10 seconds"))
   const hits = yield* llm.hits
   expect(hits).toHaveLength(3)
   const first = wireBody(hits[0]).messages
@@ -4019,21 +4026,7 @@ it.instance("steer pending at turn end is consumed by submitter retry exactly on
     .pipe(Effect.forkChild)
   yield* llm.wait(1)
 
-  const steerID = MessageID.ascending()
-  const steerFiber = yield* prompt
-    .prompt(buildPrompt(chat.id, "steer at the very end", { messageID: steerID, delivery: "steer" }))
-    .pipe(Effect.forkChild)
-  yield* pollWithTimeout(
-    Effect.gen(function* () {
-      const message = yield* MessageV2.get({ sessionID: chat.id, messageID: steerID }).pipe(Effect.option)
-      return Option.isSome(message) &&
-        message.value.info.role === "user" &&
-        message.value.info.delivery === "pending_steer"
-        ? (true as const)
-        : undefined
-    }),
-    "steer never landed as pending_steer",
-  )
+  const { steerID, steerFiber } = yield* submitPendingSteer(chat.id, "steer at the very end")
 
   held.resolve()
   yield* Fiber.join(run).pipe(Effect.timeout("10 seconds"))
@@ -4063,19 +4056,9 @@ it.instance("steer accepted during native compaction reaches the next request on
     .pipe(Effect.forkChild)
   yield* awaitWithTimeout(llm.wait(1), "native compaction summary did not start", "10 seconds")
 
-  const steerID = MessageID.ascending()
-  const steerFiber = yield* prompt
-    .prompt(buildPrompt(chat.id, "include the late steer", { messageID: steerID, delivery: "steer" }))
-    .pipe(Effect.forkChild)
-  yield* pollWithTimeout(
-    Effect.gen(function* () {
-      const message = yield* MessageV2.get({ sessionID: chat.id, messageID: steerID }).pipe(Effect.option)
-      return Option.isSome(message) &&
-        message.value.info.role === "user" &&
-        message.value.info.delivery === "pending_steer"
-        ? (true as const)
-        : undefined
-    }),
+  const { steerID, steerFiber } = yield* submitPendingSteer(
+    chat.id,
+    "include the late steer",
     "steer never became pending during compaction",
   )
   const summary = JSON.stringify((yield* llm.hits)[0].body)
@@ -4118,19 +4101,9 @@ finalFlushIt.instance("steer accepted after transcript flush is retried exactly 
   yield* awaitWithTimeout(Deferred.await(entered), "run did not reach final transcript barrier", "5 seconds")
   expect(yield* runState.isBusy(chat.id)).toBe(true)
 
-  const steerID = MessageID.ascending()
-  const steerFiber = yield* prompt
-    .prompt(buildPrompt(chat.id, "arrived after transcript flush", { messageID: steerID, delivery: "steer" }))
-    .pipe(Effect.forkChild)
-  yield* pollWithTimeout(
-    Effect.gen(function* () {
-      const message = yield* MessageV2.get({ sessionID: chat.id, messageID: steerID }).pipe(Effect.option)
-      return Option.isSome(message) &&
-        message.value.info.role === "user" &&
-        message.value.info.delivery === "pending_steer"
-        ? (true as const)
-        : undefined
-    }),
+  const { steerID, steerFiber } = yield* submitPendingSteer(
+    chat.id,
+    "arrived after transcript flush",
     "final-flush steer never became pending",
   )
   expect(JSON.stringify((yield* llm.hits)[0].body)).not.toContain("arrived after transcript flush")
@@ -4201,21 +4174,7 @@ it.instance("pending steer survives cancel without replaying stale wire input in
     .pipe(Effect.forkChild)
   yield* llm.wait(1)
 
-  const steerID = MessageID.ascending()
-  const steerFiber = yield* prompt
-    .prompt(buildPrompt(chat.id, steerText, { messageID: steerID, delivery: "steer" }))
-    .pipe(Effect.forkChild)
-  yield* pollWithTimeout(
-    Effect.gen(function* () {
-      const message = yield* MessageV2.get({ sessionID: chat.id, messageID: steerID }).pipe(Effect.option)
-      return Option.isSome(message) &&
-        message.value.info.role === "user" &&
-        message.value.info.delivery === "pending_steer"
-        ? (true as const)
-        : undefined
-    }),
-    "steer never landed as pending_steer",
-  )
+  const { steerFiber } = yield* submitPendingSteer(chat.id, steerText)
 
   yield* prompt.cancel(chat.id)
   yield* Fiber.join(run).pipe(Effect.timeout("10 seconds"))

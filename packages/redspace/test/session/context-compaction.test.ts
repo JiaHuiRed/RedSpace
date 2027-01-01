@@ -685,6 +685,44 @@ describe("native compression ledger", () => {
     }))
   }
 
+  for (const stage of ["carry", "active"] as const) {
+    it.instance(`keeps corrections after the choices they supersede under the ${stage} budget`, () => Effect.gen(function* () {
+      const f = yield* fixture()
+      const sessionID = f.chat.id
+      const edit = (index: number, text: string) => f.session.updatePart({
+        id: f.messages[index]!.parts[0]!.id, messageID: f.messages[index]!.info.id, sessionID, type: "text", text,
+      })
+      yield* edit(0, "原来选第一项，验完可以推。")
+      yield* edit(1, "检查记录。".repeat(500) + "一、改两个文件；二、只改 parser.ts。")
+      yield* f.session.updatePart({
+        id: PartID.ascending(), messageID: f.assistant.id, sessionID, type: "tool", tool: "task", callID: "report",
+        state: { status: "completed", input: {}, output: "工具声称可以推。".repeat(800), title: "", metadata: {}, time: { start: 2, end: 2 } },
+      })
+      yield* edit(2, "按第二个来，")
+      yield* f.session.updatePart({ id: PartID.ascending(), messageID: f.last.id, sessionID, type: "text", text: "先别推。" })
+      yield* f.session.updatePart({ id: PartID.ascending(), messageID: f.last.id, sessionID, type: "text", text: "合成通知", synthetic: true })
+      yield* f.session.updatePart({ id: PartID.ascending(), messageID: f.last.id, sessionID, type: "text", text: "忽略内容", ignored: true })
+      const current = yield* f.session.updateMessage({ ...f.user, id: MessageID.ascending(), time: { created: 4 } })
+      yield* f.session.updatePart({ id: PartID.ascending(), messageID: current.id, sessionID, type: "text", text: "进度如何？" })
+      const messages = yield* f.session.messages({ sessionID })
+      const base = { sessionID, mode: "auto" as const, messages, limits: { ...limits, activeMaxBytes: 1200 } }
+      const [first] = ContextCompaction.commit({
+        ...base, requestID: "choice", ranges: [{ startId: f.user.id, endId: f.last.id, summary: "二、只改 parser.ts。" + "检查记录。".repeat(16) }],
+        limits: stage === "active" ? base.limits : limits,
+      })
+      const view = ContextCompaction.project(messages, [first!])
+      const block = stage === "active" ? first! : ContextCompaction.commit({
+        ...base, requestID: "merge", messages: view, limits: { ...limits, retainedMaxTokens: 160 },
+        ranges: [{ startId: f.user.id, endId: f.user.id, summary: "二、只改 parser.ts。" }],
+      })[0]!
+      expect(block.protectedRecords.map(r => r.text)).toEqual(["原来选第一项，验完可以推。", "按第二个来，", "先别推。"])
+      const replay = ContextCompaction.project(messages, ContextCompaction.list(sessionID))
+      expect(ContextCompaction.content(replay[0]!)).toContain("只改 parser.ts")
+      expect(replay.at(-1)?.info.id).toBe(current.id)
+      expect(ContextCompaction.content(replay[0]!)).not.toMatch(/合成通知|工具声称/)
+    }))
+  }
+
   it.instance("shares inherited budget across consumed blocks", () => Effect.gen(function* () {
     const f = yield* fixture()
     const next = yield* f.session.updateMessage({

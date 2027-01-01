@@ -97,7 +97,10 @@ test("existing companion retries a deleted first-chat session and resumes the re
   await expect(page).toHaveURL(new RegExp(`#chat/${friend.id}/${replacement.id}$`))
   expect(events).toEqual([`create:${deleted.id}`, "rejected", "missing", `create:${replacement.id}`])
   const binding = {
-    mode: "chat", companionID: friend.id, directory: friend.directory,
+    mode: "chat",
+    companionID: friend.id,
+    directory: friend.directory,
+    agent: "redmind",
     model: { providerID: fixture.provider.default.providerID, id: fixture.provider.default.modelID },
   }
   expect(creates).toEqual([binding, binding])
@@ -106,24 +109,21 @@ test("existing companion retries a deleted first-chat session and resumes the re
   const reader = page.locator('main [data-component="session-reader"]:not([data-draft])')
   await expect(reader).toBeVisible()
   await expect(reader.locator('[data-action="choose-soul"]')).toHaveCount(0)
-  // V2 has no Chat archive toggle. Reload the live session and re-enter it through its companion's recents.
   await page.reload()
-  await expect(page.locator('main[data-workspace="chat"]')).toBeVisible()
+  await expect(reader).toBeVisible()
   const back = page.locator("nav.gui-v2-crumbs").getByRole("link", { name: friend.name, exact: true })
   await back.click()
   await page.locator('[data-action="new-session"]').click()
   await expect(draft).toHaveValue("")
   await back.click()
-  const recent = page.locator(`[data-session-id="${replacement.id}"] a`)
+  const recent = page.locator(`.gui-v2-companion-recents-cards [data-session-id="${replacement.id}"] a`)
   await expect(recent).toContainText(replacement.title)
   await recent.click()
   await expect(page).toHaveURL(new RegExp(`#chat/${friend.id}/${replacement.id}$`))
-  const toggle = page.locator('[data-action="toggle-sidebar"]')
-  if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click()
-  await page.locator(`[data-rail-owner="${fixture.project.id}"]`).click()
-  await expect(page.locator('main[data-workspace="code"]')).toBeVisible()
-  await expect(page.locator('[data-component="workbench-home"]')).toBeVisible()
+  await expect(reader).toBeVisible()
+  await expect(draft).toBeEditable()
   expect(creates).toHaveLength(2)
+  expect(prompts).toHaveLength(1)
   expect(errors).toEqual([])
 })
 

@@ -29,6 +29,42 @@ void mock.module("google-auth-library", () => ({
   },
 }))
 
+function loadVertex(
+  config: { project?: string; location?: string } = {},
+  endpoint: ProviderV2.Endpoint = {
+    type: "aisdk",
+    package: "@ai-sdk/openai-compatible",
+    url: "https://${GOOGLE_VERTEX_ENDPOINT}/v1/projects/${GOOGLE_VERTEX_PROJECT}/locations/${GOOGLE_VERTEX_LOCATION}",
+  },
+) {
+  return Effect.gen(function* () {
+    const plugin = yield* PluginV2.Service
+    const catalog = yield* Catalog.Service
+    yield* plugin.add(GoogleVertexPlugin)
+    const load = yield* catalog.loader()
+    yield* load((catalog) =>
+      catalog.provider.update(ProviderV2.ID.make("google-vertex"), (provider) => {
+        provider.endpoint = endpoint
+        Object.assign(provider.options.aisdk.provider, config)
+      }),
+    )
+    const provider = yield* catalog.provider.get(ProviderV2.ID.make("google-vertex"))
+    return { plugin, provider }
+  })
+}
+
+function vertexSdk(plugin: PluginV2.Interface, pkg = "@ai-sdk/google-vertex") {
+  return plugin.trigger(
+    "aisdk.sdk",
+    {
+      model: model("google-vertex", "gemini", { endpoint: { type: "aisdk", package: pkg } }),
+      package: pkg,
+      options: { name: "google-vertex" },
+    },
+    {},
+  )
+}
+
 describe("GoogleVertexPlugin", () => {
   it.effect("resolves project and location from env using legacy precedence", () =>
     withEnv(
@@ -39,19 +75,7 @@ describe("GoogleVertexPlugin", () => {
       },
       () =>
         Effect.gen(function* () {
-          const plugin = yield* PluginV2.Service
-          const catalog = yield* Catalog.Service
-          yield* plugin.add(GoogleVertexPlugin)
-          const load = yield* catalog.loader()
-          yield* load((catalog) =>
-            catalog.provider.update(ProviderV2.ID.make("google-vertex"), (provider) => {
-              provider.endpoint = {
-                type: "aisdk", package: "@ai-sdk/openai-compatible",
-                url: "https://${GOOGLE_VERTEX_ENDPOINT}/v1/projects/${GOOGLE_VERTEX_PROJECT}/locations/${GOOGLE_VERTEX_LOCATION}",
-              }
-            }),
-          )
-          const provider = yield* catalog.provider.get(ProviderV2.ID.make("google-vertex"))
+          const { provider } = yield* loadVertex()
           expect(provider.options.aisdk.provider.project).toBe("google-cloud-project")
           expect(provider.options.aisdk.provider.location).toBe("google-vertex-location")
           expect(provider.endpoint).toEqual({
@@ -72,29 +96,8 @@ describe("GoogleVertexPlugin", () => {
       () =>
         Effect.gen(function* () {
           vertexOptions.length = 0
-          const plugin = yield* PluginV2.Service
-          const catalog = yield* Catalog.Service
-          yield* plugin.add(GoogleVertexPlugin)
-          const load = yield* catalog.loader()
-          yield* load((catalog) =>
-            catalog.provider.update(ProviderV2.ID.make("google-vertex"), (provider) => {
-              provider.endpoint = {
-                type: "aisdk", package: "@ai-sdk/openai-compatible",
-                url: "https://${GOOGLE_VERTEX_ENDPOINT}/v1/projects/${GOOGLE_VERTEX_PROJECT}/locations/${GOOGLE_VERTEX_LOCATION}",
-              }
-            }),
-          )
-          const provider = yield* catalog.provider.get(ProviderV2.ID.make("google-vertex"))
-          yield* plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("google-vertex", "gemini", {
-                endpoint: { type: "aisdk", package: "@ai-sdk/google-vertex" },
-              }),
-              package: "@ai-sdk/google-vertex", options: { name: "google-vertex" },
-            },
-            {},
-          )
+          const { plugin, provider } = yield* loadVertex()
+          yield* vertexSdk(plugin)
 
           expect(provider.options.aisdk.provider.project).toBe("vertex-project")
           expect(provider.endpoint).toEqual({
@@ -116,21 +119,7 @@ describe("GoogleVertexPlugin", () => {
       },
       () =>
         Effect.gen(function* () {
-          const plugin = yield* PluginV2.Service
-          const catalog = yield* Catalog.Service
-          yield* plugin.add(GoogleVertexPlugin)
-          const load = yield* catalog.loader()
-          yield* load((catalog) =>
-            catalog.provider.update(ProviderV2.ID.make("google-vertex"), (provider) => {
-              provider.endpoint = {
-                type: "aisdk", package: "@ai-sdk/openai-compatible",
-                url: "https://${GOOGLE_VERTEX_ENDPOINT}/v1/projects/${GOOGLE_VERTEX_PROJECT}/locations/${GOOGLE_VERTEX_LOCATION}",
-              }
-              provider.options.aisdk.provider.project = "config-project"
-              provider.options.aisdk.provider.location = "global"
-            }),
-          )
-          const provider = yield* catalog.provider.get(ProviderV2.ID.make("google-vertex"))
+          const { provider } = yield* loadVertex({ project: "config-project", location: "global" })
           expect(provider.options.aisdk.provider.project).toBe("config-project")
           expect(provider.options.aisdk.provider.location).toBe("global")
           expect(provider.endpoint).toEqual({
@@ -143,21 +132,7 @@ describe("GoogleVertexPlugin", () => {
 
   it.effect("keeps OpenAI-compatible Vertex endpoint templates regional for eu", () =>
     Effect.gen(function* () {
-      const plugin = yield* PluginV2.Service
-      const catalog = yield* Catalog.Service
-      yield* plugin.add(GoogleVertexPlugin)
-      const load = yield* catalog.loader()
-      yield* load((catalog) =>
-        catalog.provider.update(ProviderV2.ID.make("google-vertex"), (provider) => {
-          provider.endpoint = {
-            type: "aisdk", package: "@ai-sdk/openai-compatible",
-            url: "https://${GOOGLE_VERTEX_ENDPOINT}/v1/projects/${GOOGLE_VERTEX_PROJECT}/locations/${GOOGLE_VERTEX_LOCATION}",
-          }
-          provider.options.aisdk.provider.project = "config-project"
-          provider.options.aisdk.provider.location = "eu"
-        }),
-      )
-      const provider = yield* catalog.provider.get(ProviderV2.ID.make("google-vertex"))
+      const { provider } = yield* loadVertex({ project: "config-project", location: "eu" })
       expect(provider.endpoint).toEqual({
         type: "aisdk", package: "@ai-sdk/openai-compatible",
         url: "https://eu-aiplatform.googleapis.com/v1/projects/config-project/locations/eu",
@@ -173,17 +148,10 @@ describe("GoogleVertexPlugin", () => {
       },
       () =>
         Effect.gen(function* () {
-          const plugin = yield* PluginV2.Service
-          const catalog = yield* Catalog.Service
-          yield* plugin.add(GoogleVertexPlugin)
-          const load = yield* catalog.loader()
-          yield* load((catalog) =>
-            catalog.provider.update(ProviderV2.ID.make("google-vertex"), (provider) => {
-              provider.endpoint = { type: "aisdk", package: "@ai-sdk/google-vertex" }
-              provider.options.aisdk.provider.project = "config-project"
-            }),
+          const { provider } = yield* loadVertex(
+            { project: "config-project" },
+            { type: "aisdk", package: "@ai-sdk/google-vertex" },
           )
-          const provider = yield* catalog.provider.get(ProviderV2.ID.make("google-vertex"))
           expect(provider.options.aisdk.provider.project).toBe("config-project")
           expect(provider.options.aisdk.provider.location).toBe("us-central1")
         }),
@@ -198,16 +166,7 @@ describe("GoogleVertexPlugin", () => {
           vertexOptions.length = 0
           const plugin = yield* PluginV2.Service
           yield* plugin.add(GoogleVertexPlugin)
-          yield* plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("google-vertex", "gemini", {
-                endpoint: { type: "aisdk", package: "@ai-sdk/google-vertex" },
-              }),
-              package: "@ai-sdk/google-vertex", options: { name: "google-vertex" },
-            },
-            {},
-          )
+          yield* vertexSdk(plugin)
           expect(vertexOptions).toHaveLength(1)
           expect(vertexOptions[0].project).toBe("env-project")
           expect(vertexOptions[0].location).toBe("env-location")
@@ -243,17 +202,7 @@ describe("GoogleVertexPlugin", () => {
       }) as typeof fetch
       yield* Effect.acquireUseRelease(
         Effect.void,
-        () =>
-          plugin.trigger(
-            "aisdk.sdk",
-            {
-              model: model("google-vertex", "gemini", {
-                endpoint: { type: "aisdk", package: "@ai-sdk/openai-compatible" },
-              }),
-              package: "@ai-sdk/openai-compatible", options: { name: "google-vertex" },
-            },
-            {},
-          ),
+        () => vertexSdk(plugin, "@ai-sdk/openai-compatible"),
         () =>
           Effect.sync(() => {
             ;(globalThis as typeof globalThis & { fetch: typeof fetch }).fetch = originalFetch

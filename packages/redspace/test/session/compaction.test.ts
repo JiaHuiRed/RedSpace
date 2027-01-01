@@ -519,6 +519,9 @@ describe("session.compaction.process", () => {
         expect(captured).toContain("## Conversation Continuity")
         expect(captured).toContain("who said or experienced what")
         expect(captured).toContain("not permission to write a personal archive")
+        expect(captured).toContain("action, target and scope")
+        expect(captured).toContain("not user approval")
+        expect(captured).toContain("still in force")
         expect(captured).toContain("## Progress")
         const summary = summaryFor(yield* ssn.messages({ sessionID: chat.id }), input.parentID)
         expect(summary.info.error).toBeUndefined()
@@ -529,6 +532,55 @@ describe("session.compaction.process", () => {
       }))
     })
   }
+
+  itCompaction.instance("Codex portable handoff retains the options before a user correction across later steps", () => {
+    const codex = Layer.succeed(LLM.Service, LLM.Service.of({
+      prefixRoute: () => Effect.succeed({ codex: "fixture" }),
+      stream: (input) => {
+        input.codexTrigger?.accept({ scope: "fixture", itemId: "cmp_test", encryptedContent: "opaque", tokens: 10 })
+        return Stream.make(
+          LLMEvent.stepFinish({ index: 0, reason: "stop", usage: basicUsage() }),
+          LLMEvent.finish({ reason: "stop", usage: basicUsage() }),
+        )
+      },
+    }))
+    return Effect.gen(function* () {
+      const ssn = yield* SessionNs.Service
+      const root = (yield* TestInstance).directory
+      const chat = yield* ssn.create({})
+      yield* Effect.addFinalizer(() => ssn.remove(chat.id).pipe(Effect.orDie))
+      const first = yield* createUserMessage(chat.id, "给我两个方案。")
+      const options = yield* createAssistantMessage(chat.id, first.id, root)
+      yield* ssn.updatePart(textPart(chat.id, options.id, "正在检查配置。".repeat(150)))
+      yield* ssn.updatePart(textPart(chat.id, options.id, "以下是检查结果和可选范围。".repeat(60)))
+      yield* ssn.updatePart(textPart(chat.id, options.id, "一、修改全局设置；二、只改 parser.ts。"))
+      yield* ssn.updatePart({ ...textPart(chat.id, options.id, "hidden"), ignored: true })
+      const choice = yield* createUserMessage(chat.id, "按第二个来，先别推。")
+      for (let i = 0; i < 8; i++) {
+        const step = yield* createAssistantMessage(chat.id, choice.id, root)
+        yield* ssn.updatePart(textPart(chat.id, step.id, `step ${i}: ` + "x".repeat(i === 5 ? 7000 : 650)))
+      }
+      yield* createUserMessage(chat.id, "现在进度如何？")
+      yield* createSummaryCompaction(chat.id)
+      const messages = yield* ssn.messages({ sessionID: chat.id })
+      const input = compactionInput(chat.id, messages, "manual")
+      const result = yield* SessionCompaction.use.process(input)
+      expect(summaryFor(yield* ssn.messages({ sessionID: chat.id }), input.parentID).info.error).toBeUndefined()
+      expect(result).toBe("continue")
+      const block = ContextCompaction.list(chat.id)[0]!
+      expect(block.checkpoint?.itemId).toBe("cmp_test")
+      expect(block.summary).toContain("二、只改 parser.ts")
+      expect(block.summary).toContain(`before user ${choice.id}`)
+      expect(block.summary).toContain("step 5:")
+      expect(block.summary).not.toMatch(/hidden|先别推|现在进度|step 0:/)
+      expect(block.summary.length).toBeLessThanOrEqual(4096)
+      expect(ContextCompaction.render(block)).toContain("按第二个来，先别推。")
+    }).pipe(withCompaction({
+      llm: codex,
+      // Select through step 5, well beyond the separate 4,096-character excerpt budget.
+      config: cfg({ native: { ...nativeSettings(), summary_max_tokens: 2_000 } }),
+    }))
+  })
 
   for (const reuse of [true, false]) {
     itCompaction.instance(
@@ -1271,7 +1323,9 @@ describe("session.compaction.process", () => {
   it.instance("adds synthetic continue prompt when auto is enabled", function* () {
     const ssn = yield* SessionNs.Service
     const session = yield* ssn.create({})
-    const msg = yield* createUserMessage(session.id, "hello")
+    const msg = yield* createUserMessage(session.id, "只改 parser.ts。" + "背景".repeat(400) + "先别推。")
+    yield* ssn.updatePart({ ...textPart(session.id, msg.id, "忽略的旧许可"), ignored: true })
+    yield* ssn.updatePart({ ...textPart(session.id, msg.id, "自动提示"), synthetic: true })
     const msgs = yield* ssn.messages({ sessionID: session.id })
 
     const result = yield* SessionCompaction.use.process(compactionInput(session.id, msgs, "auto", msg.id))
@@ -1288,6 +1342,11 @@ describe("session.compaction.process", () => {
       // 编出「用户说"继续"」「用户说"先commit再测"」）。文案必须自报家门 + 带锚点。
       expect(text).toContain("[System notice]")
       expect(text).toContain("NOT sent by the user")
+      expect(text).toContain(msg.id)
+      expect(text).not.toMatch(/忽略的旧许可|自动提示/)
+      expect(text).toContain("只改 parser.ts。")
+      expect(text).toContain("omitted")
+      expect(text).toContain("先别推。")
       expect(text).toContain("Continue only if concrete steps remain")
       expect(text).not.toContain("Continue if you have next steps, or stop and ask")
     }

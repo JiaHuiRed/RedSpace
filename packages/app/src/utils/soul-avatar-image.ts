@@ -17,10 +17,14 @@ const invalidImage = (): never => {
 
 const dimensions = (mime: SoulAvatarImageInfo["mime"], width: number, height: number): SoulAvatarImageInfo => {
   if (!width || !height) invalidImage()
+  return { mime, width, height }
+}
+
+function checkAvatarSize(width: number, height: number) {
+  if (!width || !height) invalidImage()
   if (width > MAX_DIMENSION || height > MAX_DIMENSION || width * height > MAX_PIXELS) {
     throw new Error("IMAGE_DIMENSIONS_EXCEEDED")
   }
-  return { mime, width, height }
 }
 
 const u16be = (bytes: Uint8Array, offset: number) => (bytes[offset] << 8) | bytes[offset + 1]
@@ -97,12 +101,18 @@ const webp = (bytes: Uint8Array): SoulAvatarImageInfo => {
   return invalidImage()
 }
 
-export const inspectSoulAvatar = (bytes: Uint8Array): SoulAvatarImageInfo => {
-  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("IMAGE_FILE_TOO_LARGE")
+export const inspectImageHeader = (bytes: Uint8Array): SoulAvatarImageInfo => {
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return png(bytes)
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) return jpeg(bytes)
   if (bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return webp(bytes)
   return invalidImage()
+}
+
+export const inspectSoulAvatar = (bytes: Uint8Array): SoulAvatarImageInfo => {
+  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error("IMAGE_FILE_TOO_LARGE")
+  const info = inspectImageHeader(bytes)
+  checkAvatarSize(info.width, info.height)
+  return info
 }
 
 const decodeImage = async (file: File): Promise<{ image: CanvasImageSource; width: number; height: number; release: () => void }> => {
@@ -136,7 +146,7 @@ export const prepareSoulAvatar = async (file: File): Promise<string> => {
   const info = inspectSoulAvatar(new Uint8Array(await file.arrayBuffer()))
   const decoded = await decodeImage(file)
   try {
-    dimensions(info.mime, decoded.width, decoded.height)
+    checkAvatarSize(decoded.width, decoded.height)
     // 261008 Red JPEG EXIF 方向可交换宽高，仍分别检查解码前后的硬上限。
     if (
       (decoded.width !== info.width || decoded.height !== info.height) &&

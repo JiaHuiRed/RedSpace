@@ -31,29 +31,35 @@ type Client = ReturnType<typeof Database.Client>
 type Candidate = { id: string; hash: string }
 type Phase = "scanning" | "ready" | "applying" | "done" | "expired" | "cancelled" | "busy"
 type Action = "scan" | "continue" | "apply" | "cancel"
+type Mode = "duplicates" | "compact"
 
-function progress(phase: Phase, token = "") {
+function progress(phase: Phase, mode: Mode = "duplicates", token = "") {
   return {
     phase,
+    mode,
     token,
     scannedParts: 0,
     inlineFiles: 0,
     inlineBytes: 0,
     duplicates: 0,
     duplicateBytes: 0,
+    targetFiles: 0,
+    targetParts: 0,
+    estimatedPayloadSavingsBytes: 0,
     changedParts: 0,
     skippedParts: 0,
   }
 }
 
-function begin(db: Client) {
+function begin(db: Client, mode: Mode = "duplicates") {
   const end = db.get<{ n: number }>(sql`SELECT coalesce(max(rowid), 0) AS n FROM part`)!.n
   return {
-    result: progress("scanning", randomUUID()),
+    result: progress("scanning", mode, randomUUID()),
     cursor: 0,
     end,
-    first: new Map<string, Candidate>(),
-    duplicates: new Set<string>(),
+    first: new Map<string, { row: Candidate; savings: number }>(),
+    eligible: new Set<string>(),
+    shared: new Set<string>(),
     targets: new Set<Candidate>(),
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
   }
@@ -63,6 +69,8 @@ type Job = ReturnType<typeof begin>
 const jobs = new WeakMap<Client, Job>()
 // Avoid decoding unbounded historical tool results into JS strings.
 const limit = 48 * 1024 * 1024
+// Only for legacy singletons. Small BLOBs and their indexes can cost more pages than they save.
+const compactMinimum = 64 * 1024
 const hash = (raw: string) => createHash("sha256").update(raw).digest("hex")
 
 function inspect(db: Client, job: Job, id: string, raw: string) {
@@ -80,15 +88,31 @@ function inspect(db: Client, job: Job, id: string, raw: string) {
     job.result.inlineBytes += item.data.length
     row ??= { id, hash: hash(raw) }
     const first = job.first.get(item.digest)
-    if (!first && !db.get(sql`SELECT 1 FROM attachment_blob WHERE digest = ${item.digest}`)) {
-      job.first.set(item.digest, row)
+    const seen = !!first || job.eligible.has(item.digest)
+    if (!seen && db.get(sql`SELECT 1 FROM attachment_blob WHERE digest = ${item.digest}`)) job.shared.add(item.digest)
+    const duplicate = seen || job.shared.has(item.digest)
+    // Charge a new original only on its first occurrence. URL headers may differ for identical bytes.
+    const savings = Buffer.byteLength(file.url) - Buffer.byteLength(Attachment.marker + item.digest) -
+      (duplicate ? 0 : item.data.length)
+    if (!duplicate && (job.result.mode === "duplicates" || item.data.length < compactMinimum)) {
+      job.first.set(item.digest, { row, savings })
       continue
     }
-    if (first) job.targets.add(first)
+    if (first) {
+      job.first.delete(item.digest)
+      job.targets.add(first.row)
+      job.result.targetFiles++
+      job.result.estimatedPayloadSavingsBytes += first.savings
+    }
+    if (duplicate) {
+      job.result.duplicates++
+      job.result.duplicateBytes += item.data.length
+    }
+    job.eligible.add(item.digest)
     job.targets.add(row)
-    job.duplicates.add(item.digest)
-    job.result.duplicates++
-    job.result.duplicateBytes += item.data.length
+    job.result.targetFiles++
+    job.result.targetParts = job.targets.size
+    job.result.estimatedPayloadSavingsBytes += savings
   }
 }
 
@@ -128,15 +152,19 @@ function scan(db: Client, job: Job, until: number) {
 
 // Check the *whole* projected part before writing. Rows edited, removed or
 // migrated by another window after the preview must not be overwritten.
-function apply(row: Candidate, eligible: ReadonlySet<string>) {
+function apply(row: Candidate, job: Job) {
   return Database.transaction(
     (db) => {
       const current = db.get<{ data: string }>(
         sql`SELECT data FROM part WHERE id = ${row.id} AND length(CAST(data AS blob)) <= ${limit}`,
       )
       if (!current || hash(current.data) !== row.hash) return false
-      const { stored, pending } = Attachment.prepare(JSON.parse(current.data), eligible)
+      const { stored, pending } = Attachment.prepare(JSON.parse(current.data), job.eligible)
       if (!pending.size) return false
+      // A preview that promised reuse must not recreate a BLOB released by a different session.
+      for (const digest of pending.keys()) {
+        if (job.shared.has(digest) && !db.get(sql`SELECT 1 FROM attachment_blob WHERE digest = ${digest}`)) return false
+      }
       db.run(sql`UPDATE part SET data = ${JSON.stringify(stored)} WHERE id = ${row.id}`)
       Attachment.link(db, row.id, pending)
       return true
@@ -150,7 +178,7 @@ function advance(job: Job) {
   if (job.result.phase === "scanning") return scan(Database.Client(), job, until)
   if (job.result.phase !== "applying") return
   for (const row of job.targets) {
-    if (apply(row, job.duplicates)) job.result.changedParts++
+    if (apply(row, job)) job.result.changedParts++
     else job.result.skippedParts++
     job.targets.delete(row)
     if (performance.now() >= until && job.targets.size) return
@@ -160,11 +188,12 @@ function advance(job: Job) {
 
 // One bounded-lifetime plan per database. Only the client holding this
 // preview's token can turn it into writes. The API exposes aggregates only.
-export function attachments(input: { action: Action; token?: string }) {
+export function attachments(input: { action: Action; token?: string; mode?: Mode }) {
   const db = Database.Client()
   const existing = jobs.get(db)
-  if (input.action === "scan" && existing?.result.phase === "applying") return progress("busy")
-  const job = input.action === "scan" ? begin(db) : existing
+  if (input.action !== "scan" && input.mode !== undefined) return progress("expired")
+  if (input.action === "scan" && existing?.result.phase === "applying") return progress("busy", input.mode)
+  const job = input.action === "scan" ? begin(db, input.mode) : existing
   if (!job || (input.action !== "scan" && input.token !== job.result.token)) return progress("expired")
   clearTimeout(existing?.timer)
   jobs.delete(db)

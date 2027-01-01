@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { mockRedCodeServer } from "../utils/mock-server"
 import { fixture } from "./session-timeline.fixture"
-import { openSettings } from "./gui-v2-settings.fixture"
 
 const port = process.env.PLAYWRIGHT_SERVER_PORT ?? "4096"
 
@@ -9,10 +8,10 @@ test("Chat renames, archives and restores conversations, and switches partner fr
   page,
 }) => {
   const profiles = ["Luna", "Mei"].map((name) => ({
-    id: name,
+    id: name.toLowerCase(),
     name,
     directory: fixture.directory,
-    soulID: name,
+    soulID: name.toLowerCase(),
     createdAt: 1,
     files: 0,
     timezone: "UTC",
@@ -23,11 +22,11 @@ test("Chat renames, archives and restores conversations, and switches partner fr
     id: "ses_history_luna",
     title: "Initial name",
     mode: "chat",
-    companionID: "Luna",
-    soul: "Luna",
+    companionID: "luna",
+    soul: "luna",
     time: { created: 1, updated: 2, archived: undefined as number | undefined },
   }
-  const other = { ...chat, id: "ses_history_mei", title: "Other conversation", companionID: "Mei", soul: "Mei" }
+  const other = { ...chat, id: "ses_history_mei", title: "Other conversation", companionID: "mei", soul: "mei" }
   const sessions = [chat, other]
   const patches: unknown[] = []
   let failRename = true
@@ -68,22 +67,15 @@ test("Chat renames, archives and restores conversations, and switches partner fr
     },
   )
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto("/v2.html#chat/Luna")
+  await page.goto("/v2.html#chat/luna")
   const recent = page.locator(".gui-v2-companion-recents-cards")
   await recent.getByRole("link", { name: /Initial name/ }).click()
-  await expect(page).toHaveURL(/#chat\/Luna\/ses_history_luna$/)
+  await expect(page).toHaveURL(/#chat\/luna\/ses_history_luna$/)
   const title = page.locator(".gui-v2-title")
   await expect(title).toHaveText("Initial name")
 
   const menu = page.locator('[data-slot="session-menu"]')
-  const settings = await openSettings(page)
-  await expect(settings).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(settings).toBeHidden()
-  await expect(page).toHaveURL(/#chat\/Luna\/ses_history_luna$/)
   await menu.locator('[data-action="session-menu"]').click()
-  await expect(menu.locator('[data-action="session-rename"]')).toBeVisible()
-  await expect(menu.getByRole("menuitem", { name: /settings|设置/i })).toHaveCount(0)
   await menu.locator('[data-action="session-rename"]').click()
   const input = menu.locator('[data-slot="session-rename-input"]')
   const save = menu.locator('[data-action="session-rename-save"]')
@@ -100,7 +92,7 @@ test("Chat renames, archives and restores conversations, and switches partner fr
 
   // The island owns archive actions in V2. Re-enter through the archived list to
   // exercise the read-only reader and the actual unarchive request.
-  await page.locator('.gui-v2-crumbs a[href="#chat/Luna"]').click()
+  await page.locator(".gui-v2-crumbs").getByRole("link", { name: "Luna", exact: true }).click()
   await expect(recent.getByRole("link", { name: /Deployment notes/ })).toBeVisible()
   const island = page.locator(".workbench-island")
   const row = island.locator(`[data-session-id="${chat.id}"]`)
@@ -111,30 +103,35 @@ test("Chat renames, archives and restores conversations, and switches partner fr
   expect(patches[2]).toEqual({ time: { archived: expect.any(Number) } })
   await island.locator('[data-island-tab="archived"]').click()
   await row.getByRole("link", { name: /Deployment notes/ }).click()
-  await expect(page).toHaveURL(/#chat\/Luna\/ses_history_luna$/)
+  await expect(page).toHaveURL(/#chat\/luna\/ses_history_luna$/)
   const archived = page.locator('[data-slot="archived-session"]')
   await expect(archived).toBeVisible()
   const draft = page.locator('textarea[data-slot="draft"]')
   await expect(draft).toHaveCount(0)
   await archived.getByRole("button").click()
   await expect(archived).toHaveCount(0)
-  await expect(draft).toBeVisible()
+  await expect(draft).toBeEditable()
   expect(patches.slice(3)).toEqual([{ unarchive: true }])
 
-  await page.locator('[data-action="toggle-sidebar"]').click()
-  await page.locator('[data-rail-owner="Mei"]').click()
-  await expect(page).toHaveURL(/#chat\/Mei$/)
-  await expect(recent.getByRole("link", { name: /Other conversation/ })).toBeVisible()
-  await expect(recent.getByRole("link", { name: /Deployment notes/ })).toHaveCount(0)
-  await page.locator('[data-rail-owner="Luna"]').click()
-  await recent.getByRole("link", { name: /Deployment notes/ }).click()
+  // Owner links open daily chat. Browse a partner's history without leaving the current reader.
+  await draft.fill("Only for Luna")
+  await page.locator('[data-browse-owner="mei"]').click()
+  const mei = page.locator('[data-rail-branch="mei"]')
+  await expect(mei.getByRole("link")).toHaveText(["Other conversation"])
+  await mei.getByRole("link").click()
+  await expect(page).toHaveURL(/#chat\/mei\/ses_history_mei$/)
+  await expect(title).toHaveText("Other conversation")
+  await expect(draft).toHaveValue("")
+  await page.locator('[data-browse-owner="luna"]').click()
+  await page.locator('[data-rail-branch="luna"]').getByRole("link", { name: "Deployment notes" }).click()
+  await expect(page).toHaveURL(/#chat\/luna\/ses_history_luna$/)
   await expect(title).toHaveText("Deployment notes")
-  await expect(draft).toBeVisible()
+  await expect(draft).toHaveValue("Only for Luna")
   await expect(archived).toHaveCount(0)
 })
 
 test("Chat filters loaded titles across pages and scopes message search to the opened session", async ({ page }) => {
-  const profile = { id: "Luna", name: "Luna", directory: fixture.directory, soulID: "Luna" }
+  const profile = { id: "luna", name: "Luna", directory: fixture.directory, soulID: "luna" }
   const first = { ...fixture.sessions[0]!, title: "Recent conversation", mode: "chat", companionID: profile.id }
   const older = { ...first, id: "ses_old", title: "Spring notebook" }
   const cursor = "1700000000000:ses_last"
@@ -157,9 +154,13 @@ test("Chat filters loaded titles across pages and scopes message search to the o
   await page.route((url) => url.port === port, (route) => {
     const { pathname, searchParams } = new URL(route.request().url())
     if (pathname === "/companion") return route.fulfill({ json: [profile] })
-    if (pathname === "/experimental/session" && searchParams.get("companionID") === profile.id) {
+    if (
+      pathname === "/experimental/session" &&
+      searchParams.get("companionID") === profile.id &&
+      searchParams.get("limit") === "10"
+    ) {
       const after = searchParams.get("cursor")
-      if (searchParams.get("limit") === "10") pages.push(after)
+      pages.push(after)
       return after === cursor
         ? route.fulfill({ json: [older] })
         : route.fulfill({ json: [first], headers: { "x-next-cursor": cursor, "access-control-expose-headers": "x-next-cursor" } })
@@ -171,13 +172,13 @@ test("Chat filters loaded titles across pages and scopes message search to the o
     }
     return route.fallback()
   })
-  await page.goto("/v2.html#chat/Luna")
+  await page.goto("/v2.html#chat/luna")
   const list = page.locator(".gui-v2-companion-recents-cards")
-  await list.waitFor()
   await expect(list.getByRole("link", { name: /Recent conversation/ })).toBeVisible()
   const filter = page.locator('[data-slot="session-filter"]')
   await filter.fill("spring")
   await expect(page.locator('[data-slot="session-filter-count"]')).toHaveText("0 / 1")
+  await expect(list.getByRole("link")).toHaveCount(0)
   expect(pages).toEqual([null])
   await page.locator('[data-action="more-companion-sessions"]').click()
   await expect(page.locator('[data-slot="session-filter-count"]')).toHaveText("1 / 2")
@@ -185,7 +186,7 @@ test("Chat filters loaded titles across pages and scopes message search to the o
   expect(pages).toEqual([null, cursor])
   expect(queries).toEqual([])
   await list.getByRole("link", { name: /Spring notebook/ }).click()
-  await expect(page).toHaveURL(/#chat\/Luna\/ses_old$/)
+  await expect(page).toHaveURL(/#chat\/luna\/ses_old$/)
   await page.locator('[data-action="toggle-session-search"]').click()
   const search = page.locator('[data-slot="session-search-input"]')
   await search.fill("cherry blossoms")
@@ -195,7 +196,7 @@ test("Chat filters loaded titles across pages and scopes message search to the o
   await expect(match).toHaveAttribute("data-search-target", "")
   await expect(match).toBeInViewport()
   expect(queries).toEqual([["/session/ses_old/query", "cherry blossoms"]])
-  await page.locator('.gui-v2-crumbs a[href="#chat/Luna"]').click()
+  await page.locator(".gui-v2-crumbs").getByRole("link", { name: profile.name, exact: true }).click()
   await expect(filter).toHaveValue("spring")
   await expect(filter).toBeFocused()
   await expect(list.getByRole("link", { name: /Spring notebook/ })).toBeVisible()

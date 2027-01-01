@@ -312,7 +312,7 @@ function diskName(id: string, file: File, mime: string) {
 
 // Web 附件正文以 data URL 随记录走；重写前缀，避免 FileReader 用浏览器嗅探出的 mime
 // 与这里校验过的 mime 不一致。
-function readDataUrl(file: File, mime: string) {
+export function readDataUrl(file: Blob, mime: string) {
   return new Promise<string>((resolve) => {
     const reader = new FileReader()
     reader.addEventListener("error", () => resolve(""))

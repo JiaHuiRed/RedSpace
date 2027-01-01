@@ -107,6 +107,9 @@ export function ModelEffortPickerView(props: ModelEffortPickerViewProps) {
 
   const measureSide = (): "right" | "left" | "panel" => {
     if (props.inlineProviders) return "panel"
+    // A scrolling picker clips its side flyout even when there's room in the viewport.
+    const panel = zoneRef?.offsetParent
+    if (panel && getComputedStyle(panel).overflowX === "auto") return "panel"
     const rect = zoneRef?.getBoundingClientRect()
     if (!rect) return "right"
     if (rect.right + FLYOUT_WIDTH <= window.innerWidth - FLYOUT_MARGIN) return "right"

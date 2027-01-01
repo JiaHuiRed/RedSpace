@@ -272,15 +272,17 @@ export function commit(input: CommitInput): Block[] {
       checkSummary(summary, input.limits)
       const inherited = consumed.flatMap(old => old.protectedRecords)
       const stale = input.mode === "auto" ? supersededTodos([...inherited, ...protectedRecords], sources) : new Set()
+      const order = new Map(sources.map((id, index) => [id, index]))
       const block: Block = {
         checkpoint: input.checkpoint,
         id: randomUUID(), sessionID: input.sessionID,
-        sourceMessageIDs: [...new Set(sources)], consumedBlockIDs: consumed.map((old) => old.id),
+        sourceMessageIDs: [...order.keys()], consumedBlockIDs: consumed.map((old) => old.id),
         anchorID: selected[0]!.info.id, summary,
         protectedRecords: [...new Map([
           ...carryProtected(inherited.filter(r => !stale.has(r)), input.limits, sources),
           ...protectedRecords.filter(r => !stale.has(r)),
-        ].map((record) => [`${record.messageID}:${record.partID}`, record])).values()],
+        ].map((record) => [`${record.messageID}:${record.partID}`, record])).values()]
+          .sort((a, b) => order.get(a.messageID)! - order.get(b.messageID)!),
         mode: input.mode, active: true, disabledByUser: false, topic: range.topic ?? "",
         committedAt: Date.now(), requestID: input.requestID, sourceHashes,
       }
@@ -647,15 +649,17 @@ function protect(message: MessageV2.WithParts, limits: Limits): ProtectedRecord[
 // 过大记录跳过而非结束，原文仍可回读。决策：docs/notes/implemented/feature/2026-10-10-native-compaction.md。
 function carryProtected(records: ProtectedRecord[], limits: Limits, sources: readonly MessageID[]): ProtectedRecord[] {
   const ordered = prioritizeProtected(records, sources)
-  const carried: ProtectedRecord[] = []
+  const carried = new Set<ProtectedRecord>()
   let characters = 0
   for (const record of ordered) {
     const size = renderProtected(record).length + 2
     if (Math.ceil((characters + size) / Token.CHARS_PER_TOKEN) > limits.retainedMaxTokens) continue
     characters += size
-    carried.push(record)
+    carried.add(record)
   }
-  return carried
+  // Priority decides membership only. A later correction must follow what it replaces,
+  // including when two parts belong to the same user turn.
+  return records.filter(record => carried.has(record))
 }
 
 function prioritizeProtected(records: ProtectedRecord[], sources: readonly MessageID[]): ProtectedRecord[] {
@@ -675,7 +679,7 @@ function fitActive(blocks: Block[], untouched: Block[], messages: MessageV2.With
   const text = [...untouched, ...blocks].map(render).join("\n")
   if (Token.estimate(text) <= limits.activeMaxTokens && Buffer.byteLength(text) <= limits.activeMaxBytes) return
   const records = blocks.flatMap((block) => block.protectedRecords.map((record) => ({ block, record })))
-  const owners = new Map(records.map((entry) => [entry.record, entry.block]))
+  const kept = new Set<ProtectedRecord>()
   const positions = new Map(messages.map((message, index) => [message.info.id, index]))
   const sources = blocks.toSorted((a, b) => positions.get(a.anchorID)! - positions.get(b.anchorID)!)
     .flatMap((block) => block.sourceMessageIDs)
@@ -692,8 +696,9 @@ function fitActive(blocks: Block[], untouched: Block[], messages: MessageV2.With
     if (Math.round(nextCharacters / Token.CHARS_PER_TOKEN) > limits.activeMaxTokens || nextBytes > limits.activeMaxBytes) continue
     characters = nextCharacters
     bytes = nextBytes
-    owners.get(record)!.protectedRecords.push(record)
+    kept.add(record)
   }
+  for (const { block, record } of records) if (kept.has(record)) block.protectedRecords.push(record)
 }
 
 function endpoint(messages: MessageV2.WithParts[], blocks: Block[], ref: string) {

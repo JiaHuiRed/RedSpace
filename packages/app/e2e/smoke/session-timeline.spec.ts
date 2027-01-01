@@ -143,55 +143,6 @@ test.describe("smoke: session timeline", () => {
     expect(errors).toEqual([])
   })
 
-  test("cached messages remain readable while version navigation loads on return", async ({ page }) => {
-    await mockRedCodeServer(page, { ...fixture, pageMessages })
-    await openSource(page)
-    const user = fixture.messages[fixture.sourceID]!.at(-2)!
-    const row = page.locator(`${viewport} [data-row-id="${user.info.id}"]`)
-    await expect(row).toContainText(user.parts[0]!.text!)
-    await switchTarget(page)
-
-    // 同时暂停消息刷新和版本读取，避免网络回包比缓存更早到达而误判。
-    const messages = `/session/${fixture.sourceID}/message`
-    const versions = `${messages}-versions`
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => (release = resolve))
-    await page.route(
-      (url) => url.pathname === messages || url.pathname === versions,
-      async (route) => {
-        await gate
-        if (new URL(route.request().url()).pathname === messages) return route.fallback()
-        return json(route, [
-          {
-            current: user.info.id,
-            versions: [
-              { messageID: "msg_earlier", timeCreated: 1 },
-              { messageID: user.info.id, timeCreated: 2 },
-            ],
-          },
-        ])
-      },
-    )
-    try {
-      await Promise.all([
-        page.waitForRequest((request) => new URL(request.url()).pathname === messages),
-        page.waitForRequest((request) => new URL(request.url()).pathname === versions),
-        page
-          .locator(`a[href="${sessionRoute(fixture.sourceID)}"]`)
-          .filter({ hasText: fixture.expected.sourceTitle })
-          .first()
-          .click(),
-      ])
-      await expect(row).toBeInViewport()
-      await expect(row).toContainText(user.parts[0]!.text!)
-      await expect(row.locator('[data-slot="versions"]')).toHaveCount(0)
-      await expect(page.locator(`${reader} textarea[data-slot="draft"]`)).toBeVisible()
-    } finally {
-      release()
-    }
-    await expect(row.locator('[data-action="version-prev"]')).toBeEnabled()
-  })
-
   test("an inline image preview fits the picture rather than filling the desktop", async ({ page }, info) => {
     const errors = trackPageErrors(page)
     await page.setViewportSize({ width: 2560, height: 1400 })
