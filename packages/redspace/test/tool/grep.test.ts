@@ -303,10 +303,50 @@ describe("tool.grep", () => {
     )
     const result = yield* (yield* info.init()).execute({ path: directory, pattern: "needle" }, ctx)
     expect(result.output).toStartWith("Incomplete search")
+    expect(result.output).toContain("missing.txt: not found")
+    expect(result.output).not.toContain("os error")
     expect(result.output).toContain("Line 1: needle")
     expect(result.metadata.matches).toBe(1)
-    expect(result.metadata.truncated).toBe(true)
+    expect(result.metadata).toMatchObject({ truncated: true, partial: true })
   })
+
+  it.instance("never discloses sensitive or out-of-scope diagnostic paths even in count mode", function* () {
+    const rg = yield* Ripgrep.Service
+    const info = yield* GrepTool.pipe(Effect.provideService(Ripgrep.Service, {
+      ...rg,
+      search: (input) => rg.search({ ...input, file: ["match.txt", ".env.hidden", "../outside-missing.txt"] }),
+    }))
+    const result = yield* (yield* info.init()).execute({ pattern: "needle", output_mode: "count" }, ctx)
+    expect(result.output).toContain("not found")
+    expect(result.output).not.toContain(".env.hidden")
+    expect(result.output).not.toContain("outside-missing")
+    expect(result.output).toContain("1+")
+  }, { files: { "match.txt": "needle" } })
+
+  it.instance("a single-file search does not disclose sibling names from diagnostics", function* () {
+    const rg = yield* Ripgrep.Service
+    const info = yield* GrepTool.pipe(Effect.provideService(Ripgrep.Service, {
+      ...rg,
+      search: (input) => rg.search({ ...input, file: ["match.txt", "sibling.txt"] }),
+    }))
+    const result = yield* (yield* info.init()).execute({ path: "match.txt", pattern: "needle" }, ctx)
+    expect(result.output).toContain("not found")
+    expect(result.output).not.toContain("sibling.txt")
+    expect(result.output).toContain("Line 1: needle")
+  }, { files: { "match.txt": "needle" } })
+
+  it.instance("a vanished hit is incomplete, not an authoritative empty result", function* () {
+    const rg = yield* Ripgrep.Service
+    const info = yield* GrepTool.pipe(Effect.provideService(Ripgrep.Service, {
+      ...rg,
+      search: (input) => rg.search(input).pipe(Effect.tap(() => Effect.promise(() => fs.unlink(path.join(input.cwd, "gone.txt"))))),
+    }))
+    const result = yield* (yield* info.init()).execute({ pattern: "needle" }, ctx)
+    expect(result.output).toContain("Incomplete search")
+    expect(result.output).toContain("metadata")
+    expect(result.output).not.toContain("No files found")
+    expect(result.metadata).toMatchObject({ matches: 0, partial: true })
+  }, { files: { "gone.txt": "needle" } })
 
   it.instance("finds matches in tmp instance", function* () {
     const test = yield* TestInstance

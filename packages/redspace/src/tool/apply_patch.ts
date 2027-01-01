@@ -342,8 +342,13 @@ export const ApplyPatchTool = Tool.define(
           const managed = saved.has(filePath)
           if (!managed) {
             item.state = movePath ? "Target write unconfirmed, source untouched" : "Write unconfirmed"
-            if (movePath) yield* Patch.createMoveTarget(afs, movePath, change.newContent)
-            else yield* afs.writeWithDirs(edited, change.newContent)
+            if (movePath || change.type === "add") {
+              yield* Patch.createTarget(afs, edited, change.newContent, movePath ? "move" : "add").pipe(
+                Effect.tapErrorTag("CreateConflict", () => Effect.sync(() => {
+                  item.state = "Not written (already exists)"
+                })),
+              )
+            } else yield* afs.writeWithDirs(edited, change.newContent)
           }
           updates.push({ file: edited, event: inputs.get(edited)?.source ? "change" : "add" })
           if (movePath) {

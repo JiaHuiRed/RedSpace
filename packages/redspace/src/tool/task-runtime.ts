@@ -1,5 +1,7 @@
 import { Option, Schema } from "effect"
 import { createHash } from "node:crypto"
+import { ProviderError } from "@/provider/error"
+import type { MessageV2 } from "@/session/message-v2"
 import type { ChildCapability, ChildProfile } from "./capability"
 
 const nonEmpty = (value: string) => value.trim().length > 0
@@ -109,6 +111,26 @@ export function partialSubagentFindings(messages: readonly HandoffMessage[]): st
 export function cancelledSubagentSummary(messages: readonly HandoffMessage[], fallback: string): string {
   const findings = partialSubagentFindings(messages)
   return findings === undefined ? fallback : `${PARTIAL_HANDOFF_NOTICE}\n\n${findings}`
+}
+
+export function subagentDiagnostic(error: NonNullable<MessageV2.Assistant["error"]>) {
+  // Provider messages can themselves be the raw response body.
+  if (error.name === "UnknownError" && /^Operation timed out after '?\d{1,9}(?:ms|s|m)'?$/.test(error.data.message))
+    return error.data.message
+  if (error.name === "APIError") {
+    const { statusCode } = error.data
+    const reason = ProviderError.isQuotaExhausted(error.data) ? "quota exhausted" : statusCode === 429 ? "rate limited" : ""
+    return [error.name, statusCode && `HTTP ${statusCode}`, reason].filter(Boolean).join(" · ")
+  }
+  if (error.name === "TextLoopStoppedError" || error.name === "ToolFailureStoppedError") return error.data.message
+  if (error.name === "MessageAbortedError") return "Subagent was interrupted."
+  return error.name
+}
+
+export function failedSubagentSummary(diagnostic: string, message: MessageV2.WithParts, goal?: string) {
+  const text = partialSubagentFindings([message])
+  if (!text) return diagnostic
+  return boundedTaskText(`${diagnostic}\n\nPartial findings (incomplete, unverified):\n${text}`, message.info.sessionID, goal)
 }
 
 export const MAX_MAIN_PROJECTION_BYTES = 32 * 1024

@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import * as path from "path"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import * as Log from "@redcode-ai/core/util/log"
@@ -480,15 +480,30 @@ function generateUnifiedDiff(oldContent: string, newContent: string): string {
   return hasChanges ? diff : ""
 }
 
+class CreateConflict extends Schema.TaggedError<CreateConflict>()("CreateConflict", {
+  message: Schema.String,
+}) {}
+
 export function moveConflict(target: string) {
-  return new Error(`Move destination already exists: ${target}. Choose a new name or review both files before merging.`)
+  return new CreateConflict({
+    message: `Move destination already exists: ${target}. Choose a new name or review both files before merging.`,
+  })
 }
 
 // A different writer may create the destination after the batch preflight.
-export const createMoveTarget = Effect.fnUntraced(function* (fs: AppFileSystem.Interface, target: string, content: string) {
+export const createTarget = Effect.fnUntraced(function* (
+  fs: AppFileSystem.Interface,
+  target: string,
+  content: string,
+  kind: "add" | "move",
+) {
   yield* fs.ensureDir(path.dirname(target))
   yield* fs.writeFileString(target, content, { flag: "wx" }).pipe(
-    Effect.mapError((error) => (error.reason._tag === "AlreadyExists" ? moveConflict(target) : error)),
+    Effect.catchReason("PlatformError", "AlreadyExists", () =>
+      Effect.fail(kind === "move"
+        ? moveConflict(target)
+        : new CreateConflict({ message: `File already exists: ${target}. Read it before retrying.` })),
+    ),
   )
 })
 
@@ -505,14 +520,17 @@ export const applyHunksToFiles = Effect.fn("Patch.applyHunksToFiles")(function* 
   const deleted: string[] = []
 
   const files = planFiles(hunks, (file) => path.resolve(file))
+  const overwrites = new Set<string>()
   for (const hunk of files) {
+    if (hunk.type === "add" && (yield* fs.exists(hunk.path))) overwrites.add(hunk.path)
     if (hunk.type === "update" && hunk.move_path && (yield* fs.exists(hunk.move_path)))
       return yield* Effect.fail(moveConflict(hunk.move_path))
   }
   for (const hunk of files) {
     switch (hunk.type) {
       case "add": {
-        yield* fs.writeWithDirs(hunk.path, hunk.contents)
+        if (overwrites.has(hunk.path)) yield* fs.writeWithDirs(hunk.path, hunk.contents)
+        else yield* createTarget(fs, hunk.path, hunk.contents, "add")
         added.push(hunk.path)
         log.info(`Added file: ${hunk.path}`)
         break
@@ -530,7 +548,7 @@ export const applyHunksToFiles = Effect.fn("Patch.applyHunksToFiles")(function* 
         const fileUpdate = deriveUpdates(hunk.path, hunk.groups, originalText)
 
         if (hunk.move_path) {
-          yield* createMoveTarget(fs, hunk.move_path, Bom.join(fileUpdate.content, fileUpdate.bom))
+          yield* createTarget(fs, hunk.move_path, Bom.join(fileUpdate.content, fileUpdate.bom), "move")
           yield* fs.remove(hunk.path)
           modified.push(hunk.move_path)
           log.info(`Moved file: ${hunk.path} -> ${hunk.move_path}`)

@@ -50,15 +50,33 @@ describe("tool.glob", () => {
       const glob = yield* GlobTool.pipe(Effect.provideService(Ripgrep.Service, {
         ...rg,
         files: ({ onPartial }) => {
-          if (n === 1) onPartial?.()
+          if (n === 1) onPartial?.("restricted: permission denied")
           return Stream.fromIterable(Array<string>(n).fill("a.ts"))
         },
       }))
       const result = yield* (yield* glob.init()).execute({ pattern: "*.ts", maxResults: 1 }, ctx)
       expect(result.output.includes("first 100")).toBe(n > 100)
       expect(result.output.includes("Incomplete search")).toBe(n === 1)
+      expect(result.output.includes("restricted: permission denied")).toBe(n === 1)
       expect(result.metadata).toMatchObject({ count: 1, truncated: true })
     }
+  }, { files: { "a.ts": "" } })
+
+  it.instance("keeps enumeration diagnostics in fuzzy and inventory results", function* () {
+    const rg = yield* Ripgrep.Service
+    const tool = yield* GlobTool.pipe(Effect.provideService(Ripgrep.Service, {
+      ...rg,
+      files: ({ onPartial }) => {
+        onPartial?.("restricted: permission denied")
+        return Stream.make("a.ts")
+      },
+    }))
+    const glob = yield* tool.init()
+    const fuzzy = yield* glob.execute({ pattern: "other", fuzzy: true }, ctx)
+    expect(fuzzy.output).toContain("restricted: permission denied")
+    expect(fuzzy.output).not.toContain("No files found")
+    const inventory = yield* glob.execute({ pattern: "*.ts", inventory: true }, ctx)
+    expect(JSON.parse(inventory.output).warning).toContain("restricted: permission denied")
   }, { files: { "a.ts": "" } })
 
   it.instance("matches files from a directory path", function* () {

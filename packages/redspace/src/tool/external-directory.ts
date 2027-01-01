@@ -78,6 +78,13 @@ export async function assertExternalDirectory(ctx: Tool.Context, target?: string
   return Effect.runPromise(assertExternalDirectoryEffect(ctx, target, options).pipe(Effect.provide(EffectLogger.layer)))
 }
 
+// Unlike a hit, a diagnostic path has not passed the per-directory checks below.
+export function searchDiagnosticPath(root: string, workspaceRead?: boolean, onlyFile?: string) {
+  if (workspaceRead) return
+  return (relative: string) =>
+    (onlyFile === undefined || relative === onlyFile) && !Permission.secret.test(path.join(root, relative))
+}
+
 // A workspace search may return hits from separately restricted folders.
 // Recheck each returned directory once, including sensitive content matches.
 export const checkWorkspaceHits = Effect.fnUntraced(function* (

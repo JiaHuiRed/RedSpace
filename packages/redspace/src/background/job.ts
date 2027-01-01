@@ -18,6 +18,13 @@ export type Info = {
   metadata?: Record<string, unknown>
 }
 
+// Only the diagnostic and lookup metadata belong in the persistent job list.
+export class FailureWithOutput extends Error {
+  constructor(message: string, readonly output: string, readonly metadata: Record<string, unknown>) {
+    super(message)
+  }
+}
+
 type Active = {
   info: Info
   done: Deferred.Deferred<Info>
@@ -153,7 +160,7 @@ export const layer = Layer.effect(
       id: string,
       generation: Active["done"],
       status: Exclude<Status, "running">,
-      data?: { output?: string; error?: string },
+      data?: Pick<Info, "output" | "error" | "metadata">,
     ) {
       const completed_at = yield* Clock.currentTimeMillis
       const result = yield* SynchronizedRef.modify(
@@ -171,6 +178,7 @@ export const layer = Layer.effect(
               completed_at,
               ...(data?.output !== undefined ? { output: data.output } : {}),
               ...(data?.error !== undefined ? { error: data.error } : {}),
+              ...(data?.metadata ? { metadata: { ...job.info.metadata, ...data.metadata } } : {}),
             },
           }
           // 260909 Red 完成态在 finish 侧也裁一次：只靠 start 侧裁会稳定超出 1 条。
@@ -224,10 +232,13 @@ export const layer = Layer.effect(
               const fiber = yield* restore(input.run).pipe(
                 Effect.matchCauseEffect({
                   onSuccess: (output) => finish(id, done, "completed", { output }),
-                  onFailure: (cause) =>
-                    finish(id, done, Cause.hasInterruptsOnly(cause) ? "cancelled" : "error", {
-                      error: errorText(Cause.squash(cause)),
-                    }),
+                  onFailure: (cause) => {
+                    const error = Cause.squash(cause)
+                    return finish(id, done, Cause.hasInterruptsOnly(cause) ? "cancelled" : "error", {
+                      error: errorText(error),
+                      ...(error instanceof FailureWithOutput ? { output: error.output, metadata: error.metadata } : {}),
+                    })
+                  },
                 }),
                 Effect.asVoid,
                 Effect.forkIn(s.scope, { startImmediately: true }),

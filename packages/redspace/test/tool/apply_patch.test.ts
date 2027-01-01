@@ -438,7 +438,8 @@ describe("tool.apply_patch freeform", () => {
     const exit = yield* execute({ input }, makeCtx().ctx).pipe(
       Effect.provideService(AppFileSystem.Service, {
         ...fs,
-        writeWithDirs: (file, data) => path.basename(file) === "b" ? Effect.die(new Error("disk full")) : fs.writeWithDirs(file, data),
+        writeFileString: (file, ...args) =>
+          path.basename(file) === "b" ? Effect.die(new Error("disk full")) : fs.writeFileString(file, ...args),
       }),
       Effect.exit,
     )

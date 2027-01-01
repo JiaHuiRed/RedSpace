@@ -36,6 +36,8 @@ import {
   compileExploreTaskPacket,
   createChildResultPacket,
   createChildTaskRecord,
+  failedSubagentSummary,
+  subagentDiagnostic,
   type ChildTaskRecord,
 } from "./task-runtime"
 import * as Log from "@redcode-ai/core/util/log"
@@ -617,6 +619,7 @@ function backgroundMessage(input: {
 }
 
 function errorText(error: unknown) {
+  if (error instanceof BackgroundJob.FailureWithOutput) return error.output
   if (error instanceof Error) return error.message
   return String(error)
 }
@@ -1017,11 +1020,11 @@ export const TaskTool = Tool.define(
         // 空文本本身不算失败（合法无输出），只有消息自带 error 才算。
         const info = result.info
         if (info.role === "assistant" && info.error) {
-          const reason =
-            ("data" in info.error && info.error.data && typeof info.error.data === "object"
-              ? (info.error.data as { message?: string }).message
-              : undefined) ?? info.error.name
-          return yield* Effect.fail(new Error(`子代理 ${next.name} 执行失败：${reason}`))
+          const diagnostic = `子代理 ${next.name} 执行失败：${subagentDiagnostic(info.error)}`
+          const report = failedSubagentSummary(diagnostic, result, explorePacket?.goal)
+          if (runInBackground && report !== diagnostic)
+            return yield* Effect.fail(new BackgroundJob.FailureWithOutput(diagnostic, report, { failedMessageID: info.id }))
+          return yield* Effect.fail(new Error(report))
         }
         const text = result.parts.findLast((item) => item.type === "text")?.text ?? ""
         yield* plugin

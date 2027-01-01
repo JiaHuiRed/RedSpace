@@ -333,6 +333,14 @@ describe("tool.task", () => {
         expect(exit.value.metadata.dispatch).toMatchObject({ rootSessionID: chat.id, rootTurnID: assistant.parentID })
       }
       expect(Exit.isSuccess(exit)).toBe(scenario === "light" || scenario === "strong" || scenario === "quota")
+      if (scenario === "after-output" && Exit.isFailure(exit)) {
+        const report = String(Cause.squash(exit.cause))
+        expect(report).toContain("HTTP 429")
+        expect(report).toContain("quota")
+        expect(report).toContain("unverified")
+        expect(report).toContain("done")
+        expect(report).not.toContain("request failed")
+      }
     }, {
       config: {
         subagent_models: {
@@ -831,6 +839,39 @@ describe("tool.task", () => {
       expect(String(error)).toContain("执行失败")
       expect(String(error)).toContain("模型输出陷入重复循环")
     }
+  })
+
+  background.instance("failed child returns partial text to the parent and poller but not the job list error", function* () {
+    const { chat, assistant } = yield* seed()
+    const ops = stubOps()
+    let delivered = ""
+    ops.prompt = (input) => Effect.sync(() => {
+      const child = reply(input, "partial answer")
+      if (input.noReply) delivered = JSON.stringify(input.parts)
+      else if (child.info.role === "assistant") {
+        child.info.error = new MessageV2.APIError({
+          message: "private upstream detail", statusCode: 429, isRetryable: true,
+        }).toObject()
+      }
+      return child
+    })
+    const ctx = toolContext({ sessionID: chat.id, messageID: assistant.id, extra: { promptOps: ops } })
+    const task = yield* (yield* TaskTool).init()
+    const result = yield* task.execute({
+      subagent_type: "general", description: "inspect", prompt: "inspect", background: true,
+    }, ctx)
+    const id = result.metadata.sessionId
+    const status = yield* (yield* TaskStatusTool).init()
+    const polled = yield* status.execute({ task_id: id, wait: true, timeout_ms: 2_000 }, ctx)
+    expect(polled.metadata.state).toBe("error")
+    for (const report of [delivered, polled.output]) {
+      expect(report).toContain("HTTP 429")
+      expect(report).toContain("partial answer")
+      expect(report).not.toContain("private")
+    }
+    const job = yield* (yield* BackgroundJob.Service).get(id)
+    expect(job?.error).not.toContain("partial answer")
+    expect(job?.metadata?.failedMessageID).toBeString()
   })
 
   background.instance("execute launches background tasks without waiting for completion", function* () {

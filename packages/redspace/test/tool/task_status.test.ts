@@ -10,6 +10,7 @@ import { BackgroundStore } from "@/background/store"
 import { Bus } from "@/bus"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { ModelID, ProviderID } from "@/provider/schema"
+import { MessageV2 } from "@/session/message-v2"
 import { Session } from "@/session/session"
 import { MessageID, PartID } from "@/session/schema"
 import { SessionStatus } from "@/session/status"
@@ -19,7 +20,7 @@ import { RuntimeFlags } from "@/effect/runtime-flags"
 import { TestInstance, disposeAllInstances } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 import { toolContext } from "../fixture/tool-context"
-import { textPart } from "../fixture/session"
+import { assistant, textPart } from "../fixture/session"
 
 // 261104 Red 落盘目录指到临时目录：重启恢复用例会写状态文件，不能落到真实 data 目录。
 const store = await mkdtemp(path.join(os.tmpdir(), "redcode-task-status-store-"))
@@ -152,6 +153,40 @@ describe("tool.task_status", () => {
     expect(result.output).toContain("state: completed")
     expect(result.output).toContain("restored from session")
   })
+
+  for (const restored of [false, true]) {
+    it.instance(`retains a safe failure and only the failed reply's partial text (restored: ${restored})`, function* () {
+      const sessions = yield* Session.Service
+      const { directory } = yield* TestInstance
+      const chat = yield* sessions.create({})
+      const msg = yield* assistant(chat.id, MessageID.ascending(), directory)
+      yield* sessions.updateMessage({
+        ...msg,
+        error: new MessageV2.APIError({
+          statusCode: 429, isRetryable: true, message: "private upstream detail", responseBody: "private body",
+        }).toObject(),
+      })
+      yield* sessions.updatePart(textPart(chat.id, msg.id, "定位到两个入口"))
+      if (restored) {
+        const later = yield* assistant(chat.id, MessageID.ascending(), directory)
+        yield* sessions.updatePart(textPart(chat.id, later.id, "other run"))
+        yield* BackgroundStore.write(store, directory, [{
+          id: chat.id, type: "task", status: "error", started_at: 1, completed_at: 2,
+          error: "APIError (HTTP 429)", metadata: { failedMessageID: msg.id },
+        }])
+      }
+      const def = yield* (yield* TaskStatusTool).init()
+      const result = yield* def.execute({ task_id: chat.id, wait: restored }, toolContext({
+        sessionID: chat.id, messageID: MessageID.ascending(),
+      }))
+      expect(result.metadata.state).toBe("error")
+      expect(result.output).toContain("HTTP 429")
+      expect(result.output).toContain("unverified")
+      expect(result.output).toContain("定位到两个入口")
+      expect(result.output).not.toContain("private")
+      expect(result.output).not.toContain("other run")
+    })
+  }
 
   it.instance("returns partial findings when the background job was cancelled", function* () {
     const sessions = yield* Session.Service

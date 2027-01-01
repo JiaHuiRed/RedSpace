@@ -7,7 +7,7 @@ import { Effect, Equal, Option, Schema } from "effect"
 import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "../file/ripgrep"
-import { assertExternalDirectoryEffect, checkWorkspaceHits } from "./external-directory"
+import { assertExternalDirectoryEffect, checkWorkspaceHits, searchDiagnosticPath } from "./external-directory"
 import { escapeTerm } from "./rci-context"
 import DESCRIPTION from "./grep.md" with { type: "text" }
 import * as Tool from "./tool"
@@ -217,6 +217,7 @@ export const GrepTool = Tool.define(
 
           const input = {
             cwd,
+            diagnosticPath: searchDiagnosticPath(cwd, workspaceRead, file?.[0]),
             pattern,
             glob,
             file,
@@ -232,8 +233,6 @@ export const GrepTool = Tool.define(
           let result = yield* rg.search({ ...input, stable })
           const rescan = directory && !cursor && (result.capped || result.byteLimit)
           if (rescan) result = yield* rg.search({ ...input, stable: true })
-          const incomplete = !!(result.partial || result.oversized || result.byteLimit || result.capped)
-
           const resolvedPaths = new Map<string, string>()
           const rows: Hit[] = result.items.map((item) => {
             const rawPath = item.path.text
@@ -285,6 +284,9 @@ export const GrepTool = Tool.define(
               { concurrency: 16 },
             )).filter((entry): entry is readonly [string, number] => Boolean(entry)),
           )
+          const missing = rows.some((row) => !times.has(row.path))
+          const partial = result.partial || missing
+          const incomplete = !!(partial || result.oversized || result.byteLimit || result.capped)
           // A cold page must keep its disk order even if FFF becomes ready between calls.
           const hints =
             words && directory && mode === "content" && (!cursor || cursor[2] === "d") &&
@@ -332,8 +334,10 @@ export const GrepTool = Tool.define(
           if ((radius || workspaceRead) && page.paths.length && !omitted) yield* askRead(page.paths)
           const found = `${total}${incomplete ? "+" : ""}`
           const fileCount = `${counts.size}${incomplete ? "+" : ""}`
+          const diagnostic = result.timedOut ? "Scan timed out." : result.diagnostic ?? "Some paths were inaccessible."
           const output = [
-            ...(result.partial ? ["Incomplete search. Some paths were inaccessible."] : []),
+            ...(result.partial ? [`Incomplete search. ${diagnostic}`] : []),
+            ...(missing ? ["Incomplete search. Some matching files no longer have readable metadata."] : []),
             total
               ? `Found ${found} ${found === "1" ? "match" : "matches"} in ${fileCount} ${fileCount === "1" ? "file" : "files"}`
               : incomplete ? "No complete matches to display." : "No files found",
@@ -367,6 +371,7 @@ export const GrepTool = Tool.define(
             metadata: {
               matches: total,
               truncated: !!nextCursor || incomplete || page.clipped,
+              ...(partial && { partial: true }),
               capped: result.capped,
               ...(nextCursor && { nextCursor }),
             },

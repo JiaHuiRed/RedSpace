@@ -9,6 +9,7 @@ import {
   PARTIAL_HANDOFF_NOTICE,
   partialSubagentFindings,
   ResultPacketSchema,
+  subagentDiagnostic,
 } from "../../src/tool/task-runtime"
 import { Schema } from "effect"
 
@@ -20,6 +21,13 @@ const validPacket = {
 } as const
 
 describe("child task runtime contract", () => {
+  test("recognizes a timeout without forwarding arbitrary upstream text or confusing an interruption with failure", () => {
+    const message = "Operation timed out after '30s'"
+    expect(subagentDiagnostic({ name: "UnknownError", data: { message } })).toContain("timed out")
+    expect(subagentDiagnostic({ name: "UnknownError", data: { message: "private response" } })).toBe("UnknownError")
+    expect(subagentDiagnostic({ name: "MessageAbortedError", data: { message } })).toContain("interrupted")
+  })
+
   test("decodes a complete task packet", () => {
     expect(decodeTaskPacket(validPacket)).toEqual(validPacket)
   })

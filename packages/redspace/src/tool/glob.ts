@@ -5,7 +5,7 @@ import fuzzysort from "fuzzysort"
 import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
 import { Ripgrep } from "../file/ripgrep"
-import { assertExternalDirectoryEffect, checkWorkspaceHits } from "./external-directory"
+import { assertExternalDirectoryEffect, checkWorkspaceHits, searchDiagnosticPath } from "./external-directory"
 import DESCRIPTION from "./glob.md" with { type: "text" }
 import * as Tool from "./tool"
 import { Reference } from "@/reference/reference"
@@ -73,11 +73,11 @@ export const GlobTool = Tool.define(
             if (granted) workspaceRead = true
           }
 
-          let partial = false
-          const onPartial = () => {
-            partial = true
+          const diagnosticPath = searchDiagnosticPath(physical, workspaceRead)
+          let diagnostic: string | undefined
+          const onPartial = (detail = "Some paths could not be inspected.") => {
+            diagnostic = detail
           }
-          const incomplete = "Incomplete search. Some paths could not be inspected."
           const limit = params.maxResults ?? 100
           const title = path.relative(ins.worktree, search)
           if (params.inventory && params.fuzzy) throw new Error("Use a glob pattern for inventory")
@@ -93,7 +93,7 @@ export const GlobTool = Tool.define(
                 : undefined
 
             let scanBytes = FUZZY_SCAN_BYTES
-            const files = yield* rg.files({ cwd: physical, signal: ctx.abort, onPartial }).pipe(
+            const files = yield* rg.files({ cwd: physical, signal: ctx.abort, onPartial, diagnosticPath }).pipe(
               Stream.take(FUZZY_SCAN_LIMIT + 1),
               Stream.takeWhile((file) => (scanBytes -= Buffer.byteLength(file) + 1) >= 0),
               Stream.runCollect,
@@ -132,7 +132,7 @@ export const GlobTool = Tool.define(
             }
             if (workspaceRead) yield* checkWorkspaceHits(ctx, output, "names")
             const count = output.length
-            const truncated = partial || scanLimited || ranked.length > count
+            const truncated = !!diagnostic || scanLimited || ranked.length > count
             if (!count) output.push(truncated ? "No files to show." : "No files found. Try a different filename query.")
             if (truncated) {
               output.push(
@@ -140,16 +140,17 @@ export const GlobTool = Tool.define(
                 `(Fuzzy results are incomplete: showing ${count} matches${scanLimited ? " from a limited scan" : ""}. Narrow the path or make the query more specific.)`,
               )
             }
-            if (partial) output.push("Some paths could not be inspected.")
-            return { title, metadata: { count, truncated, ...(partial ? { partial: true } : {}) }, output: output.join("\n") }
+            if (diagnostic) output.push(diagnostic)
+            return { title, metadata: { count, truncated, ...(diagnostic ? { partial: true } : {}) }, output: output.join("\n") }
           }
 
-          const files = yield* rg.files({ cwd: search, glob: [params.pattern], signal: ctx.abort, onPartial }).pipe(
+          let missing = false
+          const files = yield* rg.files({ cwd: search, glob: [params.pattern], signal: ctx.abort, onPartial, diagnosticPath }).pipe(
             Stream.mapEffect((file) =>
               Effect.gen(function* () {
                 const full = path.resolve(search, file)
                 const info = yield* fs.stat(full).pipe(Effect.catch(() => Effect.succeed(undefined)))
-                if (!info?.mtime || Option.isNone(info.mtime)) onPartial()
+                if (!info?.mtime || Option.isNone(info.mtime)) missing = true
                 const mtime =
                   info?.mtime.pipe(
                     Option.map((date) => date.getTime()),
@@ -171,10 +172,12 @@ export const GlobTool = Tool.define(
           if (displayLimited) files.length = limit
           if (workspaceRead) yield* checkWorkspaceHits(ctx, files.map((file) => file.path), "names")
 
+          const partial = !!diagnostic || missing
           const truncated = partial || displayLimited
           const notes = []
           if (scanLimited) notes.push("Only the first 100 candidates were sorted by modification time.")
-          if (partial) notes.push(incomplete)
+          if (diagnostic) notes.push(`Incomplete search. ${diagnostic}`)
+          if (missing) notes.push("Incomplete search. Some file metadata was unavailable.")
           const metadata = { count: files.length, truncated, ...(scanLimited && { scanLimited }), ...(partial ? { partial: true } : {}) }
 
           if (params.inventory) {

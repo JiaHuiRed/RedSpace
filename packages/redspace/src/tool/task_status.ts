@@ -13,7 +13,7 @@ import { PositiveInt } from "@redcode-ai/core/schema"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { Clock, Effect, Exit, Option, Schema } from "effect"
 import { isSteeringMessageValid, steerTask, waitingForBackground } from "./task"
-import { cancelledSubagentSummary, partialSubagentFindings } from "./task-runtime"
+import { cancelledSubagentSummary, failedSubagentSummary, partialSubagentFindings, subagentDiagnostic } from "./task-runtime"
 
 const DEFAULT_TIMEOUT = 60_000
 const POLL_MS = 300
@@ -52,13 +52,6 @@ function format(input: { taskID: SessionID; state: State; text: string }) {
   return [`task_id: ${input.taskID}`, `state: ${input.state}`, "", `<${tag}>`, input.text, `</${tag}>`].join("\n")
 }
 
-function errorText(error: NonNullable<MessageV2.Assistant["error"]>) {
-  const data = Reflect.get(error, "data")
-  const message = data && typeof data === "object" ? Reflect.get(data, "message") : undefined
-  if (typeof message === "string" && message) return message
-  return error.name
-}
-
 // 261023 Red 子代理状态段超限警告：同一 busy/retry 段停留超过 warnMs 就在输出里附加
 // 提醒，绝不据此终止——超长工具、长推理、权限等待也会触发，判断权留给主对话。
 // 实测背景（261023）：模型额度耗尽后重试循环让任务 running 长达 27 分钟，
@@ -81,8 +74,9 @@ export function stallWarning(
 
 function inspectMessage(message: MessageV2.WithParts): InspectResult | undefined {
   if (message.info.role !== "assistant") return
+  if (message.info.error)
+    return { state: "error", text: failedSubagentSummary(subagentDiagnostic(message.info.error), message) }
   const text = message.parts.findLast((part) => part.type === "text")?.text ?? ""
-  if (message.info.error) return { state: "error", text: text || errorText(message.info.error) }
   if (message.info.finish && !["tool-calls", "unknown"].includes(message.info.finish))
     return { state: "completed", text }
   return { state: "running", text: text || "Task is still running." }
@@ -107,6 +101,13 @@ export const TaskStatusTool = Tool.define(
         return cancelledSubagentSummary(messages, "Task was cancelled.")
       }
       if (job.output) return job.output
+      // A resumed child can have a newer reply. Only rehydrate this run's failure.
+      const messageID = job.metadata?.failedMessageID
+      if (job.status === "error" && job.error && Schema.is(MessageID)(messageID)) {
+        const message = MessageV2.readStored({ sessionID: taskID, messageID, attachments: "reference" })
+        if (message?.info.role === "assistant" && message.info.error)
+          return failedSubagentSummary(job.error, message)
+      }
       if (job.error) return job.error
       if (job.status === "running")
         return waitingForBackground(taskID)

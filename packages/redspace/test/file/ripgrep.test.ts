@@ -30,7 +30,7 @@ const collectFiles = (input: Ripgrep.FilesInput) =>
   )
 
 // Emit one path per pull and track the process scope independently of the reader.
-function trackedFiles(stdout?: Stream.Stream<Uint8Array>, signal?: "SIGTERM") {
+function trackedFiles(stdout?: Stream.Stream<Uint8Array>, signal?: "SIGTERM", diagnostic?: string) {
   const stats = { opened: 0, closed: 0, reads: 0 }
   const spawner = ChildProcessSpawner.make(() =>
     Effect.gen(function* () {
@@ -40,7 +40,7 @@ function trackedFiles(stdout?: Stream.Stream<Uint8Array>, signal?: "SIGTERM") {
         pid: ChildProcessSpawner.ProcessId(2), exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
         exitStatus: signal
           ? Effect.succeed({ _tag: "Signaled", signal })
-          : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(diagnostic ? 2 : 0) }),
         isRunning: Effect.succeed(true),
         kill: () => Effect.void,
         stdin: Sink.drain,
@@ -50,7 +50,7 @@ function trackedFiles(stdout?: Stream.Stream<Uint8Array>, signal?: "SIGTERM") {
             return Buffer.from(`./file-${n}.txt\n`)
           }),
         ),
-        stderr: signal ? Stream.make(Buffer.from("interrupted")) : Stream.empty, all: Stream.empty,
+        stderr: signal || diagnostic ? Stream.make(Buffer.from(diagnostic ?? "interrupted")) : Stream.empty, all: Stream.empty,
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
         unref: Effect.succeed(Effect.void),
@@ -83,15 +83,33 @@ const withRipgrepConfig = <A, E, R>(value: string, effect: Effect.Effect<A, E, R
 
 describe("file.ripgrep", () => {
   it.effect("signals are not empty successful scans, even when rg emitted no matches", function* () {
-    const { stats, layer } = trackedFiles(Stream.empty, "SIGTERM")
+    const { stats, layer } = trackedFiles(Stream.empty, "SIGTERM", "interrupted\nprivate stderr")
     const cwd = process.cwd()
     const files = yield* collectFiles({ cwd }).pipe(Effect.provide(layer), Effect.flip)
     const search = yield* Ripgrep.use.search({ cwd, pattern: "test" }).pipe(Effect.provide(layer), Effect.flip)
     for (const err of [files, search]) {
       expect(err).toMatchObject({ name: "RipgrepError", signal: "SIGTERM" })
       expect(err.message).toContain("SIGTERM: interrupted")
+      expect(err.message).not.toContain("private")
     }
     expect(stats.closed).toBe(2)
+  })
+
+  it.effect("partial enumeration projects bounded OS reasons instead of raw stderr", function* () {
+    const code = process.platform === "win32" ? 5 : 13
+    const stderr = `rg: ./文档: private OS text (os error ${code})\n` +
+      "rg: .//private.txt: private detail (os error 2)\n" +
+      `rg: ${"长".repeat(200)}: private detail (os error 2)\n` +
+      "private detail\n" + "x".repeat(6000)
+    const { layer } = trackedFiles(Stream.make(Buffer.from("./a.ts\n")), undefined, stderr)
+    let note = ""
+    const files = yield* collectFiles({
+      cwd: process.cwd(), diagnosticPath: () => true, onPartial: (value) => { note = value ?? "" },
+    }).pipe(Effect.provide(layer))
+    expect(files).toEqual(["a.ts"])
+    expect(note).toContain("文档: permission denied")
+    expect(note).not.toContain("private")
+    expect(Buffer.byteLength(note)).toBeLessThan(512)
   })
 
   it.live("defaults to include hidden", function* () {

@@ -1,9 +1,11 @@
 import { Instruction } from "@/session/instruction"
 import { afterEach, describe, expect } from "bun:test"
-import { Effect, Layer } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import path from "path"
 import fs from "fs/promises"
 import { WriteTool } from "../../src/tool/write"
+import { EditTool } from "../../src/tool/edit"
+import { ApplyPatchTool } from "../../src/tool/apply_patch"
 import { LSP } from "@/lsp/lsp"
 import { RuntimeFlags } from "@/effect/runtime-flags"
 import { AppFileSystem } from "@redcode-ai/core/filesystem"
@@ -56,6 +58,47 @@ const run = Effect.fn("WriteToolTest.run")(function* (
 const seed = Effect.fn("WriteToolTest.seed")(function* (p: string, content: string) {
   yield* Effect.promise(() => fs.writeFile(p, content, "utf-8"))
   yield* FileTime.record(ctx.sessionID, p)
+})
+
+describe("exclusive creation after approval", () => {
+  for (const tool of ["write", "edit", "apply_patch"] as const) {
+    it.instance(`${tool} preserves a competing file created after the last check`, function* () {
+      const afs = yield* AppFileSystem.Service
+      const { directory } = yield* TestInstance
+      const filePath = path.join(directory, "target.txt")
+      const other = "\uFEFF另一扇窗口\r\n"
+      // Interpose at the actual write, not ctx.ask: the whole batch has already passed verification.
+      const compete = (file: string) => path.basename(file) === "target.txt"
+        ? Effect.promise(() => fs.writeFile(file, other, { flag: "wx", encoding: "utf8" }))
+        : Effect.void
+      const exit = yield* Effect.gen(function* () {
+        if (tool === "write") return yield* run({ filePath, content: "tool" })
+        if (tool === "edit") {
+          const edit = yield* (yield* EditTool).init()
+          return yield* edit.execute({ filePath, oldString: "", newString: "tool" }, ctx)
+        }
+        const patch = yield* (yield* ApplyPatchTool).init()
+        return yield* patch.execute({
+          input: "*** Begin Patch\n*** Add File: a\n+1\n*** Add File: target.txt\n+tool\n*** Add File: c\n+3\n*** End Patch",
+        }, ctx)
+      }).pipe(
+        Effect.provideService(AppFileSystem.Service, {
+          ...afs,
+          writeWithDirs: (file, ...args) => compete(file).pipe(Effect.andThen(afs.writeWithDirs(file, ...args))),
+          writeFileString: (file, ...args) => compete(file).pipe(Effect.andThen(afs.writeFileString(file, ...args))),
+        }),
+        Effect.exit,
+      )
+      expect(yield* Effect.promise(() => fs.readFile(filePath, "utf8"))).toBe(other)
+      if (Exit.isSuccess(exit)) throw new Error("Expected a create conflict")
+      const message = Cause.pretty(exit.cause)
+      expect(message).toContain("already exists")
+      if (tool !== "apply_patch") return
+      expect(message).toContain('Written: "a"\nNot written (already exists): "target.txt"\nNot started: "c"')
+      expect(yield* afs.readFileString(path.join(directory, "a"))).toBe("1\n")
+      expect(yield* afs.exists(path.join(directory, "c"))).toBe(false)
+    })
+  }
 })
 
 describe("tool.write", () => {

@@ -204,11 +204,33 @@ PATCH`
       expect(content).toBe("line 1\nline 2 updated\nline 3\n")
     })
 
+    it.live("distinguishes existing Add targets from late arrivals in the same batch", function* () {
+      const afs = yield* AppFileSystem.Service
+      const first = path.join(tempDir, "first")
+      const second = path.join(tempDir, "second")
+      yield* afs.writeFileString(first, "old")
+      const exit = yield* Patch.applyHunksToFiles([
+        { type: "add", path: first, contents: "updated" },
+        { type: "add", path: second, contents: "tool" },
+      ]).pipe(
+        Effect.provideService(AppFileSystem.Service, {
+          ...afs,
+          writeWithDirs: (file, ...args) => afs.writeWithDirs(file, ...args).pipe(
+            Effect.tap(() => file === first ? afs.writeFileString(second, "other", { flag: "wx" }) : Effect.void),
+          ),
+        }),
+        Effect.exit,
+      )
+      expect(yield* afs.readFileString(first)).toBe("updated")
+      expect(yield* afs.readFileString(second)).toBe("other")
+      expect(exit._tag).toBe("Failure")
+    })
+
     it.live("a competing write wins even after a move was preflighted", function* () {
       const afs = yield* AppFileSystem.Service
       const target = path.join(tempDir, "new.txt")
       yield* Effect.promise(() => fs.writeFile(target, "mine"))
-      const error = yield* Effect.flip(Patch.createMoveTarget(afs, target, "tool"))
+      const error = yield* Effect.flip(Patch.createTarget(afs, target, "tool", "move"))
       expect(error.message).toContain("destination already exists")
       expect(yield* Effect.promise(() => fs.readFile(target, "utf8"))).toBe("mine")
     })

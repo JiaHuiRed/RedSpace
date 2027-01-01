@@ -6,13 +6,13 @@ RedSpace 独立演进。参考 [DeepSeek Harness](https://github.com/deepseek-ai
 
 对照 RedSpace 1.4.6 与 DSH [v0.2.3-alpha.3 → v0.4.1-alpha.1](https://github.com/deepseek-ai/deepseek-harness/compare/841f76d3c51966375ebed9b25512ebce4ac02079...c66d0951286d8351e85186dc50d660ae2703ba4c)。上游区间共 3,160 个提交，去掉合并为 2,502 个。以下按问题归类，不把文件迁移算成新功能。批次从本次复查重新编号。
 
-### 第一批：可靠性，按表中顺序验收
+### 第一批：可靠性
 
-| 状态 | 问题与来源 | RedSpace 验收条件 |
+| 状态 | 问题与来源 | RedSpace 验收结果 |
 | --- | --- | --- |
-| 待做 | 1. [子代理停止原因与输出分离](https://github.com/deepseek-ai/deepseek-harness/commit/3dfc4d53e5c5e9fc79c01dde4ff992ef669bf29d) | `task_status` 从历史补查时，先输出「定位到两个入口」再遇到 429，原来只剩半句话和 `error`。应保留已有输出和安全的失败诊断；对照前台、后台和历史回执，不把原始响应体发给父任务，不把用户停止说成限流。 |
-| 待做 | 2. [搜索部分成功](https://github.com/deepseek-ai/deepseek-harness/commit/5f3dc8397e5bf7fbe7f6fb5019488142f25512c3) | 保留可读路径的命中，同时指出未覆盖的范围及原因。区分完整无命中、执行失败、部分失败和展示截断；限制诊断长度与路径范围，不直传 stderr。 |
-| 待做 | 3. [新建时禁止替换已有文件](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/util/file-operations/src/index.ts#L547) | 上游早已有此保护。让另一个写入者在最后一次检查后抢先新建，`write`、`edit` 和补丁新增必须报冲突，保留对方字节。只约束原先判定不存在的目标，已读旧文件的合法更新不变。 |
+| 已验收 | 1. [子代理停止原因与输出分离](https://github.com/deepseek-ai/deepseek-harness/commit/3dfc4d53e5c5e9fc79c01dde4ff992ef669bf29d) | 先输出「定位到两个入口」再遇到 429，前台、后台和历史补查都能看到错误与未验证的部分结论，不转发原始响应体。取消单独处理。重启后按[失败消息 ID 补查](../notes/implemented/bug-fix/2026-10-17-background-result-delivery-evidence.md#子代理有部分输出时的失败回执)，不借用续跑的回复。 |
+| 已验收 | 2. [搜索部分成功](https://github.com/deepseek-ai/deepseek-harness/commit/5f3dc8397e5bf7fbe7f6fb5019488142f25512c3) | [grep](../../packages/redspace/test/tool/grep.test.ts) 和 [glob](../../packages/redspace/test/tool/glob.test.ts) 保留可用结果，区分无命中、执行失败、部分路径未能检查和展示截断。诊断最多列三项，只显示允许公开的短相对路径和原因，不直传 stderr。命中文件随后消失也提示不完整。 |
+| 已验收 | 3. [新建时禁止替换已有文件](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/util/file-operations/src/index.ts#L547) | [在最后一次检查后抢先创建](../../packages/redspace/test/tool/write.test.ts)，`write`、`edit`、补丁新增和[底层补丁](../../packages/redspace/test/patch/patch.test.ts) 均从覆盖变为报冲突，保留对方字节。预检已有的文件仍可正常更新。多文件补丁保留已写项，报告冲突和未开始项。 |
 
 ### 后续批次
 

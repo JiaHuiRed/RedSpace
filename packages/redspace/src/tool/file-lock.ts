@@ -8,6 +8,7 @@ import * as Bom from "@/util/bom"
 import { identity } from "@/session/recovery-proof"
 import { checkDiary, save } from "@/session/partner-guard"
 import { FileTime } from "@/file/time"
+import { Patch } from "@/patch"
 import type { Format } from "@/format"
 import type * as Tool from "./tool"
 
@@ -127,7 +128,8 @@ export const writeLockedFile = Effect.fn("FileLock.writeLockedFile")(function* (
   let formatted = false
   if (!saved.has(file)) {
     before()
-    yield* fs.writeWithDirs(file, content)
+    if (source) yield* fs.writeWithDirs(file, content)
+    else yield* Patch.createTarget(fs, file, content, "add")
     formatted = yield* format.file(file)
   }
   const result = formatted ? yield* Bom.syncFile(fs, file, bom) : text

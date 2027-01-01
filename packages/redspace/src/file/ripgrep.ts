@@ -121,6 +121,7 @@ export interface SearchResult {
   items: Item[]
   context?: Map<string, Map<number, string>>
   partial: boolean
+  diagnostic?: string
   /** 命中数触到 maxMatches，后面的匹配没有收集 */
   capped: boolean
   /** JSON records omitted before parsing or collection. */
@@ -130,10 +131,15 @@ export interface SearchResult {
   timedOut?: boolean
 }
 
-export interface FilesInput {
+interface ScanInput {
   cwd: string
+  /** Only opt in for names the caller can disclose without another permission check. */
+  diagnosticPath?: (relative: string) => boolean
+}
+
+export interface FilesInput extends ScanInput {
   /** Opt in only when the caller can report incomplete enumeration alongside the paths. */
-  onPartial?: () => void
+  onPartial?: (diagnostic?: string) => void
   /** A relative path that must appear in the normal, ignore-aware file list. */
   exact?: string
   glob?: string[]
@@ -143,8 +149,7 @@ export interface FilesInput {
   signal?: AbortSignal
 }
 
-export interface SearchInput {
-  cwd: string
+export interface SearchInput extends ScanInput {
   pattern: string
   /** Single-file, single-literal content search only. */
   locateOversized?: boolean
@@ -217,6 +222,30 @@ function clean(file: string) {
   return path.normalize(file.replace(/^\.[\\/]/, ""))
 }
 
+// rg localizes OS messages. Project a few relative names and stable error codes,
+// never arbitrary stderr, absolute paths, or the input of a failed regex.
+function scanDiagnostic(stderr: string, input: ScanInput) {
+  if (/^(?:rg: )?regex parse error:/i.test(stderr)) return "regex parse error: check the pattern or use literal search."
+  if (/^(?:rg: )?error parsing glob/i.test(stderr)) return "Invalid glob pattern."
+  const notes = new Set<string>()
+  const windows = process.platform === "win32"
+  for (const line of stderr.split(/\r?\n/)) {
+    const match = /^rg: (.+?): .+\(os error (\d{1,6})\)$/.exec(line)
+    if (!match) continue
+    const code = Number(match[2])
+    const missing = code === 2 || (windows && code === 3)
+    const denied = windows ? code === 5 : code === 13 || code === 1
+    const reason = missing ? "not found" : denied ? "permission denied" : `OS error ${code}`
+    const file = match[1]
+    const relative = clean(file)
+    const disclose = Buffer.byteLength(file) <= 128 && !/[\p{C}:]/u.test(file) &&
+      !path.win32.isAbsolute(relative) && !file.split(/[\\/]/).includes("..") && input.diagnosticPath?.(relative)
+    notes.add(disclose ? `${relative}: ${reason}` : reason)
+    if (notes.size === 3) break
+  }
+  return [...notes].join("; ") || "Some paths could not be inspected (ripgrep exit 2)."
+}
+
 function row(data: Row): Row {
   return {
     ...data,
@@ -265,7 +294,7 @@ function parse(line: string) {
   return decodeResult(line).pipe(Effect.mapError((cause) => new Error("invalid ripgrep output", { cause })))
 }
 
-// Drain every stderr chunk to avoid blocking rg, keeping only the first diagnostic.
+// Drain every stderr chunk to avoid blocking rg, retaining only a bounded prefix.
 const diagnostics = Effect.fnUntraced(function* (stderr: Stream.Stream<Uint8Array, PlatformError>) {
   const buffer = Buffer.alloc(4096)
   const size = yield* Stream.runFold(
@@ -463,13 +492,14 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             let emitted = false
             const finish = Effect.gen(function* () {
               const status = yield* handle.exitStatus
-              if (status._tag === "Signaled") return yield* Effect.fail(error(yield* Fiber.join(stderr), status.signal))
+              if (status._tag === "Signaled") return yield* Effect.fail(error("interrupted", status.signal))
               const code = status.code
-              if (code === 2 && emitted && input.onPartial) {
-                yield* Fiber.join(stderr)
-                return input.onPartial()
+              if (code === 2) {
+                const detail = scanDiagnostic(yield* Fiber.join(stderr), input)
+                if (emitted && input.onPartial) return input.onPartial(detail)
+                return yield* Effect.fail(error(detail, code))
               }
-              if (code !== 0 && code !== 1) return yield* Effect.fail(error(yield* Fiber.join(stderr), code))
+              if (code !== 0 && code !== 1) return yield* Effect.fail(error("", code))
             })
             if (input.exact) {
               const exact = input.exact
@@ -597,13 +627,15 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
             }
             if (!done) return { items, ...flags, partial: true, timedOut: true }
             const [, stderr, status] = done
-            if (status._tag === "Signaled") return yield* Effect.fail(error(stderr, status.signal))
+            if (status._tag === "Signaled") return yield* Effect.fail(error("interrupted", status.signal))
             const code = status.code
             // Exit 2 can accompany usable matches. A budget can also hide every match.
-            const partial = code === 2 && (items.length > 0 || oversized || byteLimit || capped)
-            if (code !== 0 && code !== 1 && !partial) {
-              return yield* Effect.fail(error(stderr, code))
+            if (code === 2) {
+              const diagnostic = scanDiagnostic(stderr, input)
+              if (items.length || oversized || byteLimit || capped) return { items, ...flags, partial: true, diagnostic }
+              return yield* Effect.fail(error(diagnostic, code))
             }
+            if (code !== 0 && code !== 1) return yield* Effect.fail(error("", code))
 
             if (code === 0 && oversized && input.locateOversized && input.file?.length === 1 && !byteLimit && !capped) {
               const omitted = yield* locate(input, items).pipe(
@@ -611,9 +643,9 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | ChildPro
                 Effect.timeoutOrElse({ duration: 1500, orElse: () => Effect.void }),
                 Effect.catch(() => Effect.void),
               )
-              if (omitted) return { items, ...flags, partial, omitted }
+              if (omitted) return { items, ...flags, partial: false, omitted }
             }
-            return { items: code === 1 ? [] : items, ...flags, partial }
+            return { items: code === 1 ? [] : items, ...flags, partial: false }
           }),
         )
 
