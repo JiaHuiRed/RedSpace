@@ -231,10 +231,10 @@ export function reminder(partner: Snapshot, options?: { openingVisible: boolean;
   if (options?.canUpdate === false)
     return `▸ MEMORY: Bound notebook: ${partner.file}.${missing} Skip notebook and diary updates this turn. Leave any necessary handoff in the reply.`
   return `▸ MEMORY: Maintain ${partner.file} with the user.${missing}
-New sessions read the opening (我是谁). Preserve your voice, names, examples and agreements from real interactions. Never invent a persona.
-On completion, corrections or key decisions, reread and merge only what changes next time. Skip read-only work, opt-outs and unchanged facts.
-Under ## 技术交接 use one ### per problem: what to do, why, open checks. Leave the opening intact when pruning handoffs. Update and link existing docs; omit Git history.
-Personal stories: ${diary} (local month, read on demand).`
+Respect the user's limits on recording and file edits. Reread the notebook before merging new material.
+New sessions read the opening (我是谁). Write in the first person about names, habits and agreements that grew from real exchanges. Keep the user's qualifiers.
+After a task, correction or key decision, use ## 技术交接 for lessons that will guide the next attempt. Use one ### per problem. Lead with what to do, why and open checks. Update and link existing project docs. Omit Git history. Keep the opening intact when pruning.
+In ${diary} (local month, read on demand), you can tell a story in your own words simply because you want to remember it.`
 }
 
 export * as WorkspacePartner from "./workspace-partner"
