@@ -2517,7 +2517,7 @@
             }
           }
         },
-        "description": "Isolated text generation for two companions and a human. Never auto-retry.",
+        "description": "Generate one group message with optional personal recall. Never auto-retry.",
         "summary": "Request one companion's group chat reply",
         "requestBody": {
           "content": {
@@ -2534,6 +2534,41 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 256
+                  },
+                  "profiles": {
+                    "type": "object",
+                    "properties": {
+                      "speaker": {
+                        "type": "number"
+                      },
+                      "peer": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["speaker", "peer"],
+                    "additionalProperties": false
+                  },
+                  "direct": {
+                    "type": "boolean"
+                  },
+                  "memories": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "speaker": {
+                          "type": "string",
+                          "enum": ["human", "self", "peer"]
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 240
+                        }
+                      },
+                      "required": ["speaker", "text"],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 6
                   },
                   "model": {
                     "type": "object",
@@ -2615,6 +2650,111 @@
           {
             "lang": "js",
             "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.experimental.groupChat({\n  ...\n})"
+          }
+        ]
+      }
+    },
+    "/experimental/group-memory": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.groupMemory",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the speaker's personal diary contains the group memory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupMemoryResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Retrying the same message for the same profiles is idempotent.",
+        "summary": "Save an accepted group memory in the speaker's diary",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "speakerID": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "peerID": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "profiles": {
+                    "type": "object",
+                    "properties": {
+                      "speaker": {
+                        "type": "number"
+                      },
+                      "peer": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["speaker", "peer"],
+                    "additionalProperties": false
+                  },
+                  "messageID": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 240
+                  }
+                },
+                "required": ["speakerID", "peerID", "profiles", "messageID", "text"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.experimental.groupMemory({\n  ...\n})"
           }
         ]
       }
@@ -22394,6 +22534,16 @@
         "required": ["prompt"],
         "additionalProperties": false
       },
+      "GroupMemoryResult": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": "boolean"
+          }
+        },
+        "required": ["saved"],
+        "additionalProperties": false
+      },
       "GroupChatReply": {
         "type": "object",
         "properties": {
@@ -22403,6 +22553,20 @@
           "next": {
             "type": "string",
             "enum": ["peer", "self", "end"]
+          },
+          "memory": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "maxLength": 240
+              },
+              "personal": {
+                "type": "boolean"
+              }
+            },
+            "required": ["text", "personal"],
+            "additionalProperties": false
           },
           "error": {
             "type": "string",

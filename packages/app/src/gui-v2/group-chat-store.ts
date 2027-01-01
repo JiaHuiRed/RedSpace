@@ -12,10 +12,12 @@ type Model = ModelSelection & { variant?: string }
 type Seat = 0 | 1
 type Sender = Seat | -1
 export type GroupMessage = { id: string; from: Sender; text: string; time: number }
+export type GroupMemory = GroupMessage & { from: Seat; diary?: "saving" | "saved" | "failed" }
 export type GroupChat = ReturnType<typeof createGroupChat>
 export const GROUP_LIMIT = 4000
 export const GROUP_PINS = 8
 const HISTORY = 512
+const MEMORIES = 128
 const other = (seat: Seat) => seat === 0 ? 1 : 0
 
 function messages(value: unknown, limit: number, length: number): GroupMessage[] {
@@ -26,7 +28,10 @@ function messages(value: unknown, limit: number, length: number): GroupMessage[]
 }
 
 function read(key: string) {
-  const empty = { lines: [] as GroupMessage[], pins: [] as GroupMessage[], start: "", models: [] as (Model | undefined)[] }
+  const empty = {
+    lines: [] as GroupMessage[], pins: [] as GroupMessage[], start: "", models: [] as (Model | undefined)[],
+    memories: [] as GroupMemory[], direct: true, diary: true,
+  }
   try {
     const raw = JSON.parse(readDraftValue(key) || "null")
     if (!raw) return empty
@@ -35,11 +40,32 @@ function read(key: string) {
       if (typeof item?.modelID !== "string" || typeof item.providerID !== "string") return
       return { modelID: item.modelID, providerID: item.providerID, variant: typeof item.variant === "string" ? item.variant : undefined }
     })
+    const memories = messages(raw.memories, MEMORIES, 240)
+      .filter((m): m is GroupMemory => m.from !== -1 && !/[\r\n]/.test(m.text))
+      .map((m): GroupMemory => ({
+        id: m.id, from: m.from, text: m.text, time: m.time,
+        diary: m.diary === "saved" ? "saved" : m.diary ? "failed" : undefined,
+      }))
     return { lines: messages(raw.lines, HISTORY, GROUP_LIMIT), pins: messages(raw.pins, GROUP_PINS, 512),
-      start: typeof raw.start === "string" ? raw.start : "", models }
+      start: typeof raw.start === "string" ? raw.start : "", models, memories,
+      direct: raw.direct !== false, diary: raw.diary !== false }
   } catch {
     return empty
   }
+}
+
+// Keep three recent moments and fill the other three slots by topic, with recency breaking ties.
+function recall(memories: GroupMemory[], topic: string) {
+  if (memories.length <= 6) return memories
+  const words = new Set(topic.toLowerCase().match(/[a-z0-9_-]{3,}/g))
+  for (const match of topic.matchAll(/(?=(\p{Script=Han}{2}))/gu)) words.add(match[1])
+  const terms = Array.from(words)
+  const older = memories.slice(0, -3).reverse().map(m => {
+    const text = m.text.toLowerCase()
+    return { m, score: terms.reduce((n, word) => n + Number(text.includes(word)), 0) }
+  })
+  const best = older.sort((a, b) => b.score - a.score).slice(0, 3).map(x => x.m)
+  return [...best.sort((a, b) => a.time - b.time), ...memories.slice(-3)]
 }
 
 // Keep a whole stretch of history byte-stable. Only roll forward in batches when a limit is reached.
@@ -73,8 +99,8 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
   const name = (from: Sender) => from === -1 ? (guiV2Locale === "zh" ? "你" : "You") : pair[from].title
   const ready = () => !!state.models[0] && !!state.models[1]
   function save() {
-    const { lines, pins, models, start } = state
-    set("saved", writeDraftValue(key, JSON.stringify({ lines, pins, models, start }), true))
+    const { lines, pins, models, start, memories, direct, diary } = state
+    set("saved", writeDraftValue(key, JSON.stringify({ lines, pins, models, start, memories, direct, diary }), true))
   }
   function draft(value: string) {
     if (value.length > GROUP_LIMIT) return false
@@ -82,11 +108,42 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
     set("draftSaved", writeDraftValue(draftKey, value, true))
     return true
   }
-  function append(from: Sender, text: string) {
+  function members(seat: Seat) {
+    const speaker = pair[seat]
+    const peer = pair[other(seat)]
+    return {
+      directory: speaker.directory, speakerID: speaker.id, peerID: peer.id,
+      profiles: speaker.companionCreatedAt === undefined || peer.companionCreatedAt === undefined ? undefined
+        : { speaker: speaker.companionCreatedAt, peer: peer.companionCreatedAt },
+    }
+  }
+  async function remember(id: string) {
+    const entry = state.memories.find(m => m.id === id)
+    if (disposed || !entry || entry.diary === "saving" || entry.diary === "saved") return
+    set("memories", m => m.id === id, "diary", "saving")
+    save()
+    const owner = members(entry.from)
+    const saved = owner.profiles && await client.experimental.groupMemory({
+      ...owner, messageID: id, text: entry.text,
+    }, { throwOnError: true }).then(r => r.data?.saved === true).catch(() => false)
+    if (disposed) return
+    set("memories", m => m.id === id, "diary", saved ? "saved" : "failed")
+    save()
+  }
+  function append(from: Sender, text: string, note?: { text: string; personal: boolean }) {
     const item = { id: crypto.randomUUID(), from, text, time: Date.now() }
     const lines = [...state.lines, item].slice(-HISTORY)
     set({ lines, start: lines[windowStart(lines, state.start)].id })
     if (from !== -1 && !visible) set("unread", n => n + 1)
+    if (from !== -1 && note?.text.trim() && note.text.length <= 240 && !/[\r\n]/.test(note.text)) {
+      const summary = note.text.trim()
+      const existing = state.memories.find(m => m.from === from && m.text === summary)
+      if (!existing) set("memories", items => [...items, { ...item, from, text: summary }].slice(-MEMORIES))
+      if (note.personal && state.diary && !existing?.diary) {
+        void remember(existing?.id ?? item.id)
+        return
+      }
+    }
     save()
   }
   function stop() {
@@ -119,7 +176,8 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
           text: m.text,
         })
         const { data } = await client.experimental.groupChat({
-          directory: pair[seat].directory, speakerID: pair[seat].id, peerID: pair[other(seat)].id, model,
+          ...members(seat), model, direct: state.direct,
+          memories: recall(state.memories, state.lines.at(-1)?.text.slice(0, 512) ?? "").map(project),
           history: state.lines.slice(windowStart(state.lines, state.start)).map(project),
           pins: state.pins.map(project), language: guiV2Locale, occasion: step ? "chat" : occasion,
         }, { signal, throwOnError: true })
@@ -131,7 +189,7 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
           set("passed", !step)
           break
         }
-        append(seat, data.text)
+        append(seat, data.text, data.memory)
         if (data.next === "end") break
         if (data.next === "peer") seat = other(seat)
       }
@@ -150,7 +208,16 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
     return last === 0 || last === 1 ? other(last) : Math.random() < 0.5 ? 0 : 1
   }
   return {
-    state, pair, name, ready, draft, stop,
+    state, pair, name, ready, draft, stop, remember,
+    toggle(setting: "direct" | "diary") {
+      if (disposed || active) return
+      set(setting, value => !value)
+      save()
+    },
+    forget(id: string) {
+      set("memories", entries => entries.filter(m => m.id !== id || m.diary === "saving"))
+      save()
+    },
     position: undefined as { id: string; offset: number } | undefined,
     viewing(value: boolean) {
       visible = value

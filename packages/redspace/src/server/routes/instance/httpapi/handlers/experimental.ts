@@ -199,6 +199,7 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
       .handle("resource", resource)
       .handle("groupChat", ({ payload, request }) =>
         groupChat(payload, request.source instanceof Request ? request.source.signal : undefined))
+      .handle("groupMemory", ({ payload }) => GroupChat.remember(payload))
       .handle("generate", generate)
   }),
 )

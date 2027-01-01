@@ -21,6 +21,33 @@
 .group-head button[aria-expanded="true"] { background: var(--v2-surface-active); }
 .group-chat .group-models { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 8px var(--group-inset); }
 .group-chat .group-models[hidden] { display: none; }
+.group-models .group-options {
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.group-options button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 2px;
+  min-width: 0;
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--dock-line);
+  border-radius: var(--v2-radius-control);
+  color: var(--v2-text-text-muted);
+  font: inherit;
+}
+.group-options button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--dock-iris) 7%, transparent);
+  border-color: color-mix(in srgb, var(--dock-iris) 18%, transparent);
+  color: var(--v2-text-text-base);
+}
+.group-options button[aria-pressed="true"] svg { color: var(--dock-iris); }
+.group-options button:not(:disabled):hover { background: var(--v2-surface-inset); }
+.group-options button:disabled { opacity: .65; cursor: default; }
 .group-models > div > span, .group-models .gui-v2-model-name, .group-filters button, .group-match > * {
   overflow: hidden;
   white-space: nowrap;
@@ -132,10 +159,16 @@
 .group-matches p { font-size: var(--v2-type-secondary); padding: 8px; }
 .group-filters, .group-matches > div { display: flex; gap: 2px; }
 .group-chat .group-filters button { flex: 1 1 auto; display: block; }
-.group-chat .group-match { flex: 1; align-items: start; flex-direction: column; gap: 1px; padding: 6px 8px; }
+.group-item { flex: 1; min-width: 0; }
+.group-chat .group-match { width: 100%; align-items: start; flex-direction: column; gap: 1px; padding: 6px 8px; }
 .group-match > * { max-width: 100%; text-align: start; }
 .group-match > span { color: var(--v2-text-text-base); }
 .group-menu[data-kind="pins"] .group-match > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.group-menu[data-kind="pins"] .group-matches > div { align-items: start; }
+.group-menu[data-kind="pins"] .group-matches > div + div { border-top: 1px solid var(--dock-line); }
+.group-chat .group-menu .group-diary { font-size: var(--v2-type-meta); margin: 0 0 4px 2px; min-height: 22px; }
+.group-chat .group-menu .group-diary[data-diary="saved"] { opacity: 1; color: var(--dock-iris); }
+.group-chat .group-menu .group-diary[data-diary="failed"], .group-alert { color: var(--dock-rose); }
 .group-status { padding: 2px var(--group-inset); }
 .group-status:empty { padding: 0; }
 .group-composer {

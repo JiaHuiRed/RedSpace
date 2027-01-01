@@ -84,6 +84,7 @@ export class Bootstrap extends Schema.Class<Bootstrap>("CompanionBootstrap")({
 export class SearchInput extends Schema.Class<SearchInput>("CompanionSearchInput")({
   id: Schema.String,
   query: Schema.String,
+  newestFirst: Schema.optional(Schema.Boolean),
   limit: Schema.optional(Schema.Number),
   paths: Schema.optional(Schema.Array(Schema.String)),
   cursor: Schema.optional(Schema.String),

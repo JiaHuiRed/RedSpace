@@ -453,7 +453,7 @@ export const layer = Layer.effect(
             })
         }
         files.sort().reverse()
-        const scope = digest(JSON.stringify({ id: profile.id, query, files }))
+        const scope = digest(JSON.stringify({ id: profile.id, query, files, newestFirst: input.newestFirst }))
         if (input.cursor && Buffer.byteLength(input.cursor) > 1024)
           throw new CompanionInvalidInput({ message: "Memory search cursor exceeds 1024 bytes." })
         const cursor = input.cursor
@@ -504,8 +504,8 @@ export const layer = Layer.effect(
             for (const term of terms) if (value.includes(term)) score += 4
             for (const term of fragments) if (value.includes(term)) score++
             if (score === 0) continue
-            // Only two excerpts are used per file. Strict comparison preserves earlier lines on ties.
-            const position = ranked.findIndex((item) => score > item.score)
+            // Only two excerpts per file. A diary follow-up can prefer the latest lines on ties.
+            const position = ranked.findIndex((item) => score > item.score || (input.newestFirst && score === item.score))
             if (position === -1 && ranked.length === 2) continue
             ranked.splice(position === -1 ? ranked.length : position, 0, { index, score })
             if (ranked.length > 2) ranked.pop()
@@ -825,7 +825,7 @@ function validLabel(value: string) {
   return name
 }
 
-// A group speaker needs only their own form of address, never the rest of USER.md.
+// The form of address belongs in the stable persona. Recollections are supplied separately at the tail.
 export function preferredName(profile: Info) {
   return io(async () => validLabel(profileField(await profileText(profile.directory, "USER.md"), "preferred-name").value))
 }

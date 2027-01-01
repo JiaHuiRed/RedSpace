@@ -1,3 +1,5 @@
+export const GROUP_MEMORY_LABEL = "【我们仨 · 群聊回忆】"
+
 // 261230 Red&Qiu Keep provenance in Markdown source, not in the reader or the startup excerpt.
 // A reference definition is invisible even when a viewer disables raw HTML. The full marker
 // still identifies entries/<key>.json and must remain readable by older clients on retry.

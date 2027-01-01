@@ -4,7 +4,7 @@ import { isImeKey } from "@redcode-ai/ui/hooks"
 import { createEffect, createMemo, For, on, onCleanup, onMount, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { CompanionPortrait, createCompanionAvatar } from "./companion-actions"
-import { GROUP_LIMIT, GROUP_PINS, type GroupChat, type GroupMessage } from "./group-chat-store"
+import { GROUP_LIMIT, GROUP_PINS, type GroupChat, type GroupMemory, type GroupMessage } from "./group-chat-store"
 import { SessionModelPicker } from "./session-model"
 import { sideChatT as side } from "./side-chat.strings"
 import { guiV2Locale } from "./strings"
@@ -20,6 +20,12 @@ const settings = zh ? "伙伴模型" : "Companion models"
 const mention = zh ? "提及伙伴" : "Mention a companion"
 const tooLong = zh ? "草稿放不下这段引用，请选短一些。" : "Select a shorter passage to fit the draft."
 const seats = [0, 1] as const
+const diaryLabels = {
+  saved: zh ? "已写进日记" : "Saved in diary",
+  saving: zh ? "正在写日记…" : "Saving…",
+  failed: zh ? "日记未确认 · 重试" : "Diary not confirmed · Retry",
+  available: zh ? "也写进这位伙伴的日记" : "Save in this speaker’s diary",
+}
 
 export function GroupChatPanel(props: {
   room: GroupChat
@@ -30,6 +36,7 @@ export function GroupChatPanel(props: {
   const { state } = room
   const [view, set] = createStore({
     menu: "" as "" | "history" | "pins" | "mention",
+    bookmarks: false,
     settings: !room.ready() || !state.lines.length,
     filter: undefined as GroupMessage["from"] | undefined,
     query: "", target: "", bottom: !room.position,
@@ -43,9 +50,9 @@ export function GroupChatPanel(props: {
   let frame = 0
   const busy = () => state.running !== undefined
   const who = () => state.running === undefined ? "" : room.name(state.running)
-  const matches = createMemo(() => {
+  const matches = createMemo<Array<GroupMessage & Pick<GroupMemory, "diary">>>(() => {
     if (view.menu !== "pins" && view.menu !== "history") return []
-    const source = view.menu === "pins" ? state.pins : state.lines
+    const source = view.menu === "history" ? state.lines : view.bookmarks ? state.pins : state.memories
     const q = view.query.toLowerCase().trim()
     return source.filter(line => (view.filter === undefined || line.from === view.filter) &&
       (!q || line.text.toLowerCase().includes(q))).reverse()
@@ -58,6 +65,7 @@ export function GroupChatPanel(props: {
     close()
     if (same) return
     trigger = button
+    if (kind === "pins") set("bookmarks", !state.memories.length && !!state.pins.length)
     set("menu", kind)
     if (kind === "history") search.focus()
     else panel.querySelector<HTMLButtonElement>(".group-menu button")?.focus()
@@ -107,7 +115,7 @@ export function GroupChatPanel(props: {
   })
   const pinned = (line: GroupMessage) => state.pins.some(item => item.id === line.id)
   function pin(line: GroupMessage) {
-    if (!room.pin(line)) props.notice(zh ? `最多保留 ${GROUP_PINS} 条，请先移除一条群记忆。` : `Remove a bookmark first (limit ${GROUP_PINS}).`)
+    if (!room.pin(line)) props.notice(zh ? `最多钉住 ${GROUP_PINS} 条，请先移除一条。` : `Remove a bookmark first (limit ${GROUP_PINS}).`)
   }
   function address(seat: 0 | 1) {
     const tag = "@" + room.name(seat) + " "
@@ -142,6 +150,10 @@ export function GroupChatPanel(props: {
   }))
   onMount(() => {
     room.viewing(true)
+    const resize = new ResizeObserver(() => {
+      if (view.bottom) list.scrollTop = list.scrollHeight
+    })
+    resize.observe(list)
     if (room.position) frame = requestAnimationFrame(() => {
       const saved = room.position
       if (saved && !reveal(saved.id, saved.offset)) latest()
@@ -152,6 +164,7 @@ export function GroupChatPanel(props: {
     document.addEventListener("pointerdown", outside, true)
     onCleanup(() => {
       room.viewing(false)
+      resize.disconnect()
       cancelAnimationFrame(frame)
       document.removeEventListener("pointerdown", outside, true)
     })
@@ -173,7 +186,8 @@ export function GroupChatPanel(props: {
         <span>{groupTitle}<small>{zh ? "3 人" : "3 members"}</small></span>
         <button type="button" aria-label={memory} data-group-menu="pins" aria-expanded={view.menu === "pins"}
           data-v2-tooltip={memory} onClick={e => menu("pins", e.currentTarget)}>
-          <Icon name="pin" size="small" /><Show when={state.pins.length}>{state.pins.length}</Show>
+          <Icon name="pin" size="small" /><Show when={state.pins.length + state.memories.length}>{state.pins.length + state.memories.length}</Show>
+          <Show when={state.memories.some(m => m.diary === "failed")}><span class="group-alert">!</span></Show>
         </button>
         <button ref={find} type="button" aria-label={locate} data-group-menu="history" aria-expanded={view.menu === "history"}
           data-v2-tooltip={locate} onClick={e => menu("history", e.currentTarget)}><Icon name="bullet-list" size="small" /></button>
@@ -189,6 +203,16 @@ export function GroupChatPanel(props: {
             sideChat={{ get locked() { return busy() }, placeholder: side("choose"), search: side("search") }}
             onSelect={(model, variant) => model && room.model(seat, { ...model, variant })} />
         </div>}</For>
+        <div class="group-options">
+          <button type="button" aria-pressed={state.direct} disabled={busy()} onClick={() => room.toggle("direct")}
+            data-v2-tooltip={zh ? "发言时将自己的近期私聊和相关回忆带给所选模型" : "Use the speaker’s recent chats and related memories with their model"}>
+            <Icon name={state.direct ? "check" : "plus"} size="small" />{zh ? "带上各自的私聊" : "Personal context"}
+          </button>
+          <button type="button" aria-pressed={state.diary} disabled={busy()} onClick={() => room.toggle("diary")}
+            data-v2-tooltip={zh ? "伙伴可以把自己喜欢的群记忆写进自己的日记" : "Let each speaker keep their favorite moments in their own diary"}>
+            <Icon name={state.diary ? "check" : "plus"} size="small" />{zh ? "伙伴可写日记" : "Personal diaries"}
+          </button>
+        </div>
       </div>
       <div class="group-stage">
         <div class="group-feed" ref={list} role="log" aria-label={groupTitle} onScroll={scrolled}>
@@ -197,8 +221,8 @@ export function GroupChatPanel(props: {
               <div class="group-portraits">{avatar(0)}{avatar(1)}</div>
               <strong>{room.name(0)}{zh ? "、" : ", "}{room.name(1)}{zh ? "，还有你" : " and you"}</strong>
               <span>{zh ? "说句话，或者听她们自己聊。" : "Say something or let them start."}</span>
-              <small>{zh ? "只有群消息、群记忆和发言者的人设与称呼会发给所选模型。每次接话消耗模型额度。" :
-                "Each reply uses the chosen model, the speaker’s persona and names, group messages and bookmarks."}</small>
+              <small>{zh ? "伙伴会把群消息和群记忆带给所选模型。开启「带上各自的私聊」后，也能聊起你们单独说过的事。每次接话消耗模型额度。" :
+                "Each reply uses the selected model, group messages and memories. Personal context lets each speaker bring up your one-on-one chats."}</small>
             </div>
           </Show>
           <For each={state.lines}>{(line, index) => {
@@ -232,6 +256,20 @@ export function GroupChatPanel(props: {
         <Show when={!view.bottom}><button type="button" class="group-latest" onClick={latest}>{zh ? "回到最新" : "Latest"} ↓</button></Show>
         <Show when={view.menu}>
           <div class="group-menu" data-kind={view.menu}>
+            <Show when={view.menu === "pins"}>
+              <div class="group-filters">
+                <button type="button" aria-pressed={!view.bookmarks} onClick={() => set({ bookmarks: false, query: "" })}>
+                  {zh ? "伙伴记下的" : "Memories"} · {state.memories.length}
+                </button>
+                <button type="button" aria-pressed={view.bookmarks} onClick={() => set({ bookmarks: true, query: "" })}>
+                  {zh ? "我钉住的" : "Bookmarks"} · {state.pins.length}
+                </button>
+              </div>
+              <Show when={(state.memories.length > 6 || view.query) && !view.bookmarks}>
+                <input type="search" aria-label={memory} placeholder={zh ? "找一件趣事…" : "Find a memory…"}
+                  value={view.query} onInput={e => set("query", e.currentTarget.value)} />
+              </Show>
+            </Show>
             <Show when={view.menu === "history"}>
               <input ref={search} type="search" aria-label={locate} placeholder={zh ? "找一句话…" : "Find a message…"}
                 value={view.query} onInput={e => set("query", e.currentTarget.value)} />
@@ -245,15 +283,32 @@ export function GroupChatPanel(props: {
             </Show>
             <Show when={view.menu === "mention"} fallback={
               <div class="group-matches">
-                <For each={matches()} fallback={<p>{view.menu === "pins"
-                  ? (zh ? "点消息旁的图钉，留下想一起记住的话。" : "Pin a message to remember it together.")
+                <For each={matches()} fallback={<p>{view.menu === "pins" && !view.query
+                  ? view.bookmarks ? (zh ? "点消息旁的图钉，留下想一起记住的话。" : "Pin a message to remember it together.")
+                    : (zh ? "伙伴们记下的趣事会留在这里。" : "Moments your companions remember will appear here.")
                   : (zh ? "没有找到消息" : "No matches")}</p>}>{line =>
                   <div>
-                    <button type="button" class="group-match" onClick={() => jump(line)}>
-                      <small>{room.name(line.from)}</small><span>{line.text}</span>
-                    </button>
-                    <Show when={view.menu === "pins"}>
+                    <div class="group-item">
+                      <button type="button" class="group-match" onClick={() => jump(line)}>
+                        <small>{room.name(line.from)}<Show when={view.menu === "pins"}> · {new Date(line.time).toLocaleDateString(zh ? "zh-CN" : "en")}</Show></small>
+                        <span>{line.text}</span>
+                      </button>
+                      <Show when={view.menu === "pins" && !view.bookmarks}>
+                        <button type="button" class="group-diary" data-diary={line.diary || "available"}
+                          disabled={line.diary === "saving" || line.diary === "saved"}
+                          onClick={() => void room.remember(line.id)}>
+                          {diaryLabels[line.diary ?? "available"]}
+                        </button>
+                      </Show>
+                    </div>
+                    <Show when={view.menu === "pins" && view.bookmarks}>
                       <button type="button" aria-label={zh ? "移出群记忆" : "Remove bookmark"} onClick={() => pin(line)}><Icon name="close" size="small" /></button>
+                    </Show>
+                    <Show when={view.menu === "pins" && !view.bookmarks}>
+                      <button type="button" aria-label={zh ? "移出群记忆，保留个人日记" : "Remove group memory, keep personal diary"}
+                        data-v2-tooltip={zh ? "只移出群记忆" : "Remove from group only"}
+                        disabled={line.diary === "saving"}
+                        onClick={() => room.forget(line.id)}><Icon name="close" size="small" /></button>
                     </Show>
                   </div>}
                 </For>
