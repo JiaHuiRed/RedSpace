@@ -292,7 +292,7 @@ test.describe("smoke: flight recorder", () => {
     await expect(rows).toHaveAttribute("data-row-id", "step-1")
     await page.locator('[data-action="close-side-pane"]').click()
     await expect(scope).toHaveCount(0)
-    await page.getByRole("button", { name: "打开会话胶囊" }).click()
+    await expect(page.locator('[data-component="reader-capsules"]')).toHaveAttribute("data-open", "true")
     await expect(totals.locator('[data-slot="cumulative-total"]')).toContainText("600")
   })
 })

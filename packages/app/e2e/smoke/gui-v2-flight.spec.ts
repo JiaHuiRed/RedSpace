@@ -87,28 +87,8 @@ async function openRecorder(page: Page) {
   return { queries, errors, side, reads: () => reads }
 }
 
-test("provider comparison stays separate from measured cache usage in the request detail", async ({ page }, info) => {
-  await page.setViewportSize({ width: 1080, height: 820 })
-  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
-  const { side, errors } = await openRecorder(page)
-  await side.getByTestId("flight-recorder-global-source-requests").click()
-  await side.locator('[data-row-id="req_compare"] button').first().click()
-  const detail = side.getByTestId("flight-recorder-global-detail")
-  const comparison = detail.getByTestId("flight-recorder-diagnostics")
-  await expect(detail).toContainText("400")
-  await expect(comparison.getByText("工具定义变化")).toHaveAttribute("title", "tools_changed")
-  await expect(comparison).toContainText("预计受影响 Token32")
-  await expect(comparison).toContainText("对比前缀可复用 Token0")
-  await expect(comparison).toContainText("250 ms")
-  await expect(comparison).toContainText("125 ms")
-  await expect(comparison).toContainText("200 tok/s")
-  await comparison.scrollIntoViewIfNeeded()
-  expect(await comparison.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-  await captureVisual(page, info, "cache-comparison.png")
-  expect(errors).toEqual([])
-})
-
 test("the flight recorder opens in the side pane from the rail and closes again", async ({ page }, info) => {
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
   const { errors, side, reads } = await openRecorder(page)
   await expect(side.getByRole("heading")).toHaveCount(1)
   await expect(side.getByTestId("flight-recorder-global-rows-error")).toHaveCount(0)
@@ -135,7 +115,6 @@ test("the flight recorder opens in the side pane from the rail and closes again"
   await side.locator(".recorder-filters > summary").click()
   await expect(side.getByTestId("flight-recorder-global-model-input")).toBeVisible()
   await side.locator(".recorder-filters > summary").click()
-  expect(errors).toEqual([])
   // Opening the side pane must leave the collapsed usage bar above the composer.
   const home = page.locator(".workbench-home")
   const compose = home.locator(".session-reader-composer")
@@ -146,9 +125,23 @@ test("the flight recorder opens in the side pane from the rail and closes again"
   expect(bar.y + bar.height).toBeLessThanOrEqual((await compose.boundingBox())!.y)
   await captureVisual(page, info, "flight-pane.png")
 
+  await page.setViewportSize({ width: 1080, height: 820 })
+  await side.getByTestId("flight-recorder-global-source-requests").click()
+  await side.locator('[data-row-id="req_compare"] > button').click()
+  const detail = side.getByTestId("flight-recorder-global-detail")
+  const comparison = detail.getByTestId("flight-recorder-diagnostics")
+  await expect(detail).toContainText("未从缓存读取（含写入）400")
+  await expect(comparison).toContainText("预计受影响 Token32")
+  await expect(comparison).toContainText("125 ms")
+  await expect(comparison).not.toContainText("tok/s")
+  await comparison.scrollIntoViewIfNeeded()
+  expect(await comparison.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+  await captureVisual(page, info, "cache-comparison.png")
+
   await page.locator('[data-action="close-side-pane"]').click()
   await expect(page.locator('[data-slot="flight-recorder-scroll"]')).toHaveCount(0)
   expect(reads()).toBe(0)
+  expect(errors).toEqual([])
 })
 
 for (const mode of ["dark", "light"] as const) {

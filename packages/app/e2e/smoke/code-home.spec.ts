@@ -66,7 +66,7 @@ async function firstSend(page: Page, directory: string) {
   }
 }
 
-test("Code home keeps the draft while browsing idle history and sends only on Enter", async ({ page }) => {
+test("Code home keeps the draft through model loading and idle history and sends only on Enter", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const sessions = tasks(21).reverse()
   await workspace(page, sessions)
@@ -83,16 +83,25 @@ test("Code home keeps the draft while browsing idle history and sends only on En
       headers: { "x-next-cursor": cursor, "access-control-expose-headers": "x-next-cursor" },
     })
   })
-  await page.goto(home)
+  const models = Promise.withResolvers<void>()
+  await page.route(api("/config/providers"), async (route) => {
+    await models.promise
+    return route.fallback()
+  })
   const composer = page.locator(".workbench-home .session-reader-composer")
+  const text = "First from the workspace"
+  try {
+    await page.goto(home)
+    await composer.locator(draft).fill(text)
+  } finally {
+    models.resolve()
+  }
   const usage = page.locator(".workbench-home-usage-panel")
   await expect(usage).toBeVisible()
   await expect(composer.locator('[data-action="choose-model"]')).toContainText("Claude Opus 4.6")
   await expect(usage).toHaveAttribute("data-collapsed", "")
   const bar = (await usage.boundingBox())!
   expect(bar.y + bar.height).toBeLessThanOrEqual((await composer.boundingBox())!.y)
-  const text = "First from the workspace"
-  await composer.locator(draft).fill(text)
   const idle = page.locator('[data-island-tab="idle"]')
   await expect(idle).toContainText("20+")
   await idle.click()

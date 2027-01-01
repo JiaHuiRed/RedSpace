@@ -124,13 +124,15 @@ test("the terminal docks below the workbench, toggles from the rail, and Close e
   await page.evaluate((project) => (location.hash = project), `#code/${fixture.project.id}/${other.id}`)
   await expect(page.locator(".gui-v2-title")).toHaveText(other.title)
   await expect(panel.locator('[data-slot="terminal-state"]')).toHaveAttribute("data-phase", "ready")
-  await page.evaluate(() => (location.hash = "#chat"))
-  await expect(panel).toBeHidden()
+  await rail.locator('[data-action="rail-home"]').click()
+  await expect(page.locator('main[data-home][data-workspace="chat"]')).toBeVisible()
+  await expect(panel).toBeVisible()
+  await expect(panel.locator('[data-slot="terminal-state"]')).toHaveAttribute("data-phase", "ready")
   await page.evaluate((project) => (location.hash = project), `#code/${fixture.project.id}/${id}`)
+  await expect(page.locator(".gui-v2-title")).toHaveText(session.title)
   await expect(panel).toBeVisible()
   expect(requests).toBe(1)
   expect(calls.filter((call) => call.method === "DELETE")).toHaveLength(0)
-
 
   await panel.locator('[data-action="hide-terminal"]').click()
   await expect(panel).toBeHidden()

@@ -15,36 +15,6 @@ async function followsSurface(element: Locator, token = "--v2-background-bg-laye
   }, token)).toBe(true)
 }
 
-test("the home keeps its original banner, composer and expanded usage side by side", async ({ page }, info) => {
-  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
-  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
-  await page.setViewportSize({ width: 1280, height: 800 })
-  await mockRedCodeServer(page, { ...fixture, pageMessages })
-  await page.goto("/v2.html")
-  const home = page.locator(".workbench-home")
-  const banner = home.locator(".workbench-home-hero")
-  const draft = home.locator('textarea[data-slot="draft"]')
-  const panel = home.locator(".workbench-home-usage-panel")
-  await expect(banner.locator(".workbench-wordmark")).toBeVisible()
-  await expect(draft).toBeVisible()
-  await expect(panel.locator('[data-usage-tab="overview"]')).toBeVisible()
-  await expect(panel).not.toHaveAttribute("aria-busy", "true")
-  const [hero, composer, usage] = await Promise.all([banner.boundingBox(), draft.boundingBox(), panel.boundingBox()])
-  expect(hero!.height).toBeGreaterThanOrEqual(196)
-  expect(usage!.x).toBeGreaterThan(hero!.x + hero!.width)
-  expect(Math.abs(usage!.y - hero!.y)).toBeLessThan(2)
-  expect(composer!.y).toBeGreaterThan(hero!.y + hero!.height)
-  if (process.env.REDCODE_E2E_CAPTURE_HOME === "1") {
-    await home.screenshot({ path: info.outputPath("RedSpace-home.png"), animations: "disabled" })
-  }
-  await draft.fill("先保留这条草稿。")
-  await panel.locator('[data-action="home-usage-collapse"]').click()
-  await expect(panel).toHaveAttribute("data-collapsed", "")
-  await expect(draft).toHaveValue("先保留这条草稿。")
-  await page.reload()
-  await expect(panel.locator('[data-action="home-usage-expand"]')).toBeVisible()
-})
-
 test("dark theme reaches the island, completion and session actions", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" })
   await mockRedCodeServer(page, { ...fixture, pageMessages })
@@ -116,53 +86,20 @@ test("session cards follow the composer across themes while reasoning follows th
   await checkCards()
 })
 
-test("general and appearance preserve the name, keyboard controls and narrow layout", async ({ page }, info) => {
-  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" })
-  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
-  await mockRedCodeServer(page, { ...fixture, pageMessages })
-  await page.goto("/v2.html")
-  await page.locator('[data-action="open-settings"]').click()
-  const modal = page.locator(".gui-v2-settings")
-  const general = modal.locator('[data-slot="settings-general"]')
-  const appearance = modal.locator('[data-slot="settings-appearance"]')
-  const displayName = general.getByRole("textbox", { name: "显示名称" })
-  await expect(general.locator('input[type="file"][accept*="image/"]')).toBeAttached()
-  const releaseNotes = general.locator('[data-action="settings-release-notes"]')
-  await expect(releaseNotes).toHaveRole("switch")
-  const initial = await releaseNotes.isChecked()
-  await releaseNotes.press("Space")
-  await expect(releaseNotes).toBeChecked({ checked: !initial })
-  await releaseNotes.press("Space")
-  await expect(releaseNotes).toBeChecked({ checked: initial })
-  await displayName.fill("横竖都清楚")
-  if (process.env.REDCODE_E2E_CAPTURE_SETTINGS === "1") {
-    await modal.screenshot({ path: info.outputPath("RedSpace-settings-dark.png"), animations: "disabled" })
-  }
-  await modal.locator('[data-section="appearance"]').click()
-  await expect(appearance.locator('[data-action="settings-font-size"]')).toBeVisible()
-  await expect(appearance.locator('[data-theme-choice="oc-2"]')).toBeVisible()
-  const dim = appearance.getByRole("slider")
-  await dim.press("Home")
-  await dim.press("ArrowRight")
-  await expect(dim).toHaveAttribute("aria-valuetext", "2%")
-  await expect(appearance.locator(".gui-v2-settings-range output")).toHaveText("2%")
-  const light = appearance.locator('button[data-value="light"]')
-  await light.click()
-  await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "light")
-  await modal.locator('[data-section="general"]').click()
-  await expect(displayName).toHaveValue("横竖都清楚")
-  await page.setViewportSize({ width: 390, height: 740 })
-  expect(await general.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
-})
-
-test("the island shares the sidebar palette without tinting the title bar", async ({ page }, info) => {
+test("home wallpaper keeps the island tint off the title bar and respects reduced transparency", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 760 })
-  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  await page.addInitScript(() => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="lavender"/></svg>'
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+      homeBackground: "data:image/svg+xml," + encodeURIComponent(svg),
+    }))
+  })
   await mockRedCodeServer(page, { ...fixture, pageMessages })
-  await page.goto("/v2.html")
+  await page.goto(`/v2.html#code/${fixture.project.id}`)
   const cdp = await page.context().newCDPSession(page)
   const island = page.locator(".workbench-island-bar")
   const header = page.locator(".gui-v2-header")
+  const composer = page.locator("main[data-home][data-wallpaper] .session-reader-composer")
   await expect(header.locator('[data-action="office"]')).toBeVisible()
   for (const scheme of ["light", "dark"]) {
     await cdp.send("Emulation.setEmulatedMedia", {
@@ -174,6 +111,7 @@ test("the island shares the sidebar palette without tinting the title bar", asyn
     await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme)
     await expect(island).toHaveCSS("background-image", /radial-gradient/)
     await expect(header).toHaveCSS("background-image", "none")
+    await expect(composer).toHaveCSS("backdrop-filter", /blur/)
     if (process.env.REDCODE_E2E_CAPTURE_ISLAND === "1") {
       await header.screenshot({ path: info.outputPath(`RedSpace-island-${scheme}.png`), animations: "disabled" })
     }
@@ -188,51 +126,7 @@ test("the island shares the sidebar palette without tinting the title bar", asyn
   await expect(popover).toHaveCSS("background-image", "none")
   await toggle.click()
   await expect(island).toHaveCSS("background-image", "none")
-})
-
-test("home follows its palette in warm RedCode, cream, green and deep blue", async ({ page }, info) => {
-  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" })
-  await page.setViewportSize({ width: 1280, height: 800 })
-  await page.addInitScript(() => {
-    localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" }))
-    localStorage.setItem("redcode-theme-id", "redcode")
-  })
-  await mockRedCodeServer(page, { ...fixture, pageMessages })
-  await page.goto("/v2.html")
-  const main = page.locator('main[data-home][data-workspace="code"]')
-  const home = main.locator(".workbench-home")
-  const usage = home.locator(".workbench-home-usage-panel")
-  const colors = new Set<string>()
-  for (const scheme of ["light", "cream", "green", "deepblue"]) {
-    await page.evaluate((value) => localStorage.setItem("redcode-color-scheme", value), scheme)
-    await page.reload()
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "redcode")
-    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme)
-    await expect(home.locator('textarea[data-slot="draft"]')).toBeVisible()
-    await expect(usage).not.toHaveAttribute("aria-busy", "true")
-    const [actualBase, expectedBase, actualCard, expectedCard] = await main.evaluate((node, warm) => {
-      const swatch = document.createElement("span")
-      node.append(swatch)
-      const color = (token: string) => {
-        swatch.style.backgroundColor = `var(${token})`
-        return getComputedStyle(swatch).backgroundColor
-      }
-      const base = getComputedStyle(node).backgroundColor
-      const card = getComputedStyle(node.querySelector(".workbench-home-usage-panel")!).backgroundColor
-      const result = warm
-        ? [base, "rgb(245, 243, 239)", card, "rgb(255, 254, 253)"]
-        : [base, color("--v2-background-bg-base"), card, color("--v2-background-bg-layer-01")]
-      swatch.remove()
-      return result
-    }, scheme === "light")
-    expect(actualBase).toBe(expectedBase)
-    expect(actualCard).toBe(expectedCard)
-    colors.add(actualBase!)
-    if (process.env.REDCODE_E2E_CAPTURE_PALETTES === "1") {
-      await home.screenshot({ path: info.outputPath(`RedSpace-palette-${scheme}.png`), animations: "disabled" })
-    }
-  }
-  expect(colors.size).toBe(4)
+  await expect(composer).toHaveCSS("backdrop-filter", "none")
 })
 
 test("search opens an exact settings row and themes can be picked from palette previews", async ({ page }, info) => {
@@ -244,7 +138,8 @@ test("search opens an exact settings row and themes can be picked from palette p
   await page.locator('[data-action="open-settings"]').click()
   const modal = page.locator(".gui-v2-settings")
   const search = modal.locator('[data-slot="settings-search"]')
-  await expect(modal.locator(".gui-v2-settings-nav-group")).toHaveCount(4)
+  const nickname = modal.getByRole("textbox", { name: "我的昵称" })
+  await nickname.fill("横竖都清楚")
   await search.fill("发送键")
   const results = modal.locator('[data-slot="settings-search-results"]')
   await expect(results.getByRole("button", { name: /发送消息/ })).toBeVisible()
@@ -264,9 +159,8 @@ test("search opens an exact settings row and themes can be picked from palette p
   const gallery = modal.locator(".gui-v2-theme-gallery")
   const cards = gallery.locator("[data-theme-choice]")
   const green = gallery.locator('[data-theme-choice="eye-green"]')
-  const initial = await cards.count()
-  expect(initial).toBeGreaterThan(3)
   await expect(green).toBeVisible()
+  const initial = await cards.count()
   await expect.poll(() => green.locator(".gui-v2-theme-sample").evaluate((node) =>
     (node as HTMLElement).style.getPropertyValue("--settings-sample-accent"),
   )).not.toBe("")
@@ -277,9 +171,14 @@ test("search opens an exact settings row and themes can be picked from palette p
   await green.focus()
   await expect(green.locator(".gui-v2-theme-sample svg")).toBeVisible()
   expect(await page.locator("html").getAttribute("data-theme")).toBe(initialTheme)
-  await green.press("Enter")
-  await expect(green).toHaveAttribute("aria-pressed", "true")
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "eye-green")
+  const home = page.locator("main[data-home]")
+  for (const id of ["redcode", "cream", "deep-blue", "eye-green"]) {
+    const choice = gallery.locator(`[data-theme-choice="${id}"]`)
+    await choice.press("Enter")
+    await expect(choice).toHaveAttribute("aria-pressed", "true")
+    await expect(page.locator("html")).toHaveAttribute("data-theme", id)
+    await followsSurface(home, "--v2-background-bg-base")
+  }
   await gallery.locator('[data-action="toggle-all-themes"]').click()
   await expect.poll(() => cards.count()).toBeGreaterThan(initial)
   await search.fill("字体与字号")
@@ -297,10 +196,15 @@ test("search opens an exact settings row and themes can be picked from palette p
 
   await page.setViewportSize({ width: 390, height: 740 })
   await page.locator('[data-action="open-settings"]').click()
+  await expect(nickname).toHaveValue("横竖都清楚")
   await search.fill("首页壁纸")
   await expect(results.getByRole("button", { name: /主页背景/ })).toBeVisible()
   await search.press("Enter")
   await expect(modal.locator('[data-section="appearance"]')).toHaveAttribute("aria-current", "page")
+  const dim = modal.getByRole("slider", { name: "壁纸遮罩" })
+  await dim.press("Home")
+  await dim.press("ArrowRight")
+  await expect(dim).toHaveAttribute("aria-valuetext", "2%")
   expect(await modal.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
 })
 

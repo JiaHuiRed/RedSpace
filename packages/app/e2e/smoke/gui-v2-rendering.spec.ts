@@ -276,6 +276,10 @@ test("a cached session fills the viewport before the fresh page arrives and stay
   await expect(tail).toBeInViewport()
   const reader = page.locator('[data-component="session-reader"]')
   await expect(reader).toHaveAttribute("data-state", "loading")
+  const draft = reader.locator('textarea[data-slot="draft"]')
+  await expect(draft).toBeVisible()
+  await expect(draft).toBeEditable()
+  await expect(viewport.locator('[data-slot="versions"]')).toHaveCount(0)
   await expect.poll(() => viewport.evaluate((el) =>
     el.querySelector("[data-row-id]")!.getBoundingClientRect().top - el.getBoundingClientRect().top,
   )).toBeLessThan(2)
@@ -308,7 +312,13 @@ test("switching back to a changed session shows its tab first, then a single win
   let versions = 0
   await page.route((url) => url.pathname === path + "/message-versions", (route) => {
     versions++
-    return route.fallback()
+    return json(route, [{
+      current: expected.lastUserID,
+      versions: [
+        { messageID: "msg_earlier", timeCreated: 1 },
+        { messageID: expected.lastUserID, timeCreated: 2 },
+      ],
+    }])
   })
   await page.route((url) => url.pathname === path, async (route) => {
     await identity.promise
@@ -336,6 +346,7 @@ test("switching back to a changed session shows its tab first, then a single win
   await expect(tail).not.toBeAttached()
   snapshot.resolve()
   await expect(tail).toBeInViewport()
+  await expect(page.locator(`[data-row-id="${expected.lastUserID}"] [data-action="version-prev"]`)).toBeEnabled()
   const list = page.locator(".session-turn-rail-list")
   await expect(list.getByRole("button", { name: "Marker 1", exact: true })).toBeVisible()
   expect(await list.locator("button").count()).toBeLessThan(50)

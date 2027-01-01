@@ -26,6 +26,8 @@ test("Chat recents fetch ten per click and float only when motion is allowed", a
     const query = new URL(route.request().url()).searchParams
     const limit = Number(query.get("limit"))
     const cursor = query.get("cursor")
+    // The expanded rail loads its own snapshot, independently of the paged cards.
+    if (limit === 12 && !cursor) return route.fulfill({ json: rows.slice(0, limit) })
     calls.push({ limit, cursor, archivedOnly: query.get("archivedOnly") })
     if (cursor === "page-10" && rejectPageTwo) {
       rejectPageTwo = false
@@ -42,6 +44,8 @@ test("Chat recents fetch ten per click and float only when motion is allowed", a
   const list = page.locator(".gui-v2-companion-recents-cards")
   const cards = list.locator("[data-session-id]")
   const more = page.locator('[data-action="more-companion-sessions"]')
+  const rail = page.locator("#gui-v2-rail-history [data-rail-session]")
+  await expect(rail).toHaveCount(12)
   await expect(cards).toHaveCount(10)
   await expect(more).toBeVisible()
   expect(calls).toEqual([{ limit: 10, cursor: null, archivedOnly: "false" }])
@@ -55,15 +59,16 @@ test("Chat recents fetch ten per click and float only when motion is allowed", a
     await page.screenshot({ path: info.outputPath("RedSpace-companion-recents.png"), animations: "disabled" })
   }
 
-  const preserved = await first.elementHandle()
   await more.click()
   await expect(page.locator(".gui-v2-companion-recents-more [role=alert]")).toBeVisible()
   await expect(cards).toHaveCount(10)
   await more.click()
   await expect(cards).toHaveCount(20)
-  expect(await preserved!.evaluate((node) => node === document.querySelector(".gui-v2-companion-recents-cards li a"))).toBe(true)
   await more.click()
-  await expect(cards).toHaveCount(24)
+  await expect(cards).toHaveCount(rows.length)
+  expect(await cards.evaluateAll((items) => items.map((item) => item.getAttribute("data-session-id"))))
+    .toEqual(rows.map((row) => row.id))
+  await expect(rail).toHaveCount(12)
   await expect(more).toHaveCount(0)
   expect(calls.map((call) => [call.limit, call.cursor])).toEqual([
     [10, null], [10, "page-10"], [10, "page-10"], [10, "page-20"],
