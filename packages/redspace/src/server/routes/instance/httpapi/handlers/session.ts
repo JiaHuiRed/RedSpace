@@ -494,6 +494,33 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       )
     })
 
+    const searchHistory = Effect.fn("SessionHttpApi.searchHistory")(function* (ctx: {
+      query: { q: string; cursor?: string; limit?: number }
+    }) {
+      const instance = yield* InstanceState.context
+      const workspaceID = yield* InstanceState.workspaceID
+      const limits = NativeCompaction.resolve((yield* config.get()).compaction?.native)
+      const spec = yield* Effect.try({
+        try: () =>
+          SessionQuery.resolveHistory(
+            ctx.query,
+            { projectID: instance.project.id, directory: instance.directory, workspaceID },
+            limits,
+          ),
+        catch: () =>
+          ctx.query.cursor !== undefined
+            ? new InvalidRequestError({ message: "Invalid cursor for this workspace or query", field: "cursor" })
+            : new InvalidRequestError({ message: "Expected a nonblank query and a limit from 1 to 20" }),
+      })
+      const raw = yield* Database.use((db) => SessionQuery.run(db, spec, new AbortController().signal))
+      if (!("results" in raw)) return { results: [], scannedParts: 0 }
+      return {
+        results: raw.results.map(({ directory, ...hit }) => hit),
+        scannedParts: raw.scannedParts,
+        ...(raw.nextCursor ? { nextCursor: raw.nextCursor } : {}),
+      }
+    })
+
     // 261115 Red UX-15 会话全文搜索：复用 session_query 工具的 resolve/run（同一套有界
     // 扫描与预算判据），把面向模型取证的逻辑接到 HTTP 只读端点。扫描是字面子串、
     // 大小写敏感；nextCursor 需要客户端带着同样的 q 续传。
@@ -1028,6 +1055,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
       .handle("messageVersions", messageVersions)
       .handle("selectVersion", selectVersion)
       .handle("query", searchSession)
+      .handle("searchHistory", searchHistory)
       .handle("changes", changes)
       .handle("message", message)
       .handle("toolAttachment", toolAttachment)

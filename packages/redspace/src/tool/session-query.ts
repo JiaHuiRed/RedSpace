@@ -4,7 +4,9 @@ import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql, type SQL } fr
 import { Effect, Schema } from "effect"
 import { Config } from "@/config/config"
 import { NativeCompaction } from "@/config/native-compaction"
+import type { WorkspaceID } from "@/control-plane/schema"
 import { InstanceState } from "@/effect/instance-state"
+import type { ProjectID } from "@/project/schema"
 import { MessageTable, PartTable, SessionTable } from "@/session/session.sql"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import * as Database from "@/storage/db"
@@ -60,10 +62,45 @@ const foldPath = (value: string) => value.normalize("NFC").toLowerCase()
 const toSlash = (value: string) => value.replaceAll("\\", "/")
 const isWindowsPath = (value: string) => value[1] === ":" || value.startsWith("\\\\")
 
+type HistoryScope = { projectID: ProjectID; workspaceID?: WorkspaceID }
+
+export function resolveHistory(
+  query: { q: string; cursor?: string; limit?: number },
+  scope: HistoryScope & { directory: string },
+  limits: NativeCompaction.Spec,
+) {
+  if (!scope.directory || scope.directory === "*") throw new Error("Expected an instance directory")
+  const spec = buildSpec(
+    { operation: "search", query: query.q, cursor: query.cursor, limit: query.limit },
+    scope.directory,
+    { projectID: scope.projectID, workspaceID: scope.workspaceID },
+    limits,
+  )
+  // Buffer.from accepts trailing junk and empty strings. Only accept cursors we could have issued.
+  if (
+    query.cursor !== undefined &&
+    (!spec.cursor || Buffer.from(JSON.stringify(spec.cursor)).toString("base64url") !== query.cursor)
+  )
+    throw new Error("Invalid history cursor")
+  // The GUI is not a model prompt. Bound its payload by rows and excerpt length instead
+  // of dividing a model token budget across hits (which can truncate the literal itself).
+  return { ...spec, limit: query.limit ?? 20 }
+}
+
 export function resolve(
   input: typeof Parameters.Type,
   directory: string,
   currentSession: SessionID,
+  limits: NativeCompaction.Spec,
+  companionID?: string,
+) {
+  return buildSpec(input, directory, currentSession, limits, companionID)
+}
+
+function buildSpec(
+  input: typeof Parameters.Type,
+  directory: string,
+  caller: SessionID | HistoryScope,
   limits: NativeCompaction.Spec,
   companionID?: string,
 ) {
@@ -90,14 +127,15 @@ export function resolve(
         ? "*"
         : windows
           ? foldPath(toSlash(resolved))
-          : toSlash(resolved),
+          : typeof caller === "string" ? toSlash(resolved) : resolved,
     session: args.session_id,
     role: args.role,
     after: args.after,
     before: args.before,
     query: args.query,
-    excludeSession: args.session_id || companionID ? undefined : currentSession,
+    excludeSession: args.session_id || companionID || typeof caller !== "string" ? undefined : caller,
     companionID,
+    history: typeof caller === "string" ? undefined : caller,
   }
   const hash = createHash("sha256").update(JSON.stringify(scope)).digest("hex")
   const cursor = args.cursor
@@ -145,33 +183,62 @@ const originalText = and(
   sql`json_extract(${PartTable.data}, '$.synthetic') is not 1`,
 )
 
+// Match SessionRevert.cleanup's (created, id) boundary, including a partially reverted message.
+const beforeRevert = sql`${SessionTable.revert} is null or exists (
+  select 1 from message as anchor
+  where anchor.id = json_extract(${SessionTable.revert}, '$.messageID')
+    and anchor.session_id = ${SessionTable.id}
+    and ((${MessageTable.time_created}, ${MessageTable.id}) < (anchor.time_created, anchor.id)
+      or (${MessageTable.id} = anchor.id and ${PartTable.id} < json_extract(${SessionTable.revert}, '$.partID')))
+)`
+
 export const run = Effect.fn("SessionQuery.run")(function* (db: Database.TxOrDb, spec: Spec, signal: AbortSignal) {
   signal.throwIfAborted()
+  const roots = spec.history
+    ? and(
+        eq(SessionTable.project_id, spec.history.projectID),
+        spec.history.workspaceID === undefined
+          ? isNull(SessionTable.workspace_id)
+          : eq(SessionTable.workspace_id, spec.history.workspaceID),
+        eq(SessionTable.mode, "code"),
+        isNull(SessionTable.parent_id),
+      )
+    : undefined
   // 261123 Red SQLite 的 lower() 折不了 Unicode 大小写，Windows 目录先取库内 distinct 原值，
   // 用请求侧同一套 foldPath 比对，再按原值 IN 过滤（不能把折叠值直接发给 SQL 比较）。
   const directories =
     spec.directory === "*" || spec.directoryCaseSensitive
       ? undefined
-      : Array.from(
-          new Set(
-            db
-              .select({ directory: SessionTable.directory })
-              .from(SessionTable)
-              .all()
-              .map((row) => row.directory)
-              .filter((directory) => foldPath(toSlash(directory)) === spec.directory),
-          ),
-        )
+      : db
+          .selectDistinct({ directory: SessionTable.directory })
+          .from(SessionTable)
+          .where(roots)
+          .all()
+          .map((row) => row.directory)
+          .filter((directory) => foldPath(toSlash(directory)) === spec.directory)
   const scope = [
     // Timeline links must resolve on the selected branch. Explicit archive lookups can still read other versions.
-    spec.selectedBranchOnly ? sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0` : undefined,
+    spec.selectedBranchOnly || spec.history
+      ? sql`IFNULL(json_extract(${MessageTable.data}, '$.detached'), 0) = 0`
+      : undefined,
+    roots,
+    spec.history
+      ? and(
+          inArray(ROLE, ["user", "assistant"]),
+          sql`json_extract(${MessageTable.data}, '$.summary') is not 1`,
+          sql`coalesce(json_extract(${MessageTable.data}, '$.delivery'), '') not in ('queued', 'pending_steer')`,
+          sql`(${beforeRevert})`,
+        )
+      : undefined,
     // 261122 Red 第三批：session_id 存在时仍保留目录约束——跨目录会话必须先显式传目录。
     spec.directory === "*"
       ? undefined
       : spec.directoryCaseSensitive
-        ? sql`replace(${SessionTable.directory}, char(92), '/') = ${spec.directory}`
-        : directories!.length
-          ? inArray(SessionTable.directory, directories!)
+        ? spec.history
+          ? eq(SessionTable.directory, spec.directory)
+          : sql`replace(${SessionTable.directory}, char(92), '/') = ${spec.directory}`
+        : directories?.length
+          ? inArray(SessionTable.directory, directories)
           : sql`0`,
     // Only direct conversation is personal evidence. Summaries, injected reminders and
     // recalled tool output must not become independent memories on the next lookup.
@@ -262,7 +329,7 @@ export const run = Effect.fn("SessionQuery.run")(function* (db: Database.TxOrDb,
         scannedParts: scannedParts + 1,
         nextCursor: encode(row, spec),
       }
-      if (fits(output, spec)) results.push(hit)
+      if (spec.history || fits(output, spec)) results.push(hit)
       else {
         if (results.length) break
         const envelope = JSON.stringify({ ...output, results: [] })
@@ -281,20 +348,25 @@ export const run = Effect.fn("SessionQuery.run")(function* (db: Database.TxOrDb,
   // 游标从最后一条已消费的候选生成；没命中的行也占扫描预算，但不用逐条编码。
   const lastScanned = scannedParts < rows.length ? rows[scannedParts - 1] : undefined
   const output = { source: SOURCE, results, scannedParts, ...(lastScanned ? { nextCursor: encode(lastScanned, spec) } : {}) }
-  if (!fits(output, spec)) throw new Error("History read budget is too small for search metadata")
+  if (!spec.history && !fits(output, spec)) throw new Error("History read budget is too small for search metadata")
   return output
 })
 
 function slice(db: Database.TxOrDb, part: PartID, spec: Spec, offset?: number) {
+  // Only inspect part JSON after the bounded metadata page. Never sort or search tool bodies for history.
+  const evidence = spec.history ? sql`case when ${originalText} then json_extract(${PartTable.data}, '$.text') end` : body
   const position = offset === undefined ? sql`instr(text, ${spec.query}) - 1` : sql`${offset}`
   const start = offset === undefined ? sql`max(0, ${position} - 40)` : sql`min(${position}, length(text))`
+  const count = spec.history
+    ? sql`${position} - ${start} + length(${spec.query}) + 40`
+    : sql`${Math.max(1, Math.floor(spec.maxBytes / (4 * (offset === undefined ? spec.limit : 1))))}`
   // 261025 Red 物化一次提取结果：否则 offset/片段/长度/谓词会反复解析同一大 JSON。
   const row = db.get<{ offset: number; text: string; length: number }>(sql`
     with evidence as materialized (
-      select ${body} as text from ${PartTable} where ${PartTable.id} = ${part}
+      select ${evidence} as text from ${PartTable} where ${PartTable.id} = ${part}
     )
     select ${start} as offset,
-      substr(text, ${start} + 1, ${Math.max(1, Math.floor(spec.maxBytes / (4 * (offset === undefined ? spec.limit : 1))))}) as text,
+      substr(text, ${start} + 1, ${count}) as text,
       length(text) as length
     from evidence where text is not null ${offset === undefined ? sql`and ${position} >= 0` : sql``}
   `)

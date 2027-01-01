@@ -176,6 +176,10 @@ export const SessionSearchResponse = Schema.Struct({
   scannedParts: Schema.Number,
   nextCursor: Schema.optional(Schema.String),
 })
+const HistorySearchResponse = Schema.Struct({
+  ...SessionSearchResponse.fields,
+  results: Schema.Array(Schema.Struct({ ...SessionSearchHit.fields, title: Schema.String })),
+})
 export const StatusMap = Schema.Record(Schema.String, SessionStatus.Info)
 export const UpdatePayload = Schema.Struct({
   title: Schema.optional(Schema.String),
@@ -248,6 +252,7 @@ export const SessionPaths = {
   revise: `${root}/:sessionID/message/:messageID/revise`,
   // 261115 Red UX-15 会话全文搜索（只读，有界扫描）
   query: `${root}/:sessionID/query`,
+  searchHistory: `${root}/search/history`,
   changes: `${root}/:sessionID/changes`,
   message: `${root}/:sessionID/message/:messageID`,
   toolAttachment: `${root}/:sessionID/message/:messageID/part/:partID/attachment/:index`,
@@ -805,6 +810,18 @@ export const SessionApi = HttpApi.make("session")
             summary: "List message versions",
             description:
               "List sibling version groups of user messages (edit-resend/regenerate branches), including detached (abandoned) branches kept by revert. Only groups with two or more versions are returned; assistant messages never group (their parentID means the triggering user, not a branch point).",
+          }),
+        ),
+        HttpApiEndpoint.get("searchHistory", SessionPaths.searchHistory, {
+          query: SessionSearchQuery,
+          success: described(HistorySearchResponse, "Bounded Code workspace history hits"),
+          error: [HttpApiError.BadRequest, InvalidRequestError],
+        }).annotateMerge(
+          OpenApi.annotations({
+            identifier: "session.searchHistory",
+            summary: "Search Code workspace history",
+            description:
+              "Search visible original user and assistant text in current and archived Code root sessions in this exact directory, project and workspace. Case-sensitive literal substring. Follow nextCursor even on empty pages; only its absence indicates the scan is complete.",
           }),
         ),
         HttpApiEndpoint.get("query", SessionPaths.query, {

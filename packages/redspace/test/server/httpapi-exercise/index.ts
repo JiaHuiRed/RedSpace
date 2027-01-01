@@ -2541,6 +2541,36 @@ const scenarios: Scenario[] = [
       headers: ctx.headers(),
     }))
     .json(404, object, "status"),
+  http.protected
+    .get("/session/search/history", "session.searchHistory")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "Workspace history" })
+        const message = yield* ctx.message(session.id, { text: "工作区原文%_" })
+        return { session, message }
+      }),
+    )
+    .at((ctx) => ({
+      path: `/session/search/history?${new URLSearchParams({ q: "原文%_", limit: "20" })}`,
+      headers: ctx.headers(),
+    }))
+    .json(200, (body, ctx) => {
+      object(body)
+      array(body.results)
+      check(body.results.length === 1 && body.scannedParts === 1, "expected one workspace hit")
+      const hit = body.results[0]
+      object(hit)
+      check(hit.sessionID === ctx.state.session.id && hit.title === ctx.state.session.title, "wrong session")
+      check(hit.messageID === ctx.state.message.info.id && hit.text === "工作区原文%_", "wrong message")
+      check(!("directory" in hit) && !("nextCursor" in body), "unexpected directory or cursor")
+    }),
+  http.protected
+    .get("/session/search/history", "session.searchHistory.invalidCursor")
+    .at((ctx) => ({ path: "/session/search/history?q=test&cursor=bad", headers: ctx.headers() }))
+    .json(400, (body) => {
+      object(body)
+      check(stable(body).includes("cursor"), "invalid search cursor should be explicit")
+    }),
   // 261116 Red UX-15 会话全文搜索：种子一条 user 消息，字面 q 命中即证明路由解码、
   // 存储读取与有界响应形状接对了；扫描预算与游标翻页不在 exerciser 里钉。
   http.protected

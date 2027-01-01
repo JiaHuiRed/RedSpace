@@ -61,7 +61,23 @@ const chatRows: Row[] = rows.map((row) => ({
   info: { ...row.info, sessionID: chatSessionID },
   parts: row.parts.map((part) => ({ ...part, sessionID: chatSessionID })),
 }))
-const rowsBySession: Record<string, Row[]> = { [codeSessionID]: rows, [chatSessionID]: chatRows }
+const decision = "仅撤销文件"
+const earlier = rows[13]!
+const earlierText = earlier.parts.find((part) => part.type === "text")!
+earlierText.text = `未选中的前文
+
+- [${decision}](https://example.org/undo)
+- 保留 \`草稿\`
+
+| 范围 | 状态 |
+| --- | --- |
+| 文件 | 已恢复 |
+
+未选中的后文`
+const rowsBySession: Record<string, Row[]> = {
+  [codeSessionID]: rows, [chatSessionID]: chatRows,
+  [shared.sourceID]: shared.messages[shared.sourceID]!.slice(0, 4) as unknown as Row[],
+}
 const chatSession = {
   ...baseline.sample.session,
   id: chatSessionID,
@@ -140,7 +156,7 @@ async function open(
     provider: shared.provider,
     directory,
     project: shared.project,
-    sessions: [baseline.sample.session, chatSession],
+    sessions: [baseline.sample.session, chatSession, shared.sessions[0]!],
     pageMessages: (id, limit, before) => pageOf(rowsBySession[id] ?? [], limit, before),
   })
   await page.route(
@@ -216,6 +232,206 @@ function highlight(page: Page) {
 }
 
 const highlightOf = (messageID: string, partID: string) => `${QUERY}|${messageID}|${partID}|1|true`
+
+const passage = {
+  ...baseHit, sessionID: codeSessionID, title: "撤销时保留输入", messageID: earlier.info.id,
+  partID: earlierText.id, createdAt: earlier.info.time.created, offset: 0,
+  text: earlierText.text!.slice(0, earlierText.text!.indexOf(decision) + decision.length + 40),
+  nextOffset: earlierText.text!.indexOf(decision) + decision.length + 40,
+}
+const historyPath = (url: URL) => url.port === PORT && url.pathname === "/session/search/history"
+
+test("Code: search older workspace prose, quote without navigating, then open and copy just the Markdown selection", async ({ page, context }, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => localStorage.setItem("RedCode.global.dat:language", JSON.stringify({ locale: "zh" })))
+  const record = recorder()
+  const requests: URL[] = []
+  const reader = await open(page, "code", shared.sourceID, record, hold(), () => ({ body: {} }))
+  await page.route(historyPath, async (route) => {
+    const url = new URL(route.request().url())
+    requests.push(url)
+    await json(route, url.searchParams.has("cursor")
+      ? { results: [passage], scannedParts: 14 }
+      : { results: [], scannedParts: 1000, nextCursor: "older" })
+  })
+  const draft = reader.locator("textarea[data-slot=draft]")
+  await draft.fill("先别推")
+  const original = await draft.elementHandle()
+  const at = page.url()
+  const search = page.locator("[data-slot=island-search]")
+  const results = page.locator("[data-slot=history-results]")
+  const hit = results.locator("[data-action=open-history-hit]")
+  const show = async () => {
+    await page.keyboard.press("Control+k")
+    await search.fill(decision)
+    await page.locator("[data-action=search-workspace-body]").click()
+    await expect(results).toContainText("还有更早")
+    await results.locator("[data-action=history-next]").click()
+    await expect(hit.locator("mark")).toHaveText(decision)
+    await expect(results.locator("[data-action=history-next]")).toHaveCount(0)
+    await expect(hit).toBeFocused()
+  }
+  await show()
+  expect(requests.map((url) => [url.searchParams.get("directory"), url.searchParams.get("q"), url.searchParams.get("cursor")]))
+    .toEqual([[directory, decision, null], [directory, decision, "older"]])
+  await captureVisual(page, info, "history-hits.png")
+  await hit.dragTo(draft)
+  await expect(draft).toHaveValue(/^先别推\n\n> .*撤销时保留输入[\s\S]*仅撤销文件/)
+  await expect(draft).toBeFocused()
+  expect(await draft.inputValue()).not.toContain("\n- 保留")
+  await page.locator("[data-action=undo-insert]").click()
+  await expect(draft).toHaveValue("先别推")
+  await show()
+  await results.locator("[data-action=quote-history-hit]").press("Enter")
+  await expect(draft).toHaveValue(/仅撤销文件/)
+  await draft.pressSequentially("more")
+  await expect(page.locator("[data-action=undo-insert]")).toHaveCount(0)
+  await expect(draft).toHaveValue(/more$/)
+  expect(page.url()).toBe(at)
+  expect(await original!.evaluate((node) => node === document.activeElement)).toBe(true)
+  expect(record.commands).toEqual([])
+  expect(record.queries).toEqual([])
+  expect(record.lists.every((url) => url.pathname === `/session/${shared.sourceID}/message`)).toBe(true)
+
+  await show()
+  await hit.click()
+  await expect.poll(() => highlight(page)).toBe(`${decision}|${earlier.info.id}|${earlierText.id}|1|true`)
+  const part = reader.locator(`[data-part-id="${earlierText.id}"] [data-component=markdown]`)
+  await part.evaluate((body) => {
+    const range = document.createRange()
+    range.setStart(body.querySelector("a")!.firstChild!, 0)
+    range.setEndAfter(body.querySelector("td:last-child")!.lastChild!)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+  })
+  const copy = page.locator("[data-action=copy-selection-markdown]")
+  await expect(copy).toBeVisible()
+  await captureVisual(page, info, "history-markdown.png")
+  await copy.click()
+  await expect.poll(() => page.evaluate(async () => (await navigator.clipboard.readText()).replaceAll("\r\n", "\n"))).toBe(
+    `- [${decision}](https://example.org/undo)\n- 保留 \`草稿\`\n\n| 范围 | 状态 |\n| --- | --- |\n| 文件 | 已恢复 |`,
+  )
+  expect(record.commands).toEqual([])
+})
+
+test("Code: a session reference stays in its workspace; closing search discards delayed pages", async ({ page }, info) => {
+  await page.setViewportSize({ width: 540, height: 720 })
+  await page.emulateMedia({ colorScheme: "dark" })
+  await page.addInitScript(() => {
+    const wallpaper = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="720"><rect width="100%" height="100%" fill="#483465"/></svg>')
+    localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({ chatBackground: wallpaper, wallpaperDim: 16 }))
+  })
+  const record = recorder()
+  const reader = await open(page, "code", shared.sourceID, record, hold(), () => ({ body: {} }))
+  const draft = reader.locator("textarea[data-slot=draft]")
+  await draft.fill("draft")
+  await page.keyboard.press("Control+k")
+  const search = page.locator("[data-slot=island-search]")
+  await search.fill(baseline.sample.session.title)
+  await page.locator(`.workbench-island-row[data-session-id="${codeSessionID}"] a`).dragTo(draft)
+  await expect(draft).toHaveValue(new RegExp(`^draft\\n\\n> .*${codeSessionID}`))
+  await page.locator("[data-action=undo-insert]").click()
+  await draft.evaluate((el) => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.setData("application/x-redspace-history", "foreign")
+    dataTransfer.setData("text/plain", "forged")
+    el.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }))
+  })
+  await expect(draft).toHaveValue("draft")
+  await draft.fill("!keep this as text")
+  await page.locator("[data-action=send-as-text]").click()
+  await page.keyboard.press("Control+k")
+  await search.fill(baseline.sample.session.title)
+  await page.locator(`.workbench-island-row[data-session-id="${codeSessionID}"] a`).press("Alt+Enter")
+  await expect(draft).toHaveValue(/^!keep this as text\n\n> /)
+  await expect(page.locator("[data-action=send-as-text]")).toHaveCount(0)
+  await page.locator("[data-action=undo-insert]").click()
+  await expect(draft).toHaveValue("!keep this as text")
+  await expect(page.locator("[data-action=send-as-text]")).toHaveCount(0)
+  await draft.fill("draft")
+  const holdPage = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const finished = Promise.withResolvers<void>()
+  await page.route(historyPath, async (route) => {
+    const q = new URL(route.request().url()).searchParams.get("q")
+    if (q === "late") {
+      started.resolve()
+      await holdPage.promise
+      await json(route, { results: [{ ...passage, title: "STALE" }], scannedParts: 4 }).catch(() => {})
+      finished.resolve()
+      return
+    }
+    await json(route, { results: Array.from({ length: 12 }, (_, i) => ({
+      ...passage, title: passage.title.repeat(12), messageID: `msg_${i}`,
+      text: `第 ${i + 1} 项：选择“${decision}”后，保留输入框中的草稿和当前会话。`,
+    })), scannedParts: 12 })
+  })
+  await page.keyboard.press("Control+k")
+  await page.locator("[data-action=search-workspace-body]").click()
+  await search.fill("late")
+  await search.press("Enter")
+  await started.promise
+  await draft.click()
+  await page.keyboard.press("Control+k")
+  await search.fill(decision)
+  await page.locator("[data-action=search-workspace-body]").click()
+  const hits = page.locator("[data-action=open-history-hit]")
+  await expect(hits).toHaveCount(12)
+  holdPage.resolve()
+  await finished.promise
+  await expect(hits).toHaveCount(12)
+  await expect(hits.first()).not.toContainText("STALE")
+  await expect(page.locator("[data-action=quote-history-hit]").first()).toBeInViewport()
+  await captureVisual(page, info, "history-narrow.png")
+  expect(record.commands).toEqual([])
+})
+
+test("Code: a home draft can retry a history page and quote it without creating a session", async ({ page }) => {
+  await mockRedCodeServer(page, { ...shared, pageMessages: () => ({ items: [] }) })
+  const reads: (string | null)[] = []
+  const writes: string[] = []
+  page.on("request", (request) => {
+    const url = new URL(request.url())
+    if (url.port === PORT && request.method() !== "GET" && url.pathname.startsWith("/session")) writes.push(url.pathname)
+  })
+  await page.route(historyPath, (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor")
+    reads.push(cursor)
+    if (!cursor) return json(route, { results: [], scannedParts: 1000, nextCursor: "older" })
+    if (reads.length === 2) return json(route, {}, 500)
+    return json(route, { results: [passage], scannedParts: 1 })
+  })
+  await page.goto(`/v2.html#code/${shared.project.id}`)
+  const draft = page.locator("main textarea[data-slot=draft]")
+  const next = page.locator("[data-action=history-next]")
+  const quote = page.locator("[data-action=quote-history-hit]")
+  const search = async () => {
+    await page.keyboard.press("Control+k")
+    await page.locator("[data-action=search-workspace-body]").click()
+    const input = page.locator("[data-slot=island-search]")
+    await input.fill(decision)
+    await input.press("Enter")
+    await next.click()
+  }
+  await draft.fill("!not a prompt")
+  await search()
+  const retry = page.locator("[data-action=history-retry]")
+  await expect(retry).toBeFocused()
+  await retry.press("Enter")
+  await page.locator("[data-action=history-prev]").click()
+  await next.click()
+  await quote.click()
+  expect(reads).toEqual([null, "older", "older", null, "older"])
+  await expect(page.locator("[data-slot=history-results] [role=alert]")).toBeVisible()
+  await expect(draft).toHaveValue("!not a prompt")
+  await draft.fill("new draft")
+  await search()
+  await quote.click()
+  await expect(draft).toHaveValue(/^new draft\n\n> [\s\S]*仅撤销文件/)
+  expect(writes).toEqual([])
+})
 
 test("Code: paged search reaches a folded tool beyond 400 messages and highlights the exact part", async ({
   page,

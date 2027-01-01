@@ -20,11 +20,18 @@ RedSpace 独立演进。参考 [DeepSeek Harness](https://github.com/deepseek-ai
 
 [会话验收](../../packages/redspace/test/session/prompt.test.ts)在 DeepSeek Flash 和 GPT-6.3 Astra 的本地请求夹具里执行同一段程序：三个文件、五行命中，逐页排除首行、按文件去重，只交回两条片段和一个未选文件名。另验了不可读路径、长行裁短和目录清单超限。这里验证的是实际调用与回传，不是两家在线模型的自主选用率或费用。
 
+### 第三批：找回旧决定
+
+| 状态 | 问题与来源 | RedSpace 验收结果 |
+| --- | --- | --- |
+| 已验收 | [跨会话正文搜索](https://github.com/deepseek-ai/deepseek-harness/commit/649605406244ed225bc3aedb27aa90bfda1b4205) | `Ctrl+K` 从会话标题切到「工作区正文」，在当前 Code 目录和归档里搜「仅撤销文件」。[直接分页查原文](../notes/implemented/feature/2026-10-25-session-query.md#工作区正文搜索)，不用等索引。空页有游标就能继续，点命中跳到旧会话对应的消息并高亮。 |
+| 已验收 | [拖入草稿引用](https://github.com/deepseek-ai/deepseek-harness/commit/305c7ecd86570b2c8c60359927f4b1c228c2bf73) | [浏览器回归](../../packages/app/e2e/smoke/gui-v2-search.spec.ts)验证拖标题引用会话，拖命中引用预览片段。都保留已有草稿，不切会话、不发送、不改权限。撤销恢复原文和「改发文字」选择；首页不会因此创建会话。 |
+| 已验收 | [局部复制 Markdown](https://github.com/deepseek-ai/deepseek-harness/commit/087f4e17649be1d89dd0b40e55f9a40357d74332) | 在同一条旧回复里从链接选到表格末尾，剪贴板只含选中的列表、链接、行内代码和表格。[只选部分表格](../../packages/app/src/gui-v2/selection-markdown.test.tsx)时保留列位置，不带入未选中的表头。 |
+
 ### 后续批次
 
 | 批次 | 先做什么 | 如何判断值得保留 |
 | --- | --- | --- |
-| 三：找回旧决定 | [跨会话正文搜索](https://github.com/deepseek-ai/deepseek-harness/commit/649605406244ed225bc3aedb27aa90bfda1b4205)、[拖入草稿引用](https://github.com/deepseek-ai/deepseek-harness/commit/305c7ecd86570b2c8c60359927f4b1c228c2bf73)、[局部复制 Markdown](https://github.com/deepseek-ai/deepseek-harness/commit/087f4e17649be1d89dd0b40e55f9a40357d74332) | 搜「仅撤销文件」能定位原话；索引未就绪要明示。先限定当前工作区，引用可预览、可撤销，不切会话、不发送、不改变权限。复制选区仍有链接和表格。 |
 | 四：长会话和工具反馈 | [样式重算基准](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/benchmarks/transcript-restyle-browser/README.zh.md#L13)、[工具活动摘要](https://github.com/deepseek-ai/deepseek-harness/commit/b4b1ef5acb4fd357459edaab9537ee2efe7b7bff)、[错误指引](https://github.com/deepseek-ai/deepseek-harness/commit/43d08a3062eb59ff8b2a12443d7d6eccaea2a90f) | 输入一个字、撑高草稿、拖动侧栏和流式追加时，除了测帧耗时，还要查哪些旧消息被重算。只在子调用同类时显示「读取 × 6」，失败可查。鉴权、余额、限流和上下文不足各有下一步。 |
 | 五：压缩与模型评测 | 借鉴[实验审查器的指令摘要](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/packages/experimental/auto-review/src/policy.ts#L59)，不引入审批代理 | 「按第二个来，先别推」须还原具体动作、对象、范围和仍生效的限制。不能把助手建议、工具输出或过期指令变成用户授权。进度说明看是否讲清关键发现、阻塞和转向，不按条数打分。 |
 

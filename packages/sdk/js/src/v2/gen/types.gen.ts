@@ -10302,6 +10302,51 @@ export type SessionMessageVersionsResponses = {
 
 export type SessionMessageVersionsResponse = SessionMessageVersionsResponses[keyof SessionMessageVersionsResponses]
 
+export type SessionSearchHistoryData = {
+  body?: never
+  path?: never
+  query: {
+    directory?: string
+    workspace?: string
+    q: string
+    cursor?: string
+    limit?: string
+  }
+  url: "/session/search/history"
+}
+
+export type SessionSearchHistoryErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+}
+
+export type SessionSearchHistoryError = SessionSearchHistoryErrors[keyof SessionSearchHistoryErrors]
+
+export type SessionSearchHistoryResponses = {
+  /**
+   * Bounded Code workspace history hits
+   */
+  200: {
+    results: Array<{
+      sessionID: string
+      messageID: string
+      partID: string
+      role: "user" | "assistant"
+      createdAt: number | "Infinity" | "-Infinity" | "NaN"
+      offset: number | "Infinity" | "-Infinity" | "NaN"
+      text: string
+      nextOffset?: number | "Infinity" | "-Infinity" | "NaN"
+      title: string
+    }>
+    scannedParts: number | "Infinity" | "-Infinity" | "NaN"
+    nextCursor?: string
+  }
+}
+
+export type SessionSearchHistoryResponse = SessionSearchHistoryResponses[keyof SessionSearchHistoryResponses]
+
 export type SessionQueryData = {
   body?: never
   path: {

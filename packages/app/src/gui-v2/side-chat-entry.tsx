@@ -1,4 +1,6 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js"
+import { copyText } from "@redcode-ai/ui/clipboard"
+import { markdownBody, selectionMarkdown } from "./selection-markdown"
 import type { QuoteTarget } from "./side-dock"
 import { guiV2Locale } from "./strings"
 import { Portal } from "solid-js/web"
@@ -55,8 +57,28 @@ export function SideSelection(props: {
   crossQuote?: QuoteTarget
   selection: (selection: Selection) => ReturnType<typeof sideChatSelection>
 }) {
-  const [popup, setPopup] = createSignal<{ text: string; left: number; top: number }>()
+  const [popup, setPopup] = createSignal<{
+    text: string
+    range: Range
+    markdown: boolean
+    left: number
+    top: number
+    above: boolean
+    result?: "copiedMarkdown" | "copyFailed"
+  }>()
   const clear = () => setPopup(undefined)
+  async function copy() {
+    const value = popup()
+    const selection = window.getSelection()
+    if (!value || !selection?.rangeCount || selection.getRangeAt(0) !== value.range) return
+    const markdown = selectionMarkdown(value.range)
+    if (!markdown) return clear()
+    // Prefer the async API here: the textarea fallback takes focus and replaces the selection.
+    const copied = await (navigator.clipboard?.writeText
+      ? navigator.clipboard.writeText(markdown).then(() => true, () => false)
+      : copyText(markdown))
+    if (popup() === value) setPopup({ ...value, result: copied ? "copiedMarkdown" : "copyFailed" })
+  }
   function transfer(action: (text: string) => boolean) {
     const value = popup()
     if (!value || !action(value.text)) return
@@ -68,6 +90,8 @@ export function SideSelection(props: {
     if (!selection?.rangeCount || selection.isCollapsed) return clear()
     const value = props.selection(selection)
     if (!value) return clear()
+    const markdown = !!markdownBody(value.range)
+    if (!markdown && !props.store && !props.crossQuote) return clear()
     const rect = value.range.getBoundingClientRect()
     const node = value.range.startContainer
     const area = (node instanceof Element ? node : node.parentElement)
@@ -75,9 +99,11 @@ export function SideSelection(props: {
       ?.getBoundingClientRect()
     if (!rect || rect.bottom < (area?.top ?? 0) || rect.top > (area?.bottom ?? window.innerHeight)) return clear()
     setPopup({
-      text: value.text,
-      left: Math.max(8, Math.min(rect.left, window.innerWidth - 218)),
-      top: rect.top > 54 ? rect.top - 46 : Math.min(rect.bottom + 6, window.innerHeight - 52),
+      ...value,
+      markdown,
+      left: Math.max(8, rect.left),
+      above: rect.top > 84,
+      top: rect.top > 84 ? rect.top - 6 : Math.min(rect.bottom + 6, window.innerHeight - 84),
     })
   }
   onMount(() => {
@@ -110,8 +136,14 @@ export function SideSelection(props: {
     <Show when={popup()}>
       {(value) => (
         <Portal>
-          <div class="side-selection-actions" style={{ left: value().left + "px", top: value().top + "px" }}
+          <div class="side-selection-actions" style={{ "--selection-left": value().left + "px", top: value().top + "px" }}
+            data-above={value().above}
             onMouseDown={(event) => event.preventDefault()}>
+            <Show when={value().markdown}>
+              <button type="button" data-action="copy-selection-markdown" aria-live="polite" onClick={copy}>
+                {t(value().result ?? "copyMarkdown")}
+              </button>
+            </Show>
             <Show when={props.crossQuote}>
               {(target) => (
                 <button type="button" data-action="selection-across" onClick={() => transfer(target().insert)}>

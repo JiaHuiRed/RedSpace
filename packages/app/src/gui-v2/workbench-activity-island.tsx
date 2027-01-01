@@ -1,5 +1,7 @@
 import { sessionMarks } from "./session-trail"
-import { useReaderActions } from "./reader-actions"
+import { HISTORY_MIME, useReaderActions, type HistoryScope } from "./reader-actions"
+import { historyText, WorkspaceHistorySearch } from "./workspace-history-search"
+import { pathKey } from "@/utils/path-key"
 import type { Session } from "@redcode-ai/sdk/v2/client"
 import { Icon } from "@redcode-ai/ui/icon"
 import { SealIcon } from "@redcode-ai/ui/seal-icon"
@@ -54,6 +56,8 @@ const noticeDuration = 2800
 export function ActivityIsland(props: {
   serverKey?: string
   sessions?: IslandSessions
+  history?: HistoryScope
+  onUnauthorized?: () => void
   music?: MusicPlayer
   clipboard?: IslandClipboard
   mode?: "code" | "chat"
@@ -120,6 +124,23 @@ export function ActivityIsland(props: {
   const [notice, setNotice] = createSignal<Notice>()
   const readerActions = useReaderActions()
   const [query, setQuery] = createSignal("")
+  // Undefined means title filtering. Body search only runs on explicit submission.
+  const [history, setHistory] = createSignal<{ q: string; scope: HistoryScope }>()
+  function setSubmitted(q?: string) {
+    const scope = props.history
+    setHistory(q !== undefined && scope && props.mode === "code" ? { q, scope } : undefined)
+  }
+  // Never re-submit a keyword to a different server, worktree or workspace.
+  createEffect(on(
+    () => props.history,
+    (next, prev) => {
+      if (prev?.client === next?.client && prev?.directory === next?.directory &&
+        prev?.projectID === next?.projectID && prev?.workspace === next?.workspace) return
+      setHistory(undefined)
+      readerActions?.endQuote()
+    },
+    { defer: true },
+  ))
   const needle = createMemo(() => query().trim().toLowerCase())
   const triggers = new Map<Tab, HTMLButtonElement>()
   const binding = () => workspaceBinding(searchShortcut)
@@ -164,7 +185,7 @@ export function ActivityIsland(props: {
   })
   const groups = createMemo<readonly Collection[]>(() => {
     const group = open()
-    return !group || group === "completed" || group === "music" || group === "approvals" || group === "clipboard" || !props.sessions ? [] : needle() ? collections : [group]
+    return history() || !group || group === "completed" || group === "music" || group === "approvals" || group === "clipboard" || !props.sessions ? [] : needle() ? collections : [group]
   })
   const pendingRows = createMemo(() => {
     if (!groups().length || (open() === "archived" && !needle())) return []
@@ -237,6 +258,7 @@ export function ActivityIsland(props: {
     folding?.cancel()
     setNotice(undefined)
     if (open() !== group) {
+      setSubmitted(undefined)
       setQuery("")
       const list = panel?.querySelector(".workbench-island-list")
       if (list) list.scrollTop = 0
@@ -253,6 +275,8 @@ export function ActivityIsland(props: {
     if (group) foldPanel()
     setNotice(undefined)
     setOpen(undefined)
+    readerActions?.endQuote()
+    setSubmitted(undefined)
     setQuery("")
     if (!group || !restoreFocus) return
     returningFocus = true
@@ -324,7 +348,7 @@ export function ActivityIsland(props: {
     if (rows[0]) location.hash = rows[0].href
   }
   const firstResult = () => panel?.querySelector<HTMLAnchorElement>(".workbench-island-row a")
-  const firstPageAction = () => panel?.querySelector<HTMLButtonElement>('[data-action="island-load-more"]')
+  const firstPageAction = () => panel?.querySelector<HTMLButtonElement>('[data-action="island-load-more"], [data-slot="history-results"] button')
   function PageAction(props: { group: Collection }) {
     const working = () => sessions().loadingMore?.(props.group) === true
     const error = () => sessions().moreError?.(props.group) === true
@@ -378,7 +402,7 @@ export function ActivityIsland(props: {
       void props.music?.load()
       return
     }
-    if (!props.sessions) return
+    if (!props.sessions || history()) return
     sessions().onBrowse()
     if (group === "archived" || needle()) sessions().loadArchives()
   })
@@ -406,7 +430,10 @@ export function ActivityIsland(props: {
     if (active instanceof HTMLElement && active !== document.body && !root.contains(active)) returnTo = active
     if (musicMode()) props.music?.setView("sessions")
     show(open() === "completed" || open() === "music" || open() === "approvals" || open() === "clipboard" ? "working" : (open() ?? "working"))
-    if (query !== undefined) setQuery(query)
+    if (query !== undefined) {
+      setSubmitted(undefined)
+      setQuery(query)
+    }
     search?.focus({ preventScroll: true })
     search?.select()
   }
@@ -423,6 +450,7 @@ export function ActivityIsland(props: {
         if (document.querySelector('dialog[open], [aria-modal="true"], [role="alertdialog"]')) return
         event.preventDefault()
         if (needle() && root.contains(document.activeElement)) {
+          if (history()) setSubmitted("")
           setQuery("")
           search?.focus({ preventScroll: true })
         } else close(root.contains(document.activeElement))
@@ -476,6 +504,21 @@ export function ActivityIsland(props: {
     folding?.cancel()
   })
 
+  function changeScope(body: boolean) {
+    setSubmitted(body ? query().trim() : undefined)
+    search?.focus({ preventScroll: true })
+  }
+
+  function quoteScope(row: Session) {
+    const scope = props.history
+    if (props.mode === "code" && scope && row.projectID === scope.projectID && row.workspaceID === scope.workspace &&
+      pathKey(row.directory) === pathKey(scope.directory) && readerActions?.editor(scope)) return scope
+  }
+  function sessionQuote(row: Session) {
+    const title = sessionDisplayTitle(row.title).replace(/\s+/g, " ").slice(0, 160).replace(/[\uD800-\uDBFF]$/, "")
+    return `${historyText("session", { title })} (${row.id})`
+  }
+
   return (
     <div
       class="workbench-island"
@@ -486,13 +529,13 @@ export function ActivityIsland(props: {
       data-island-view={musicMode() ? "music" : "sessions"}
       data-clipboard-drag={props.clipboard?.state.dragging || undefined}
       onDragOver={(event) => {
-        if (!props.clipboard || !event.dataTransfer) return
+        if (!props.clipboard || !event.dataTransfer || event.dataTransfer.types.includes(HISTORY_MIME)) return
         event.preventDefault()
         event.dataTransfer.dropEffect = "copy"
       }}
       onDrop={(event) => {
         const c = props.clipboard
-        if (!c || !event.dataTransfer) return
+        if (!c || !event.dataTransfer || event.dataTransfer.types.includes(HISTORY_MIME)) return
         event.preventDefault()
         event.stopPropagation()
         const text = event.dataTransfer.getData("text/plain")
@@ -631,6 +674,7 @@ export function ActivityIsland(props: {
                 onClick={() => {
                   if (pinned === group && !query()) return close()
                   show(group)
+                  setSubmitted(undefined)
                   setQuery("")
                   pinned = group
                 }}
@@ -789,45 +833,65 @@ export function ActivityIsland(props: {
                   </Show>
                 }
               >
-                <Show when={readerActions?.current()?.sessionID}>
+                <Show when={props.history || readerActions?.current()?.sessionID}>
                   <div class="island-search-scope">
-                    <span>{t("compose.titles")}</span>
-                    <button type="button" data-action="search-current-body" onClick={() => {
-                      const value = query()
-                      close()
-                      readerActions?.current()?.find(value)
-                    }}>{t("compose.body")} →</button>
+                    <Show when={props.history} fallback={<span>{t("compose.titles")}</span>}>
+                      <button type="button" data-action="search-workspace-titles" aria-pressed={!history()}
+                        onClick={() => changeScope(false)}>{t("compose.titles")}</button>
+                      <button type="button" data-action="search-workspace-body" aria-pressed={!!history()}
+                        onClick={() => changeScope(true)}>{historyText("scope")}</button>
+                    </Show>
+                    <Show when={readerActions?.current()?.sessionID}>
+                      <button type="button" data-action="search-current-body" onClick={() => {
+                        const value = query()
+                        close()
+                        readerActions?.current()?.find(value)
+                      }}>{props.history ? historyText("current") : t("compose.body")} →</button>
+                    </Show>
                   </div>
                 </Show>
-                <label class="workbench-island-search">
+                <div class="workbench-island-search">
                   <Icon name="magnifying-glass" size="small" />
                   <input
                     type="search"
                     ref={search}
                     data-slot="island-search"
                     autocomplete="off"
-                    aria-label={labels.search}
-                    placeholder={labels.search}
+                    aria-label={history() ? historyText("placeholder") : labels.search}
+                    placeholder={history() ? historyText("placeholder") : labels.search}
                     aria-keyshortcuts={shortcutAria(binding())}
                     value={query()}
                     onFocus={() => {
                       cancelClose()
                       pinned = selected()
                     }}
-                    onInput={(event) => setQuery(event.currentTarget.value)}
+                    onInput={(event) => {
+                      setQuery(event.currentTarget.value)
+                      if (history()?.q) setSubmitted("")
+                    }}
                     onKeyDown={(event) => {
                       if (isTypingKey(event)) return
                       if (event.key === "ArrowDown" || (event.key === "Enter" && needle())) {
                         event.preventDefault()
                         const first = firstResult()
-                        if (event.key === "Enter") first?.click()
+                        if (event.key === "Enter" && history()) {
+                          if (history()?.q === query().trim()) (first ?? firstPageAction())?.focus()
+                          else setSubmitted(query().trim())
+                        } else if (event.key === "Enter") first?.click()
                         else (first ?? firstPageAction())?.focus()
                       }
                     }}
                   />
-                  <Show when={shortcut()}>{(keys) => <kbd aria-hidden="true">{keys()}</kbd>}</Show>
-                </label>
-                <div class="workbench-island-results">
+                  <Show when={history()} fallback={<Show when={shortcut()}>{(keys) => <kbd aria-hidden="true">{keys()}</kbd>}</Show>}>
+                    <button type="button" class="workbench-island-action" disabled={!needle()}
+                      onClick={() => setSubmitted(query().trim())}>{historyText("search")}</button>
+                  </Show>
+                </div>
+                <Show when={history()} keyed>
+                  {(request) => <WorkspaceHistorySearch scope={request.scope} query={request.q} close={close}
+                    onUnauthorized={props.onUnauthorized} />}
+                </Show>
+                <Show when={!history()}><div class="workbench-island-results">
                   <div class="workbench-island-list">
                     <Show when={pendingRows().length}>
                       <div data-collection="pending">
@@ -859,7 +923,8 @@ export function ActivityIsland(props: {
                               const reason = () => group === "working" && sessions().waitingLabel(session.id)
                               const archived = group === "archived"
                               const action = archived ? labels.restoreAction : labels.archiveAction
-                              const rowTip = createV2Tooltip({ label: () => sessionDisplayTitle(session.title) })
+                              const rowTip = createV2Tooltip({ label: () => sessionDisplayTitle(session.title) +
+                                (quoteScope(session) ? " · " + historyText("drag") : "") })
                               return (
                                 <div class="workbench-island-row" data-session-id={session.id}>
                                   <a
@@ -867,6 +932,20 @@ export function ActivityIsland(props: {
                                     aria-current={sessions().currentSessionID === session.id ? "page" : undefined}
                                     data-waiting={reason() ? "" : undefined}
                                     {...rowTip.trigger}
+                                    aria-keyshortcuts={quoteScope(session) ? "Alt+Enter" : undefined}
+                                    onDragStart={(event) => {
+                                      if (props.mode !== "code") return
+                                      const scope = quoteScope(session)
+                                      if (!scope) return event.preventDefault()
+                                      pinned = selected()
+                                      readerActions?.dragQuote(event, scope, sessionQuote(session))
+                                    }}
+                                    onDragEnd={() => readerActions?.endQuote()}
+                                    onKeyDown={(event) => {
+                                      if (event.key !== "Enter" || !event.altKey || !quoteScope(session)) return
+                                      event.preventDefault()
+                                      if (readerActions?.current()?.quote(sessionQuote(session))) close()
+                                    }}
                                     onClick={(event) => {
                                       if (!event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) close()
                                     }}
@@ -975,7 +1054,7 @@ export function ActivityIsland(props: {
                       <For each={pageGroups()}>{(group) => <PageAction group={group} />}</For>
                     </div>
                   </Show>
-                </div>
+                </div></Show>
               </Show>
             </div>
           </section>

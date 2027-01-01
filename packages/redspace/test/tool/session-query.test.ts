@@ -4,6 +4,8 @@ import { eq, sql } from "drizzle-orm"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Config } from "@/config/config"
 import { NativeCompaction } from "@/config/native-compaction"
+import { WorkspaceID } from "@/control-plane/schema"
+import { ProjectID } from "@/project/schema"
 import { Agent } from "@/agent/agent"
 import { Session } from "@/session/session"
 import type { MessageV2 } from "@/session/message-v2"
@@ -11,7 +13,7 @@ import { MessageID, PartID, SessionID } from "@/session/schema"
 import { MessageTable, PartTable, SessionTable } from "@/session/session.sql"
 import { ProviderID, ModelID } from "@/provider/schema"
 import * as Database from "@/storage/db"
-import { Parameters, resolve, run, SessionQueryTool } from "@/tool/session-query"
+import { Parameters, resolve, resolveHistory, run, SessionQueryTool } from "@/tool/session-query"
 import { Token } from "@/util/token"
 import * as Tool from "@/tool/tool"
 import * as Truncate from "@/tool/truncate"
@@ -100,6 +102,129 @@ function readWithNeighbors(sessionID: SessionID, partID: PartID, options = limit
 }
 
 describe("session_query", () => {
+  it.instance("preserves the complete 256-character literal and code-point context for all 20 GUI hits", function* () {
+    const sessions = yield* Session.Service
+    const session = yield* sessions.create({})
+    const q = "原文Ab".repeat(64)
+    const text = "🌱".repeat(60) + q + "后".repeat(60)
+    const first = yield* add(session.id, 10, text)
+    for (let i = 1; i < 20; i++) {
+      yield* sessions.updatePart({ ...first, id: PartID.ascending(), type: "text", text })
+    }
+    const spec = resolveHistory({ q, limit: 20 }, session, limits)
+    const result = yield* Database.use((db) => run(db, spec, new AbortController().signal))
+    if (!("results" in result)) throw new Error("Expected search result")
+    expect(result.results).toHaveLength(20)
+    for (const hit of result.results) {
+      expect(hit.text).toBe("🌱".repeat(40) + q + "后".repeat(40))
+      expect(hit.offset).toBe(20)
+      expect(hit.nextOffset).toBe(356)
+    }
+    expect(result.nextCursor).toBeUndefined()
+  })
+
+  it.instance("pages workspace roots including archives across tied messages and parts, even after empty pages", function* () {
+    const sessions = yield* Session.Service
+    const active = yield* sessions.create({ title: "当前" })
+    const archived = yield* sessions.create({ title: "归档" })
+    const q = "中文%_Ab"
+    const oldest = yield* add(archived.id, 90, q, "assistant")
+    const tied = yield* add(active.id, 90, q)
+    const another = yield* sessions.updatePart({
+      ...tied, id: PartID.ascending(), type: "text", text: q,
+    })
+    yield* add(active.id, 91, q.toLowerCase())
+    Database.use((db) =>
+      db.update(SessionTable).set({ time_archived: 100 }).where(eq(SessionTable.id, archived.id)).run(),
+    )
+    const budget = NativeCompaction.resolve({ max_messages: 1 })
+    const scope = { directory: active.directory, projectID: active.projectID }
+    const hits: string[] = []
+    let cursor: string | undefined
+    for (let page = 0; page < 4; page++) {
+      const spec = resolveHistory({ q, cursor }, scope, budget)
+      const result = yield* Database.use((db) => run(db, spec, new AbortController().signal))
+      if (!("results" in result)) throw new Error("Expected search result")
+      expect(result.scannedParts).toBe(1)
+      if (!page) expect(result.results).toHaveLength(0)
+      hits.push(...result.results.map((hit) => `${hit.title}:${hit.partID}`))
+      cursor = result.nextCursor
+      if (page === 3) expect(cursor).toBeUndefined()
+      else expect(cursor).toBeTruthy()
+      if (page === 0) {
+        expect(() => resolveHistory({ q: "other", cursor }, scope, budget)).toThrow()
+        expect(() => resolveHistory({ q, cursor }, { ...scope, workspaceID: WorkspaceID.ascending() }, budget)).toThrow()
+        expect(() => resolveHistory({ q, cursor: `${cursor}!` }, scope, budget)).toThrow()
+      }
+    }
+    expect(hits).toEqual([`当前:${another.id}`, `当前:${tied.partID}`, `归档:${oldest.partID}`])
+  })
+
+  it.instance("isolates Code roots by project, exact normalized directory and nullable workspace", function* () {
+    const sessions = yield* Session.Service
+    const root = yield* sessions.create({})
+    const workspaceID = WorkspaceID.ascending()
+    const scope = { directory: root.directory, projectID: root.projectID }
+    const q = "界限"
+    const active = yield* add(root.id, 10, q)
+    const scoped = yield* sessions.create({})
+    const other = yield* add(scoped.id, 11, q)
+    Database.use((db) => db.update(SessionTable).set({ workspace_id: workspaceID }).where(eq(SessionTable.id, scoped.id)).run())
+    for (const patch of [{ mode: "chat" as const }, { parent_id: root.id }, { directory: `${root.directory}/sub` }]) {
+      const session = yield* sessions.create({})
+      yield* add(session.id, 12, q)
+      Database.use((db) => db.update(SessionTable).set(patch).where(eq(SessionTable.id, session.id)).run())
+    }
+    const search = Effect.fnUntraced(function* (input: Parameters<typeof resolveHistory>[1]) {
+      const spec = resolveHistory({ q }, input, limits)
+      const out = yield* Database.use((db) => run(db, spec, new AbortController().signal))
+      if (!("results" in out)) throw new Error("Expected search result")
+      return out.results.map((hit) => hit.partID)
+    })
+    expect(yield* search(scope)).toEqual([active.partID])
+    expect(yield* search({ ...scope, workspaceID })).toEqual([other.partID])
+    expect(yield* search({ ...scope, projectID: ProjectID.make("prj_another") })).toEqual([])
+    expect(() => resolveHistory({ q }, { ...scope, directory: "*" }, limits)).toThrow()
+    if (process.platform === "win32") {
+      Database.use((db) => db.update(SessionTable).set({ directory: "D:\\Étude" }).where(eq(SessionTable.id, root.id)).run())
+      expect(yield* search({ ...scope, directory: "d:/e\u0301tude" })).toEqual([active.partID])
+    }
+  })
+
+  it.instance("keeps only original visible text up to a whole or partial revert boundary", function* () {
+    const sessions = yield* Session.Service
+    const session = yield* sessions.create({})
+    const q = "原话"
+    const visible = yield* add(session.id, 1, q)
+    for (const patch of [{ summary: true }, { detached: true }, { delivery: "queued" }]) {
+      const row = yield* add(session.id, 2, q, "assistant")
+      Database.use((db) =>
+        db.update(MessageTable).set({ data: sql`json_patch(${MessageTable.data}, ${JSON.stringify(patch)})` })
+          .where(eq(MessageTable.id, row.messageID)).run(),
+      )
+    }
+    for (const patch of [{ ignored: true }, { synthetic: true }]) {
+      yield* sessions.updatePart({ ...visible, id: PartID.ascending(), type: "text", text: q, ...patch })
+    }
+    yield* sessions.updatePart({
+      ...visible, id: PartID.ascending(), type: "tool", callID: "test", tool: "read",
+      state: { status: "error", input: {}, error: q, time: { start: 1, end: 2 } },
+    })
+    const anchor = yield* add(session.id, 3, q, "assistant")
+    const tail = yield* sessions.updatePart({ ...anchor, id: PartID.ascending(), type: "text", text: q })
+    yield* add(session.id, 3, q)
+    for (const partID of [tail.id, undefined]) {
+      Database.use((db) =>
+        db.update(SessionTable).set({ revert: { messageID: anchor.messageID, partID } })
+          .where(eq(SessionTable.id, session.id)).run(),
+      )
+      const spec = resolveHistory({ q }, session, limits)
+      const result = yield* Database.use((db) => run(db, spec, new AbortController().signal))
+      if (!("results" in result)) throw new Error("Expected search result")
+      expect(result.results.map((hit) => hit.partID)).toEqual(partID ? [anchor.partID, visible.partID] : [visible.partID])
+    }
+  })
+
   it.instance("searches literal Chinese/SQL-looking text with workspace, role and message-time filters", function* () {
     const sessions = yield* Session.Service
     const { directory } = yield* TestInstance

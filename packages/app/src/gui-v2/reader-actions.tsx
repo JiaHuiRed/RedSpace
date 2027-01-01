@@ -1,11 +1,17 @@
 import type { TurnCheck } from "./turn-verification"
+import type { OpencodeClient } from "@redcode-ai/sdk/v2/client"
+import type { SessionSearchHit } from "@/pages/session/search-scope"
 import { createContext, createSignal, For, onCleanup, Show, useContext } from "solid-js"
 import { pathKey } from "@/utils/path-key"
 import { t } from "./strings"
 
 type ReaderTarget = {
+  client: OpencodeClient
+  projectID?: string
   sessionID?: string
   directory: string
+  workspace?: string
+  quote: (text: string) => boolean
   find: (query?: string) => void
   reference: (path: string) => boolean
   templates: () => { name: string; description?: string; insert: () => void }[]
@@ -13,20 +19,63 @@ type ReaderTarget = {
   evidence: (messageID: string, partID: string) => void
 }
 
+export const HISTORY_MIME = "application/x-redspace-history"
+export type HistoryScope = { client: OpencodeClient; directory: string; workspace?: string; projectID: string }
+type HistoryLocation = HistoryScope & { href: string; hit: SessionSearchHit; query: string }
+
 // Bind external actions only to the visible main editor, never a previewed child session.
 export function createReaderActions() {
   const [current, setCurrent] = createSignal<ReaderTarget>()
   const [titles, setTitles] = createSignal<(query: string) => void>()
+  const [passage, setPassage] = createSignal<HistoryLocation>()
+  // Transfer an opaque token, not a URL, message text or a request to read another session.
+  let drag: { token: string; target: ReaderTarget; text: string } | undefined
+  function editor(scope: HistoryScope) {
+    const target = current()
+    if (target && target.client === scope.client && target.projectID === scope.projectID &&
+      target.workspace === scope.workspace && pathKey(target.directory) === pathKey(scope.directory)) return target
+  }
   return {
     current,
     titles,
+    passage,
+    openPassage(value: HistoryLocation) {
+      location.hash = value.href
+      setPassage(value)
+    },
+    clearPassage() {
+      setPassage(undefined)
+    },
+    editor,
+    dragQuote(event: DragEvent, scope: HistoryScope, text: string) {
+      const target = editor(scope)
+      const transfer = event.dataTransfer
+      if (!target || !transfer) return event.preventDefault()
+      event.stopPropagation()
+      drag = { token: crypto.randomUUID(), target, text }
+      transfer.clearData()
+      transfer.effectAllowed = "copy"
+      transfer.setData(HISTORY_MIME, drag.token)
+    },
+    endQuote() {
+      drag = undefined
+    },
+    dropQuote(transfer: DataTransfer, quote: ReaderTarget["quote"]) {
+      const item = drag
+      drag = undefined
+      if (item && item.target === current() && item.target.quote === quote && item.token === transfer.getData(HISTORY_MIME))
+        return quote(item.text)
+    },
     registerTitles(show: (query: string) => void) {
       setTitles(() => show)
       onCleanup(() => setTitles((active) => active === show ? undefined : active))
     },
     register(target: ReaderTarget) {
       setCurrent(target)
-      onCleanup(() => setCurrent((value) => value === target ? undefined : value))
+      onCleanup(() => {
+        if (drag?.target === target) drag = undefined
+        setCurrent((value) => value === target ? undefined : value)
+      })
     },
   }
 }

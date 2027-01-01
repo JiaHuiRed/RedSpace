@@ -6,6 +6,7 @@ import { createStore } from "solid-js/store"
 import { render } from "solid-js/web"
 import type { SessionFeedRow } from "./session-feed"
 import { SessionMessageContent } from "./session-content"
+import { selectionMarkdown } from "./selection-markdown"
 import { computerDetail, computerFrame, previousComputerPart } from "./computer-record"
 import { messageFileTarget, replyLinks, workspaceFileLinks } from "./deliverable-preview-target"
 import { WorkspaceInspector } from "./workspace-inspector"
@@ -143,6 +144,20 @@ test("assistant text renders sanitized markdown, fenced code and its copy contro
     expect(view.root.querySelectorAll("img").length).toBe(0)
     // 旧阅读器测试的契约：正文 class 仍然是 .session-reader-text。
     expect(view.root.querySelector(".session-reader-text")).not.toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+test("copying a range from rendered assistant prose keeps only the selected Markdown", async () => {
+  const source = "intro [docs](guide.md) tail\n\n- first\n- `second`\n\n| A | B |\n| --- | --- |\n| one | two |\n\noutside"
+  const view = mount(row(base("msg_selection", "assistant"), [textPart("msg_selection", "prt_selection", source)]))
+  try {
+    await waitFor(() => !!view.root.querySelector("td"), "rendered table")
+    const range = document.createRange()
+    range.setStart(view.root.querySelector("a")!.firstChild!, 1)
+    range.setEnd(view.root.querySelector("td")!.firstChild!, 2)
+    expect(selectionMarkdown(range)).toBe("[ocs](guide.md) tail\n\n- first\n- `second`\n\n| A | B |\n| --- | --- |\n| on |  |")
   } finally {
     view.dispose()
   }

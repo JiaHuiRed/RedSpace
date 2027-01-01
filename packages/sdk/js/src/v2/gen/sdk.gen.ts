@@ -282,6 +282,8 @@ import type {
   SessionRevertResponses,
   SessionReviseErrors,
   SessionReviseResponses,
+  SessionSearchHistoryErrors,
+  SessionSearchHistoryResponses,
   SessionSelectVersionErrors,
   SessionSelectVersionResponses,
   SessionShareErrors,
@@ -5327,6 +5329,46 @@ export class Session2 extends HeyApiClient {
       ThrowOnError
     >({
       url: "/session/{sessionID}/message-versions",
+      ...options,
+      ...params,
+    })
+  }
+
+  /**
+   * Search Code workspace history
+   *
+   * Search visible original user and assistant text in current and archived Code root sessions in this exact directory, project and workspace. Case-sensitive literal substring. Follow nextCursor even on empty pages; only its absence indicates the scan is complete.
+   */
+  public searchHistory<ThrowOnError extends boolean = false>(
+    parameters: {
+      directory?: string
+      workspace?: string
+      q: string
+      cursor?: string
+      limit?: string
+    },
+    options?: Options<never, ThrowOnError>,
+  ) {
+    const params = buildClientParams(
+      [parameters],
+      [
+        {
+          args: [
+            { in: "query", key: "directory" },
+            { in: "query", key: "workspace" },
+            { in: "query", key: "q" },
+            { in: "query", key: "cursor" },
+            { in: "query", key: "limit" },
+          ],
+        },
+      ],
+    )
+    return (options?.client ?? this.client).get<
+      SessionSearchHistoryResponses,
+      SessionSearchHistoryErrors,
+      ThrowOnError
+    >({
+      url: "/session/search/history",
       ...options,
       ...params,
     })

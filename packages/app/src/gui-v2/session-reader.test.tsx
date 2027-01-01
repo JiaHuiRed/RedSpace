@@ -2509,7 +2509,7 @@ for (const [destination, attachment] of [
       if (image) {
         const file = new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "screen.png", { type: "image/png" })
         const drop = new Event("drop", { bubbles: true, cancelable: true })
-        Object.defineProperty(drop, "dataTransfer", { value: { files: [file] } })
+        Object.defineProperty(drop, "dataTransfer", { value: { files: [file], types: ["Files"] } })
         field.dispatchEvent(drop)
       } else {
         await waitFor(() => !!view.root.querySelector('[data-item-id="src/app.ts"]'), "file candidate")

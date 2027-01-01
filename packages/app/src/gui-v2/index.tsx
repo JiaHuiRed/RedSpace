@@ -1033,6 +1033,9 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
       projectID: project.id,
       directory: (project.id === "global" && selected) || project.directory,
       directories: selected ? [...directories, selected] : directories,
+      history: mode() === "code" && selected
+        ? { client: source, projectID: project.id, directory: selected, workspace: readerWorkspace() }
+        : undefined,
     }
   })
 
@@ -1153,6 +1156,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
 
   function applyLocation() {
     const next = workspaceLink(location.hash).location
+    if (readerActions.passage()?.href !== location.hash) readerActions.clearPassage()
     const changed = mode() !== next.mode
     // 草稿首发后转入真实会话：近期列表这时才有这一行。先记下再改路由。
     const created =

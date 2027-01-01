@@ -78,7 +78,7 @@ test("opening the session panel before project discovery keeps it open when the 
     await gate.promise
     await route.fallback()
   })
-  await page.goto("/v2.html")
+  await page.goto("/v2.html#code")
   const toggle = page.locator('[data-action="island-toggle"]')
   try {
     await toggle.click()
@@ -89,4 +89,5 @@ test("opening the session panel before project discovery keeps it open when the 
   await expect(page.locator("[data-home-project]")).toContainText(fixture.project.name)
   await expect(page.locator('[data-island-tab="idle"] b')).not.toHaveText("")
   await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect(page.locator('[data-action="search-workspace-body"]')).toBeVisible()
 })

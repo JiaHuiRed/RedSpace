@@ -1,6 +1,6 @@
 import type { WorkspaceFocus } from "@redcode-ai/core/util/workspace-focus"
 import { workspaceAppearance } from "./workspace-settings-state"
-import { useReaderActions } from "./reader-actions"
+import { HISTORY_MIME, useReaderActions } from "./reader-actions"
 import { composerIntent, runDirect, type DirectAction } from "./composer-intent"
 import { errorDetail, responseStatus } from "./session-error"
 import { SideDock } from "./side-dock"
@@ -689,6 +689,7 @@ export function SessionReader(props: SessionReaderProps) {
   let draftTimer: ReturnType<typeof setTimeout> | undefined
   const [stuck, setStuck] = createSignal(stick)
   const [latestFailed, setLatestFailed] = createSignal(false)
+  const [missingPassage, setMissingPassage] = createSignal(false)
   let retryBranch = false
   let firstReady = false
   let previewReady = false
@@ -711,7 +712,7 @@ export function SessionReader(props: SessionReaderProps) {
     literal: false,
     review: false,
     queued: false,
-    undo: undefined as string | undefined,
+    undo: undefined as { text: string; literal: boolean } | undefined,
     failed: false,
   })
   const [hasText, setHasText] = createSignal(initialDraft.trim().length > 0)
@@ -887,6 +888,7 @@ export function SessionReader(props: SessionReaderProps) {
   }
 
   function onReaderInput() {
+    setMissingPassage(false)
     keepTailAfterSend = false
     restoreTarget = undefined
     if (turnAnchor) {
@@ -1173,10 +1175,10 @@ export function SessionReader(props: SessionReaderProps) {
     if (writeDraft(draftKey, draft)) draftDirty = false
   }
 
-  function scheduleDraft(value: string) {
+  function scheduleDraft(value: string, literal = false) {
     setAction({
       prefix: /^[!/]/.test(value) ? value : "",
-      literal: false,
+      literal,
       review: false,
       undo: undefined,
       ...(!value.trim() ? { queued: false } : {}),
@@ -1216,8 +1218,7 @@ export function SessionReader(props: SessionReaderProps) {
     setHasText(!!attempt.text.trim())
     if (attempt.files?.length) attachments.replace(attempt.files)
     if (attempt.comments?.length) notes?.replace(attempt.comments)
-    scheduleDraft(attempt.text)
-    if (attempt.literal) setAction("literal", true)
+    scheduleDraft(attempt.text, attempt.literal)
     return true
   }
 
@@ -2268,14 +2269,15 @@ export function SessionReader(props: SessionReaderProps) {
     return !direct() && !attachments.files().length && !attachments.busy() && !hasNotes() && !pendingRoute()
   }
 
-  function replaceDraft(value: string, undo?: string) {
+  function replaceDraft(value: string, undo?: string, literal = false) {
     if (!draftElement || disposed) return
+    const previous = undo === undefined ? undefined : { text: undo, literal: action.literal }
     draftElement.value = value
     draftElement.setSelectionRange(value.length, value.length)
     draftVersion++
     setHasText(!!value.trim())
-    scheduleDraft(value)
-    setAction("undo", undo)
+    scheduleDraft(value, literal)
+    setAction("undo", previous)
     setCompletion(undefined)
     draftElement.focus({ preventScroll: true })
   }
@@ -2302,8 +2304,12 @@ export function SessionReader(props: SessionReaderProps) {
   createEffect(() => {
     if (props.compact || !readerActions || props.session?.parentID || props.desktop?.displayActive === false || archived()) return
     readerActions.register({
+      client: props.client,
+      projectID: props.session?.projectID ?? props.draft?.ownerID,
       directory: props.directory,
       sessionID: liveSessionID,
+      workspace: props.session?.workspaceID,
+      quote: quoteHistory,
       find: (query) => setSearchRequest({ query }),
       reference: referenceFile,
       templates: () => canInsertSkill() ? skillCommands().map((command) => ({
@@ -2962,11 +2968,16 @@ export function SessionReader(props: SessionReaderProps) {
   const paired = () => dock?.name() && (sideMode === "code" || props.compact) ? dock : undefined
   const sideChatOpen = createMemo(() => !paired() && !!sideChat()?.visible())
   const canQuote = () => clipboardAvailable() && !unconfirmed() && !inFlight && !imeComposing(draftElement) && !direct()
+  function quoteHistory(text: string) {
+    if (!draftElement?.getClientRects().length || draftElement.disabled || draftElement.readOnly ||
+      draftElement.closest("[inert],[hidden]")) return false
+    return quoteToDraft(text)
+  }
   function quoteToDraft(text: string, file?: File) {
     if ((!text.trim() && !file) || !draftElement || !canQuote()) return false
     if (text.trim()) {
       const before = draftElement.value
-      replaceDraft(appendSideChatQuote(before, text) + "\n\n", before)
+      replaceDraft(appendSideChatQuote(before, text) + "\n\n", before, action.literal)
     }
     if (file) void attachments.add([file])
     flushDraft()
@@ -3037,6 +3048,28 @@ export function SessionReader(props: SessionReaderProps) {
     })
     const matchScope = new AbortController()
     onCleanup(() => matchScope.abort())
+    // Consume a history link after the initial reading position has settled. A
+    // later manual navigation supersedes it through the same slot as local search.
+    createEffect(() => {
+      const target = readerActions?.passage()
+      if (!target || target.hit.sessionID !== liveSessionID || target.client !== props.client ||
+        target.projectID !== props.session?.projectID || target.workspace !== props.session?.workspaceID ||
+        target.href !== location.hash || pathKey(target.directory) !== pathKey(props.directory) ||
+        props.desktop?.displayActive === false || !navigationReady()) return
+      readerActions?.clearPassage()
+      untrack(() => {
+        const located = locateSearchHit(target.hit, target.query, matchScope.signal)
+        const generation = readGeneration
+        const missing = () => {
+          if (!disposed && generation === readGeneration) setMissingPassage(true)
+        }
+        void located.then((found) => {
+          if (!found) missing()
+        }, (error) => {
+          if (error?.name !== "AbortError") missing()
+        })
+      })
+    })
     function stepMatch(step: number) {
       if (!ownsSearch() || !matches?.hits.length || !viewport?.getClientRects().length) return false
       const n = matches.hits.length
@@ -3062,15 +3095,13 @@ export function SessionReader(props: SessionReaderProps) {
       data-draft={props.draft ? "" : undefined}
       aria-busy={feed.status === "loading" || feed.loadingOlder}
     >
-      <Show when={temporary() || crossQuote()}>
-        <SideSelection
-          store={temporary()}
-          embedded={!!paired()}
-          crossQuote={crossQuote()}
-          ask={askTemporary}
-          selection={(selection) => viewport && sideChatSelection(viewport, feedParts(), selection)}
-        />
-      </Show>
+      <SideSelection
+        store={temporary()}
+        embedded={!!paired()}
+        crossQuote={crossQuote()}
+        ask={askTemporary}
+        selection={(selection) => viewport && sideChatSelection(viewport, feedParts(), selection)}
+      />
       <Show when={(props.mode === "chat" || searchRequest()) && liveSessionID}>
         {(id) => (
           <SessionSearch
@@ -3301,6 +3332,12 @@ export function SessionReader(props: SessionReaderProps) {
             </button>
           </div>
         </Show>
+        <Show when={missingPassage()}>
+          <div class="session-reader-overlay session-reader-overlay-error" role="alert">
+            <span>{t("reader.passageMissing")}</span>
+            <button type="button" class="gui-v2-button" onClick={() => setMissingPassage(false)}>{t("reader.dismiss")}</button>
+          </div>
+        </Show>
         <Show when={latestFailed()}>
           <div class="session-reader-overlay session-reader-overlay-error" data-slot="latest-error" role="alert">
             <span>{t("reader.latestError")}</span>
@@ -3475,10 +3512,21 @@ export function SessionReader(props: SessionReaderProps) {
         <div
           class="session-reader-composer"
           onDragOver={(e) => {
+            if (e.dataTransfer?.types.includes(HISTORY_MIME)) {
+              e.preventDefault()
+              e.dataTransfer.dropEffect = readerActions?.current()?.quote === quoteHistory && canQuote() ? "copy" : "none"
+              return
+            }
             // 桌面与 Web 都接收文件：桌面落盘、Web 读成 data URL；归档文件在选择时仍拒绝。
             if (e.dataTransfer?.types.includes("Files") || e.dataTransfer?.types.includes(CLIPBOARD_MIME)) e.preventDefault()
           }}
           onDrop={(e) => {
+            if (e.dataTransfer?.types.includes(HISTORY_MIME)) {
+              e.preventDefault()
+              e.stopPropagation()
+              readerActions?.dropQuote(e.dataTransfer, quoteHistory)
+              return
+            }
             const saved = e.dataTransfer && islandClipboard?.readDrag(e.dataTransfer)
             if (saved?.length) {
               e.preventDefault()
@@ -3558,8 +3606,9 @@ export function SessionReader(props: SessionReaderProps) {
                 </>
               )}</Show>
               <Show when={action.literal}><span>{t("compose.text")}</span></Show>
-              <Show when={action.undo !== undefined}>
-                <button type="button" data-action="undo-insert" onClick={() => replaceDraft(action.undo!)}>{t("compose.undo")}</button>
+              <Show when={action.undo}>
+                {(undo) => <button type="button" data-action="undo-insert"
+                  onClick={() => replaceDraft(undo().text, undefined, undo().literal)}>{t("compose.undo")}</button>}
               </Show>
             </div>
           </Show>

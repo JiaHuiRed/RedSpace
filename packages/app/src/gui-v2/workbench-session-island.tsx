@@ -10,6 +10,7 @@ import { createStore, produce, reconcile } from "solid-js/store"
 import { pathKey } from "@/utils/path-key"
 import type { MusicPlayer } from "./music-player"
 import type { IslandClipboard } from "./island-clipboard"
+import type { HistoryScope } from "./reader-actions"
 import { ActivityIsland, type IslandApproval, type IslandSessions } from "./workbench-activity-island"
 import {
   ISLAND_PAGE_SIZE,
@@ -49,6 +50,7 @@ type IslandProps = {
 export function WorkbenchSessionIsland(
   props: Partial<SessionScope> &
     IslandProps & {
+      history?: HistoryScope
       serverKey?: string
       music?: MusicPlayer
       clipboard?: IslandClipboard
@@ -85,6 +87,8 @@ export function WorkbenchSessionIsland(
         mode={props.mode}
         music={props.music}
         clipboard={props.clipboard}
+        history={props.history}
+        onUnauthorized={props.onUnauthorized}
         sessions={sessions()}
         approvals={props.approvals}
         reply={props.reply}

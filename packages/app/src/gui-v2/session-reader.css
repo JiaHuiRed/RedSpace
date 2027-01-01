@@ -1630,15 +1630,23 @@
 }
 .side-selection-actions {
   display: flex;
+  flex-wrap: wrap;
   position: fixed;
   z-index: 40;
-  max-width: min(210px, calc(100vw - 16px));
+  left: var(--selection-left);
+  width: max-content;
+  box-sizing: border-box;
+  max-width: min(440px, calc(100vw - 16px));
+  transform: translate(min(0px, 100vw - var(--selection-left) - 100% - 8px), var(--selection-y, 0px));
   padding: 3px;
   background: var(--v2-background-bg-base);
   color: var(--v2-text-text-base);
   border: 1px solid var(--v2-border-border-base);
   box-shadow: var(--v2-elevation-floating);
   border-radius: var(--v2-radius-card);
+}
+.side-selection-actions[data-above="true"] {
+  --selection-y: -100%;
 }
 .side-selection-actions button {
   background: transparent;
