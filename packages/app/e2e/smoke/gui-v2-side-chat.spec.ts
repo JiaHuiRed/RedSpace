@@ -73,7 +73,8 @@ async function open(page: Page, mode: "code" | "chat", visual = false) {
     pageMessages: () => ({ items: [user, active, queued] }),
   })
   await page.route(api("/session/status"), (route) => json(route, { [sessionID]: { type: "busy" } }))
-  await page.route(api("/companion"), (route) => json(route, [main, guest]))
+  // Standalone Code discussions have no daily dock. A pair uses the group room covered by gui-v2-workspaces.
+  await page.route(api("/companion"), (route) => json(route, mode === "code" ? [] : [main, guest]))
   if (visual)
     await page.route(api("/provider/quota"), (route) =>
       json(route, [

@@ -53,6 +53,7 @@ export function SideChatEntry(props: { store: SideChat }) {
 export function SideSelection(props: {
   store?: SideChat
   embedded?: boolean
+  groupLabel?: string
   ask: (text: string) => boolean
   crossQuote?: QuoteTarget
   selection: (selection: Selection) => ReturnType<typeof sideChatSelection>
@@ -91,7 +92,7 @@ export function SideSelection(props: {
     const value = props.selection(selection)
     if (!value) return clear()
     const markdown = !!markdownBody(value.range)
-    if (!markdown && !props.store && !props.crossQuote) return clear()
+    if (!markdown && !props.store && !props.groupLabel && !props.crossQuote) return clear()
     const rect = value.range.getBoundingClientRect()
     const node = value.range.startContainer
     const area = (node instanceof Element ? node : node.parentElement)
@@ -150,6 +151,9 @@ export function SideSelection(props: {
                   {target().label}
                 </button>
               )}
+            </Show>
+            <Show when={props.groupLabel}>
+              <button type="button" data-action="group-quote-selection" onClick={() => transfer(props.ask)}>{props.groupLabel}</button>
             </Show>
             <Show when={props.store}>
               {(store) => (

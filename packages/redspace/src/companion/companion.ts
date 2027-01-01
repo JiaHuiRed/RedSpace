@@ -825,6 +825,11 @@ function validLabel(value: string) {
   return name
 }
 
+// A group speaker needs only their own form of address, never the rest of USER.md.
+export function preferredName(profile: Info) {
+  return io(async () => validLabel(profileField(await profileText(profile.directory, "USER.md"), "preferred-name").value))
+}
+
 async function profileText(root: string, file: "USER.md" | "IDENTITY.md") {
   const target = path.join(root, file)
   const stat = await fs.lstat(target).catch((error: NodeJS.ErrnoException) => {

@@ -2,6 +2,7 @@ import { AccountID, OrgID } from "@/account/schema"
 import { MCP } from "@/mcp"
 import { ProviderID, ModelID } from "@/provider/schema"
 import { Session } from "@/session/session"
+import { GroupChat } from "@/session/group-chat"
 import { Worktree } from "@/worktree"
 import { NonNegativeInt } from "@redcode-ai/core/schema"
 import { Schema } from "effect"
@@ -112,6 +113,7 @@ export const ExperimentalPaths = {
   session: "/experimental/session",
   resource: "/experimental/resource",
   generate: "/experimental/generate",
+  groupChat: "/experimental/group-chat",
 } as const
 
 export const ExperimentalApi = HttpApi.make("experimental")
@@ -244,6 +246,16 @@ export const ExperimentalApi = HttpApi.make("experimental")
             description: "Get all available MCP resources from connected servers. Optionally filter by name.",
           }),
         ),
+        HttpApiEndpoint.post("groupChat", ExperimentalPaths.groupChat, {
+          query: WorkspaceRoutingQuery,
+          payload: GroupChat.Input,
+          success: described(GroupChat.Reply, "One completed group chat message or a pass"),
+          error: HttpApiError.BadRequest,
+        }).annotateMerge(OpenApi.annotations({
+          identifier: "experimental.groupChat",
+          summary: "Request one companion's group chat reply",
+          description: "Isolated text generation for two companions and a human. Never auto-retry.",
+        })),
         HttpApiEndpoint.post("generate", ExperimentalPaths.generate, {
           query: WorkspaceRoutingQuery,
           payload: GeneratePayload,

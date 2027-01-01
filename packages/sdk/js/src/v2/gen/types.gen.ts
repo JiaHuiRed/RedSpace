@@ -1817,6 +1817,12 @@ export type GeneratePayload = {
   }
 }
 
+export type GroupChatReply = {
+  text: string
+  next: "peer" | "self" | "end"
+  error?: "identity" | "invalid" | "failed"
+}
+
 export type McpResource = {
   name: string
   uri: string
@@ -6881,6 +6887,52 @@ export type ExperimentalResourceListResponses = {
 
 export type ExperimentalResourceListResponse =
   ExperimentalResourceListResponses[keyof ExperimentalResourceListResponses]
+
+export type ExperimentalGroupChatData = {
+  body: {
+    speakerID: string
+    peerID: string
+    model: {
+      providerID: string
+      modelID: string
+      variant?: string
+    }
+    language: "zh" | "en"
+    occasion: "open" | "chat" | "answer"
+    history: Array<{
+      speaker: "human" | "self" | "peer"
+      text: string
+    }>
+    pins: Array<{
+      speaker: "human" | "self" | "peer"
+      text: string
+    }>
+  }
+  path?: never
+  query?: {
+    directory?: string
+    workspace?: string
+  }
+  url: "/experimental/group-chat"
+}
+
+export type ExperimentalGroupChatErrors = {
+  /**
+   * BadRequest | InvalidRequestError
+   */
+  400: EffectHttpApiErrorBadRequest | InvalidRequestError
+}
+
+export type ExperimentalGroupChatError = ExperimentalGroupChatErrors[keyof ExperimentalGroupChatErrors]
+
+export type ExperimentalGroupChatResponses = {
+  /**
+   * One completed group chat message or a pass
+   */
+  200: GroupChatReply
+}
+
+export type ExperimentalGroupChatResponse = ExperimentalGroupChatResponses[keyof ExperimentalGroupChatResponses]
 
 export type ExperimentalGenerateData = {
   body?: GeneratePayload

@@ -836,6 +836,25 @@ const scenarios: Scenario[] = [
       check(body.text === "generated text", "generate should collect visible text")
     }),
   http.protected
+    .post("/experimental/group-chat", "experimental.groupChat")
+    .withLlm()
+    .mutating()
+    .seeded((ctx) => Companion.Service.use((service) => Effect.gen(function* () {
+      const people = yield* service.list()
+      const speaker = people[0] ?? (yield* service.initialize()).profile
+      const peer = people[1] ?? (yield* service.create({ requestID: "http-exercise-trio" })).profile
+      yield* ctx.llmText("Happy New Year! [[peer]]")
+      return { speakerID: speaker.id, peerID: peer.id }
+    })).pipe(Effect.provide(Companion.defaultLayer), Effect.orDie))
+    .at((ctx) => ({
+      path: "/experimental/group-chat", headers: ctx.headers(),
+      body: { ...ctx.state, model: { providerID: "test", modelID: "test-model" }, history: [], pins: [], language: "en", occasion: "open" },
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(body.text === "Happy New Year!" && body.next === "peer", "expected one group bubble and a handoff")
+    }),
+  http.protected
     .get("/experimental/session", "experimental.session.list")
     .at((ctx) => ({ path: "/experimental/session?roots=false&archived=false", headers: ctx.headers() }))
     .json(200, array),
@@ -2701,6 +2720,7 @@ const scenarios: Scenario[] = [
 ]
 
 const llmScenarios = new Set([
+  "experimental.groupChat",
   "session.init",
   "session.sideChat",
   "session.prompt",

@@ -2,6 +2,7 @@ import { openReminders } from "./reminder-receipt"
 import { dailyHandoff } from "./daily-handoff"
 import { WorkspaceCommands } from "./workspace-commands"
 import { watchSideChats, type BackgroundReply } from "./side-chat-store"
+import { createGroupChat, type GroupChat } from "./group-chat-store"
 import { BackgroundSideChats, createSideDock, SideInbox, SideDock, SideDockPanel } from "./side-dock"
 import { ReaderActions, createReaderActions } from "./reader-actions"
 import { isImeKey } from "@redcode-ai/ui/hooks"
@@ -257,6 +258,7 @@ function companionEntry(companion: CompanionInfo): WorkspaceEntry {
     title: companion.name?.trim() || companion.id,
     directory: companion.directory,
     detail: companion.soulID,
+    companionCreatedAt: typeof companion.createdAt === "number" ? companion.createdAt : undefined,
   }
 }
 
@@ -756,6 +758,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     return items().find((item) => item.id === route().ownerID)
   })
   const hasDock = () => mode() === "code" && companions().length > 0
+  const [group, setGroup] = createSignal<GroupChat>()
   const dock = createSideDock(() => mode() === "code" ? dailyOwner() : undefined, preserveReader, () => {
     if (mode() !== "code") return
     const project = codeHome() ? homeSelection()?.project ?? owner() : owner()
@@ -765,7 +768,7 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const workspace = tab?.workspace ?? (project.id === "global" && directory.split(/[\\/]+/).filter(Boolean).at(-1) || project.title)
     if (currentTab()) return { workspace, sessionID: route().sessionID, title: tab?.title }
     return { workspace, directory }
-  })
+  }, group)
   const railClient = () => {
     if (!loaded() || (route().ownerID && !owner())) return
     // 项目列表可能先于懒加载的首页就绪。等首页选定项目和工作树后再让设置操作该实例。
@@ -849,6 +852,13 @@ export function GuiV2Shell(props: GuiV2ShellProps) {
     const value = connection()
     return value.status === "ready" ? value.client : undefined
   }
+  // Catalog refreshes and switches between projects must not restart an active exchange.
+  const pair = createMemo(() => mode() === "code" && companions().length === 2
+    ? JSON.stringify(companions().map(p => [p.id, p.directory, p.companionCreatedAt, p.title, p.detail]).sort())
+    : undefined)
+  createEffect(on([client, pair, () => props.serverKey], ([api, key, server]) => {
+    setGroup(api && key ? createGroupChat(api, server, companions()) : undefined)
+  }))
   const [reminders, setReminders] = createSignal<{ id: number; text: string }[]>([])
   let nextReminder = 0
   createEffect(

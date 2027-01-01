@@ -18,6 +18,7 @@ type Flow =
 type Hit = {
   url: URL
   body: Record<string, unknown>
+  affinity?: string
 }
 
 type Match = (hit: Hit) => boolean
@@ -711,7 +712,7 @@ export class TestLLMServer extends Context.Service<TestLLMServer, TestLLMServer.
       const handle = Effect.fn("TestLLMServer.handle")(function* (mode: "chat" | "responses") {
         const req = yield* HttpServerRequest.HttpServerRequest
         const body = yield* req.json.pipe(Effect.orElseSucceed(() => ({})))
-        const current = hit(req.originalUrl, body)
+        const current = { ...hit(req.originalUrl, body), affinity: req.headers["x-session-affinity"] }
         // 只有显式 stream:true 才回 SSE。generateText
         // 是**省略** stream 字段而不是写 false，所以不能按 `!== false` 判。
         const streaming = (body as { stream?: unknown })?.stream === true

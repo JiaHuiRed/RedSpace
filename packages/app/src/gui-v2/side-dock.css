@@ -90,7 +90,7 @@
   margin: auto;
   color: var(--v2-text-text-muted);
 }
-.side-dock-bar :is([data-action="dock-temporary"], [data-action="dock-split"], [data-action="dock-close"]) {
+.side-dock-bar :is([data-action="dock-temporary"], [data-action="dock-group"], [data-action="dock-split"], [data-action="dock-close"]) {
   flex: none;
 }
 .side-dock-tabs [aria-pressed="true"] {
@@ -98,7 +98,7 @@
   background: light-dark(#fff9f9, #ff948627);
   box-shadow: 0 2px 7px #12153013, inset 0 0 0 1px #fd928327;
 }
-.side-dock-tabs [data-action="dock-temporary"][aria-pressed="true"] {
+.side-dock-tabs :is([data-action="dock-temporary"], [data-action="dock-group"])[aria-pressed="true"] {
   color: var(--dock-iris);
   background: light-dark(#fcfbff, #b1aaff26);
   box-shadow: 0 2px 7px #12153013, inset 0 0 0 1px #b1aaff30;

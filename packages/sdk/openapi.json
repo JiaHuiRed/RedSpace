@@ -2466,6 +2466,159 @@
         ]
       }
     },
+    "/experimental/group-chat": {
+      "post": {
+        "tags": ["experimental"],
+        "operationId": "experimental.groupChat",
+        "parameters": [
+          {
+            "name": "directory",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          },
+          {
+            "name": "workspace",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One completed group chat message or a pass",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupChatReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest | InvalidRequestError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/effect_HttpApiError_BadRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/InvalidRequestError"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Isolated text generation for two companions and a human. Never auto-retry.",
+        "summary": "Request one companion's group chat reply",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "speakerID": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "peerID": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "model": {
+                    "type": "object",
+                    "properties": {
+                      "providerID": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "modelID": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "variant": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    },
+                    "required": ["providerID", "modelID"],
+                    "additionalProperties": false
+                  },
+                  "language": {
+                    "type": "string",
+                    "enum": ["zh", "en"]
+                  },
+                  "occasion": {
+                    "type": "string",
+                    "enum": ["open", "chat", "answer"]
+                  },
+                  "history": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "speaker": {
+                          "type": "string",
+                          "enum": ["human", "self", "peer"]
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 4000
+                        }
+                      },
+                      "required": ["speaker", "text"],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 64
+                  },
+                  "pins": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "speaker": {
+                          "type": "string",
+                          "enum": ["human", "self", "peer"]
+                        },
+                        "text": {
+                          "type": "string",
+                          "maxLength": 512
+                        }
+                      },
+                      "required": ["speaker", "text"],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 8
+                  }
+                },
+                "required": ["speakerID", "peerID", "model", "language", "occasion", "history", "pins"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": true
+        },
+        "x-codeSamples": [
+          {
+            "lang": "js",
+            "source": "import { createOpencodeClient } from \"@redcode-ai/sdk\n\nconst client = createOpencodeClient()\nawait client.experimental.groupChat({\n  ...\n})"
+          }
+        ]
+      }
+    },
     "/experimental/generate": {
       "post": {
         "tags": ["experimental"],
@@ -22239,6 +22392,24 @@
           }
         },
         "required": ["prompt"],
+        "additionalProperties": false
+      },
+      "GroupChatReply": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "next": {
+            "type": "string",
+            "enum": ["peer", "self", "end"]
+          },
+          "error": {
+            "type": "string",
+            "enum": ["identity", "invalid", "failed"]
+          }
+        },
+        "required": ["text", "next"],
         "additionalProperties": false
       },
       "McpResource": {

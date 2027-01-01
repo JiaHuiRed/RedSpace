@@ -6,6 +6,7 @@ import { errorDetail, responseStatus } from "./session-error"
 import { describeTurnError } from "./turn-failure"
 import { SideDock } from "./side-dock"
 import { SideChatEntry, SideSelection } from "./side-chat-entry"
+import { quoteGroup } from "./group-chat"
 import { SideChatPanel } from "./side-chat"
 import { createSideChat, type SideChat } from "./side-chat-store"
 import { appendSideChatQuote, sideChatContext, sideChatSelection } from "./side-chat-context"
@@ -2965,7 +2966,7 @@ export function SessionReader(props: SessionReaderProps) {
   const showSessionTools = () => !!props.session && !!liveSessionID
   const sideEligible = createMemo(() => !!props.session && !props.session.parentID && !archived())
   const sideChat = createMemo(() => {
-    if (!liveSessionID || props.compact || !sideEligible()) return
+    if (!liveSessionID || props.compact || !sideEligible() || dock?.group()) return
     return untrack(() => createSideChat({
       client: props.client,
       serverKey: props.serverKey,
@@ -3035,7 +3036,8 @@ export function SessionReader(props: SessionReaderProps) {
     return target.toDaily()
   })
   const temporary = () => props.compact ? dock?.store() : sideChat()
-  const askTemporary = (text: string) => paired()?.show("temporary", text) ?? !!sideChat()?.open(text)
+  const groupLabel = () => dock?.group() && !props.session?.parentID ? quoteGroup : undefined
+  const askTemporary = (text: string) => (groupLabel() ? dock : paired())?.show("temporary", text) ?? !!sideChat()?.open(text)
 
   let moveTurn: ((current: string, step: number) => Promise<void>) | undefined
   const ownsSearch = () => {
@@ -3122,6 +3124,7 @@ export function SessionReader(props: SessionReaderProps) {
     >
       <SideSelection
         store={temporary()}
+        groupLabel={groupLabel()}
         embedded={!!paired()}
         crossQuote={crossQuote()}
         ask={askTemporary}
@@ -3284,7 +3287,8 @@ export function SessionReader(props: SessionReaderProps) {
                               compactUsage={props.compact || compactSteps().has(row.info.id)}
                               onQuote={canQuote() ? quoteToDraft : undefined}
                               crossQuote={crossQuote()}
-                              onSideQuote={temporary() ? askTemporary : undefined}
+                              onSideQuote={temporary() || groupLabel() ? askTemporary : undefined}
+                              sideQuoteLabel={groupLabel()}
                               timingNow={liveTimedMessage() === row.info.id ? timingNow : undefined}
                             />
                             <Show when={ending()}>

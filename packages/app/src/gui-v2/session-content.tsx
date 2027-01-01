@@ -1202,6 +1202,7 @@ export type SessionMessageContentProps = {
   onQuote?: (text: string) => void
   crossQuote?: QuoteTarget
   onSideQuote?: (text: string) => void
+  sideQuoteLabel?: string
 }
 
 function ReplyActions(props: {
@@ -1210,6 +1211,7 @@ function ReplyActions(props: {
   onQuote?: (text: string) => void
   crossQuote?: QuoteTarget
   onSideQuote?: (text: string) => void
+  sideQuoteLabel?: string
 }) {
   const [result, setResult] = createSignal<"ok" | "failed">()
   const [more, setMore] = createSignal(false)
@@ -1277,7 +1279,7 @@ function ReplyActions(props: {
       </Show>
       <Show when={props.onSideQuote}>
         <button type="button" class="session-reader-row-action" data-action="quote-side"
-          onClick={() => props.onSideQuote?.(reply(true))}>{props.crossQuote ? t("compose.temporaryQuote") : t("compose.sideQuote")}</button>
+          onClick={() => props.onSideQuote?.(reply(true))}>{props.sideQuoteLabel ?? (props.crossQuote ? t("compose.temporaryQuote") : t("compose.sideQuote"))}</button>
       </Show>
       <button type="button" class="session-reader-row-action" aria-label={t("compose.more")} aria-expanded={more()}
         data-action="reply-more" onClick={() => setMore(!more())}>⋯</button>
@@ -1414,6 +1416,7 @@ export function SessionMessageContent(props: SessionMessageContentProps) {
         </div>
         <Show when={!user() && parts().some((item) => item.type === "text" && !item.synthetic)}>
           <ReplyActions body={() => body} onQuote={props.onQuote} crossQuote={props.crossQuote} onSideQuote={props.onSideQuote}
+            sideQuoteLabel={props.sideQuoteLabel}
             raw={() => parts().flatMap((item) => item.type === "text" && !item.synthetic ? [item.text] : []).join("\n\n")} />
         </Show>
         <Show when={version() || (canRewind() && (props.actions?.revert || props.actions?.fork))}>

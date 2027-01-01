@@ -4,6 +4,7 @@ import { Effect, Layer, Schema, Stream } from "effect"
 import { CrossSpawnSpawner } from "@redcode-ai/core/cross-spawn-spawner"
 import { Auth } from "@/auth"
 import { Companion } from "@/companion/companion"
+import { withProfileField } from "@/companion/profile"
 import { Config } from "@/config/config"
 import { WorkspaceID } from "@/control-plane/schema"
 import { WorkspaceRef } from "@/effect/instance-ref"
@@ -14,6 +15,7 @@ import { PromptCaches } from "@/session/prompt-caches"
 import { MessageID, PartID, SessionID } from "@/session/schema"
 import { Session } from "@/session/session"
 import { SideChat } from "@/session/side-chat"
+import { GroupChat } from "@/session/group-chat"
 import { SessionStatus } from "@/session/status"
 import { Soul } from "@/soul"
 import { seedCompanion } from "../fixture/companion"
@@ -79,6 +81,55 @@ test("bounds every client-controlled text field in UTF-16 code units", () => {
   ])
     expect(valid({ ...input, ...fields })).toBeFalse()
 })
+
+it.live("group traffic grows a separate provider prefix for each voice without touching primary sessions", () =>
+  provideTmpdirServer(({ dir, llm }) => Effect.gen(function* () {
+    const a = yield* seedCompanion({ id: "autumn", soul: "Voice A", files: {
+      "MEMORY.md": "Private memory", "USER.md": withProfileField("Private notes", "preferred-name", "哥哥"),
+    } })
+    const b = yield* seedCompanion({ id: "fish", soul: "Voice B" })
+    const sessions = yield* Session.Service
+    const main = yield* sessions.create({ title: "Unrelated" })
+    const send = yield* GroupChat.make
+    const history = [{ speaker: "human", text: "Shared test-key" }] as const
+    const request: GroupChat.Input = {
+      model: { ...model, providerID: "openai" }, speakerID: a.id, peerID: b.id, language: "zh", history, pins: [], occasion: "answer",
+    }
+    expect((yield* send({ ...request, peerID: a.id })).error).toBe("invalid")
+    yield* llm.text("Hello [[peer]]")
+    yield* llm.text("[[pass]]")
+    yield* llm.text("Bye [[end]]")
+    expect(yield* send(request)).toEqual({ text: "Hello", next: "peer" })
+    expect(yield* send({ ...request, speakerID: b.id, peerID: a.id })).toEqual({ text: "", next: "end" })
+    yield* send({ ...request, history: [...history, { speaker: "self", text: "Hello" }], pins: history, occasion: "chat" })
+    const [first, other, last] = yield* llm.hits
+    expect(first.affinity).toStartWith("group-v1-")
+    expect(first.affinity).toBe(last.affinity)
+    expect(first.affinity).not.toBe(other.affinity)
+    for (const hit of [first, other, last]) expect(hit.body.prompt_cache_key).toBe(hit.affinity)
+    const wire = (body: typeof first.body) => {
+      const [system, user] = body.input as [{ content: string }, { content: { text: string }[] }]
+      return { system: system.content, text: user.content[0].text }
+    }
+    expect(wire(first.body).system).toBe(wire(last.body).system)
+    expect(wire(first.body).system).toContain("Voice A")
+    expect(wire(first.body).system).toContain("哥哥")
+    expect(wire(other.body).system).toContain("Voice B")
+    expect(wire(other.body).system).not.toContain("哥哥")
+    expect(wire(last.body).text).toStartWith(wire(first.body).text.split("\n")[0] + "\n")
+    expect(wire(last.body).text).toContain("Shared [REDACTED]")
+    expect(first.body.tools).toBeUndefined()
+    for (const value of ["Private", "Voice B", main.id, "test-key", "old-conversation"])
+      expect(JSON.stringify(first.body)).not.toContain(value)
+    expect(yield* sessions.messages({ sessionID: main.id })).toBeEmpty()
+    expect(yield* sessions.list()).toHaveLength(1)
+  }).pipe(Effect.provideService(Companion.directory, path.join(dir, "companions"))), {
+    config: url => ({
+      enabled_providers: ["openai"],
+      provider: { openai: { ...config(url).provider.test, npm: "@ai-sdk/openai" } },
+    }),
+  }),
+)
 
 it.live("Code streams only visible text using the workspace or an explicitly chosen voice, leaving the busy source intact", () =>
   provideTmpdirServer(
