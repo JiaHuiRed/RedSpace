@@ -57,8 +57,10 @@ cliIt.live(
 
 cliIt.live(
   "Code crash recovery verifies writes, refuses ambiguous effects and admits a single continuation",
-  ({ redcode, llm, home }) =>
+  ({ redcode, llm, home: tmp }) =>
     Effect.gen(function* () {
+      // Match the server's canonical workspace even when Windows TEMP uses an 8.3 alias.
+      const home = yield* Effect.promise(() => fs.realpath(tmp))
       const file = (stage: string) => path.join(home, stage + ".txt")
       const plugin = path.join(home, "barriers.mjs")
       yield* Effect.promise(() =>
