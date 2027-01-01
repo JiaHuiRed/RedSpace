@@ -11,6 +11,7 @@
 ---
 
 ### [Unreleased]
+- **电脑操作**　确认弹窗支持用「允许一次」快捷键放行当前操作，默认 `Ctrl+Enter`，与发送键冲突时用 `Ctrl+Alt+Enter`。`Esc` 拒绝，长按不会连续授权。
 
 ### [1.4.6] - 2026-12-31
 - **[伙伴执行模式](docs/notes/implemented/architecture/2026-11-17-redspace-companion-chat.md#伙伴执行模式与跨项目只读)**　伙伴只保留 RedMind 和 Auto，Code 仍可选 Plan。伙伴用 RedMind 到用过的 Code 工作区读普通文件、查找文件和搜索内容时，不再单独询问目录权限。跨区写入、命令和敏感文件沿用原规则。

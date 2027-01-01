@@ -326,7 +326,16 @@
   margin-inline-end: auto;
 }
 
+.computer-prompt-dialog kbd {
+  font: inherit;
+  font-size: 0.88em;
+  opacity: 0.78;
+}
+
 @media (width < 400px) {
+  .computer-prompt-dialog kbd {
+    display: none;
+  }
   .computer-prompt-dialog[data-kind="action"] [data-index="2"] {
     flex-basis: 100%;
   }

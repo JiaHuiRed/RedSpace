@@ -196,10 +196,16 @@ test("desktop consent explains visible controls and actions that always need app
   await expect(prompt).toContainText("允许一次后台操作？")
   await expect(prompt).toContainText("点击发送按钮")
   const option = prompt.locator('[data-action="computer-prompt-option"]')
-  await expect(option).toHaveText(["拒绝", "仅允许这一次"])
+  await expect(option.locator("span")).toHaveText(["拒绝", "仅允许这一次"])
   await expect(option.first()).toBeFocused()
+  await expect(option.first()).toHaveAttribute("aria-keyshortcuts", "Escape")
+  await expect(option.nth(1)).toHaveAttribute("aria-keyshortcuts", "Control+Enter")
+  await expect(option.nth(1).locator("kbd")).toHaveText("Ctrl+Enter")
   if (process.env.REDCODE_E2E_CAPTURE_VISUAL) await page.screenshot({ path: info.outputPath("prompt.png") })
-  await page.keyboard.press("Escape")
+  await option.first().dispatchEvent("keydown", { key: "Enter", ctrlKey: true, isComposing: true })
+  await expect(prompt).toBeVisible()
+  await page.keyboard.down("Control")
+  await page.keyboard.down("Enter")
   await expect(prompt).toBeHidden()
 
   const firstLine =
@@ -212,8 +218,12 @@ test("desktop consent explains visible controls and actions that always need app
     })
   await editPrompt(2)
   await expect(prompt.locator(".computer-prompt-question")).toHaveText(firstLine)
-  await expect(option).toHaveText(["拒绝", "仅允许这一次", "本轮允许此输入框"])
+  await expect(option.locator("span")).toHaveText(["拒绝", "仅允许这一次", "本轮允许此输入框"])
   await expect(option.first()).toBeFocused()
+  await page.keyboard.down("Enter")
+  await page.keyboard.up("Enter")
+  await page.keyboard.up("Control")
+  await expect(prompt).toBeVisible()
   await expect(option.nth(1)).toHaveAttribute("data-tone", "primary")
   await prompt.locator('[data-action="computer-preview"]').click()
   await expect(prompt.locator(".computer-screen img")).toBeVisible()
@@ -230,17 +240,33 @@ test("desktop consent explains visible controls and actions that always need app
   await editPrompt(3)
   await option.nth(2).click()
   await expect(prompt).toBeHidden()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.locator('[data-action="open-settings"]').click()
+  await page.locator('[data-section="keys"]').click()
+  await page.locator('[data-keybind="v2.prompt.send"] select').selectOption("mod+enter")
+  await page.keyboard.press("Escape")
   await editPrompt(4)
-  await option.nth(1).click()
+  await expect(option.nth(1).locator("kbd")).toHaveText("Ctrl+Alt+Enter")
+  await option.nth(2).focus()
+  await page.keyboard.press("Control+Enter")
+  await page.keyboard.press("Control+Shift+Enter")
+  await expect(prompt).toBeVisible()
+  await page.keyboard.press("Control+Alt+Enter")
+  await expect(prompt).toBeHidden()
+  await editPrompt(5)
+  await page.keyboard.press("Escape")
   await expect(prompt).toBeHidden()
   expect(await page.evaluate(() => (window as Window & { promptAnswers?: unknown }).promptAnswers)).toEqual([
-    [1, null],
+    [1, 0],
     [2, 1],
     [3, 2],
     [4, 0],
+    [5, null],
   ])
 
-  await showPrompt({ id: 5, message: "Allow?", options: ["Allow", "Deny"] })
+  await showPrompt({ id: 6, message: "Allow?", options: ["Allow", "Deny"] })
+  await expect(prompt).toBeVisible()
+  await page.keyboard.press("Control+Alt+Enter")
   await expect(prompt).toBeVisible()
   await page.evaluate(() => {
     ;(window as Window & { dismissPrompt?: () => void }).dismissPrompt?.()

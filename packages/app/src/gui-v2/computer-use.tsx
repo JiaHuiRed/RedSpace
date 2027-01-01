@@ -24,8 +24,12 @@ import {
 } from "solid-js"
 import { createStore } from "solid-js/store"
 import { Portal } from "solid-js/web"
+import { matchKeybind, parseKeybind } from "@/context/command"
 import { guiV2Locale } from "./strings"
-import { bindAccessoryShortcut, computerShortcut, shortcutAria, shortcutTooltip, workspaceBinding } from "./workspace-shortcuts"
+import {
+  approveKey, bindAccessoryShortcut, canDispatch, computerShortcut,
+  shortcutAria, shortcutLabel, shortcutTooltip, workspaceBinding,
+} from "./workspace-shortcuts"
 import "./computer-use.css"
 
 const copy = {
@@ -992,6 +996,9 @@ function ComputerPromptDialog(props: { computer: Computer; prompt: ComputerPromp
   // The host owns which actions are eligible and what each answer permits.
   // Only reorder the known action prompt; keep its original answer indices.
   const action = () => props.prompt.options[0] === "仅允许这一次" && props.prompt.options[1] === "拒绝"
+  const activeAction = () =>
+    action() && props.computer.state().phase === "active" && props.computer.current() === props.computer.state().sessionID
+  const onceKey = () => activeAction() ? workspaceBinding(approveKey) : "none"
   const options = createMemo(() => {
     const items = props.prompt.options.map((label, index) => ({ label, index }))
     return action() ? [items[1]!, items[0]!, ...items.slice(2)] : items
@@ -1002,6 +1009,14 @@ function ComputerPromptDialog(props: { computer: Computer; prompt: ComputerPromp
       data-kind={action() ? "action" : undefined}
       ref={dialog}
       aria-label={copy.approval}
+      on:keydown={(event) => {
+        // A held key must not activate the focused button on the next prompt.
+        if (event.repeat && (event.key === "Enter" || event.key === " " || event.key === "Escape")) event.preventDefault()
+        if (!canDispatch(event) || !matchKeybind(parseKeybind(onceKey()), event)) return
+        event.preventDefault()
+        event.stopPropagation()
+        props.answer(0)
+      }}
       onCancel={(event) => {
         event.preventDefault()
         props.answer()
@@ -1013,13 +1028,7 @@ function ComputerPromptDialog(props: { computer: Computer; prompt: ComputerPromp
       </h2>
       <p class="computer-prompt-question">{parts().question}</p>
       <Show when={parts().details}>{(details) => <p class="computer-prompt-details">{details()}</p>}</Show>
-      <Show
-        when={
-          action() &&
-          props.computer.current() === props.computer.state().sessionID &&
-          props.computer.state().phase === "active"
-        }
-      >
+      <Show when={activeAction()}>
         <LocalPreview computer={props.computer} />
       </Show>
       <footer>
@@ -1042,12 +1051,16 @@ function ComputerPromptDialog(props: { computer: Computer; prompt: ComputerPromp
               data-action="computer-prompt-option"
               data-index={index}
               data-tone={index === 0 ? "primary" : undefined}
+              aria-keyshortcuts={index === 0 ? shortcutAria(onceKey()) : action() && index === 1 ? "Escape" : undefined}
               ref={(button) => {
                 if (action() && index === 1) button.setAttribute("autofocus", "")
               }}
               onClick={() => props.answer(index)}
             >
-              {label}
+              <span>{label}</span>
+              <Show when={index === 0 ? shortcutLabel(onceKey()) : action() && index === 1 ? "Esc" : undefined}>
+                {(keys) => <kbd aria-hidden="true">{keys()}</kbd>}
+              </Show>
             </button>
           )}
         </For>

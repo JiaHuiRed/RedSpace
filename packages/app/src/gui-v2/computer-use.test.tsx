@@ -9,6 +9,7 @@ import type {
 import { createSignal } from "solid-js"
 import { render } from "solid-js/web"
 import { ComputerAccessory, ComputerContext, ComputerDialogs, createComputerUse } from "./computer-use"
+import { approveKey, setWorkspaceKeybinds } from "./workspace-shortcuts"
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -85,7 +86,7 @@ function mountPrompts(mode: "redmind" | "auto" = "redmind") {
   let show!: (prompt: ComputerPrompt | undefined) => void
   const answers: [number, number | undefined][] = []
   const state = { ...active, mode, requested: mode }
-  mount(async () => ({ state }), state, mode, {
+  const { setCurrent, publish } = mount(async () => ({ state }), state, mode, {
     subscribePrompt(listener) {
       show = listener
       return () => {}
@@ -94,7 +95,7 @@ function mountPrompts(mode: "redmind" | "auto" = "redmind") {
       answers.push([id, answer])
     },
   })
-  return { show, answers }
+  return { show, answers, setCurrent, publish }
 }
 
 test("generic approval prompts use the in-app dialog and default to cancel", async () => {
@@ -146,7 +147,7 @@ for (const mode of ["redmind", "auto"] as const) {
     ]
     prompt(20)
     await tick()
-    expect(buttons().map((option) => option.textContent)).toEqual([options[1], options[0], options[2]])
+    expect(buttons().map((option) => option.querySelector("span")?.textContent)).toEqual([options[1], options[0], options[2]])
     expect(
       buttons()
         .filter((option) => option.hasAttribute("autofocus"))
@@ -176,6 +177,35 @@ for (const mode of ["redmind", "auto"] as const) {
     expect(answers).toHaveLength(3)
   })
 }
+
+test("computer action approval follows the current session and its Allow once binding", async () => {
+  const { show, answers, setCurrent, publish } = mountPrompts()
+  const bind = (key: string) =>
+    setWorkspaceKeybinds({ get: (id) => id === approveKey.id ? key : "", set() {}, reset() {}, resetAll() {} })
+  const press = (key: string) =>
+    button("prompt-option")!.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true, cancelable: true }))
+  try {
+    bind("none")
+    show({ id: 1, message: "Click", options: ["仅允许这一次", "拒绝"] })
+    await tick()
+    expect(document.querySelector('[data-index="0"] kbd')).toBeNull()
+    press("Enter")
+    bind("mod+j")
+    expect(document.querySelector('[data-index="0"] kbd')?.textContent).toBe("Ctrl+J")
+    press("Enter")
+    setCurrent("ses_other")
+    press("j")
+    setCurrent(sessionID)
+    publish(paused)
+    press("j")
+    expect(answers).toEqual([])
+    publish(active)
+    press("j")
+    expect(answers).toEqual([[1, 0]])
+  } finally {
+    setWorkspaceKeybinds(undefined)
+  }
+})
 
 test("setup is only available beside the current Code composer", async () => {
   const { calls, setCurrent, setAgent } = mount(async () => ({ state: { phase: "setup", sessionID } }))
