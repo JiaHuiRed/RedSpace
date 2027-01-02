@@ -12,6 +12,7 @@ import { deliverablePreviewTarget } from "./deliverable-preview-target"
 import { isWindowsRoot } from "@/context/file/path"
 import { turnDeliverablesT } from "./turn-deliverables.strings"
 import { officeDocument, type TurnFile } from "./turn-deliverables"
+import { TurnPatch } from "./turn-patch-dialog"
 import "./turn-deliverables.css"
 
 const zh = guiV2Locale === "zh"
@@ -64,27 +65,6 @@ function hasSystemOpener() {
 
 function openLabel() {
   return hasSystemOpener() ? turnDeliverablesT("open") : turnDeliverablesT("copyPath")
-}
-
-function TurnPatch(props: { file: TurnFile }) {
-  let dialog!: HTMLDialogElement
-  const [open, setOpen] = createSignal(false)
-  const title = zh ? "看这轮差异" : "View turn changes"
-  return <Show when={props.file.patches}>
-    {(patches) => <>
-      <button type="button" class="gui-v2-turn-deliverable-compact-source" data-action="turn-patch"
-        aria-haspopup="dialog" onClick={() => { setOpen(true); dialog.showModal() }}>{title}</button>
-      <dialog ref={dialog} class="gui-v2-turn-patch" aria-label={title + " · " + props.file.path}
-        onClose={() => setOpen(false)}>
-        <header>
-          <strong>{props.file.path}</strong>
-          <button type="button" class="gui-v2-button" onClick={() => dialog.close()}>{zh ? "关闭" : "Close"}</button>
-        </header>
-        <small>{zh ? "本轮工具记录的补丁，按执行顺序显示" : "Patches recorded in this turn, in execution order"}</small>
-        <Show when={open()}><For each={patches()}>{(patch) => <pre dir="ltr">{patch}</pre>}</For></Show>
-      </dialog>
-    </>}
-  </Show>
 }
 
 function CompactDeliverable(props: { file: TurnFile; action: string; onOpen: () => void; onSource: () => void }) {

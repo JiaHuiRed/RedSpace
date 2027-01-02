@@ -395,18 +395,548 @@
   }
 }
 
+/* 本轮差异弹窗：密集阅读区用稳定不透明面板底，代码区与语法色变量自成一体。 */
 .gui-v2-turn-patch {
-  width: min(850px, 92vw);
-  max-height: 80dvh;
-  padding: 18px;
+  box-sizing: border-box;
+  width: min(1060px, calc(100vw - 40px));
+  max-width: calc(100vw - 24px);
+  max-height: min(86dvh, 920px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
   border: 1px solid var(--v2-border-border-base);
   border-radius: var(--v2-radius-panel);
-  color: var(--v2-text-text-base);
   background: var(--v2-surface-panel);
-  backdrop-filter: blur(28px);
+  color: var(--v2-text-text-base);
+  box-shadow: var(--v2-elevation-overlay), 0 24px 64px rgb(0 0 0 / 20%);
+  font-family: var(--v2-workbench-font-sans, system-ui, -apple-system, "Segoe UI", "Microsoft YaHei UI", sans-serif);
+  font-size: var(--v2-type-ui);
+  line-height: 1.5;
+  text-align: left;
   white-space: normal;
-  overflow-wrap: anywhere;
 }
-.gui-v2-turn-patch::backdrop { background: #08091688; }
-.gui-v2-turn-patch header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.gui-v2-turn-patch pre { text-align: left; white-space: pre-wrap; padding: 10px 0; border-top: 1px solid var(--v2-border-border-base); }
+
+.gui-v2-turn-patch[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.gui-v2-turn-patch::backdrop {
+  background: rgb(8 9 22 / 48%);
+  backdrop-filter: blur(4px);
+}
+
+.gui-v2-turn-patch :focus-visible {
+  outline: 2px solid var(--v2-border-border-focus);
+  outline-offset: 1px;
+}
+
+.gui-v2-turn-patch :where([data-component="icon"]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: inherit;
+}
+
+.gui-v2-turn-patch :where([data-slot="icon-svg"]) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.gui-v2-turn-patch-head {
+  min-width: 0;
+  background: var(--v2-surface-panel);
+  border-bottom: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-turn-patch-titlerow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 14px 16px 12px 18px;
+}
+
+.gui-v2-turn-patch-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.gui-v2-turn-patch-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 1px solid color-mix(in srgb, var(--v2-theme-accent) 20%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--v2-theme-accent) 11%, var(--v2-surface-panel));
+  color: var(--v2-theme-accent);
+}
+
+.gui-v2-turn-patch-icon :where([data-component="icon"]) {
+  width: 18px;
+  height: 18px;
+}
+
+.gui-v2-turn-patch-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.gui-v2-turn-patch-name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.gui-v2-turn-patch-name {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--v2-type-reading);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-turn-patch-change {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-pill);
+  background: var(--v2-overlay-simple-overlay-hover);
+  font-size: var(--v2-type-meta);
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-patch-totals {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.gui-v2-turn-patch-totals [data-kind="add"],
+.gui-v2-turn-patch-section-stats [data-kind="add"] {
+  color: var(--v2-state-fg-success);
+}
+
+.gui-v2-turn-patch-totals [data-kind="del"],
+.gui-v2-turn-patch-section-stats [data-kind="del"] {
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-turn-patch-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-secondary);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-patch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin-left: auto;
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--v2-border-border-base);
+  border-radius: var(--v2-radius-control);
+  background: var(--v2-surface-panel);
+  color: var(--v2-text-text-base);
+  font: inherit;
+  font-size: var(--v2-type-secondary);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-tool:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  border-color: var(--v2-border-border-strong);
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-tool[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--v2-theme-accent) 38%, var(--v2-border-border-base));
+  background: color-mix(in srgb, var(--v2-theme-accent) 12%, var(--v2-surface-panel));
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-copy {
+  min-width: 98px;
+}
+
+.gui-v2-turn-patch-copy > span {
+  min-width: 4em;
+  text-align: center;
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-copy[data-copy="copied"] {
+  border-color: var(--v2-state-border-success);
+  background: var(--v2-state-bg-success);
+  color: var(--v2-state-fg-success);
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-copy[data-copy="error"] {
+  border-color: var(--v2-state-border-danger);
+  background: var(--v2-state-bg-danger);
+  color: var(--v2-state-fg-danger);
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--v2-radius-control);
+  background: transparent;
+  color: var(--v2-text-text-muted);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-close:hover {
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-turn-patch-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-height: 30px;
+  padding: 5px 18px;
+  border-top: 1px solid var(--v2-border-border-muted);
+  background: color-mix(in srgb, var(--v2-surface-inset) 55%, var(--v2-surface-panel));
+  font-size: var(--v2-type-meta);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-patch-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gui-v2-turn-patch-jump {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  max-width: 52%;
+  padding: 1px 0;
+  overflow-x: auto;
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-jump button {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-badge);
+  background: var(--v2-surface-panel);
+  color: var(--v2-text-text-muted);
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-meta);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.gui-v2-turn-patch .gui-v2-turn-patch-jump button:hover {
+  border-color: var(--v2-border-border-base);
+  background: var(--v2-overlay-simple-overlay-hover);
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-turn-patch-scroll {
+  min-height: 0;
+  padding: 14px 16px 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--v2-surface-inset);
+}
+
+/* 滚动区只承接打开时的键盘滚动焦点，不占 Tab 序列，也不画整框高亮盖住代码。 */
+.gui-v2-turn-patch .gui-v2-turn-patch-scroll:focus,
+.gui-v2-turn-patch .gui-v2-turn-patch-scroll:focus-visible {
+  outline: none;
+}
+
+.gui-v2-turn-patch-section + .gui-v2-turn-patch-section {
+  margin-top: 14px;
+}
+
+.gui-v2-turn-patch-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 2px 6px;
+  font-size: var(--v2-type-secondary);
+}
+
+.gui-v2-turn-patch-section-title {
+  font-weight: 600;
+  color: var(--v2-text-text-base);
+}
+
+.gui-v2-turn-patch-section-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--v2-type-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.gui-v2-turn-patch-card {
+  --patch-num-w: 52px;
+  overflow: hidden;
+  border: 1px solid var(--v2-border-border-muted);
+  border-radius: var(--v2-radius-card);
+  background: var(--v2-surface-panel);
+  box-shadow: var(--v2-elevation-raised);
+}
+
+.gui-v2-turn-patch-table {
+  /* shiki 主题里 markdown 粗体引用 --text-strong；syntax-colors.css 已补齐其余变量。 */
+  --text-strong: var(--v2-text-text-base);
+  overflow-x: auto;
+  background: var(--v2-surface-panel);
+  font-family: var(--v2-workbench-font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: calc(12.5px * var(--gui-v2-font-scale, 1));
+  font-variant-ligatures: none;
+  line-height: 1.65;
+  tab-size: 4;
+  color: var(--v2-text-text-base);
+}
+
+/* 内层撑到最宽行，所有行 width:100% 对齐到同一宽度，横向滚动时行底色不会半路截断。 */
+.gui-v2-turn-patch-inner {
+  width: max-content;
+  min-width: 100%;
+}
+
+.gui-v2-turn-patch-line {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-height: 1.65em;
+  background-color: var(--v2-surface-panel);
+}
+
+.gui-v2-turn-patch-line[data-kind="add"] {
+  background-color: var(--v2-state-bg-success);
+}
+
+.gui-v2-turn-patch-line[data-kind="del"] {
+  background-color: var(--v2-state-bg-danger);
+}
+
+.gui-v2-turn-patch-line[data-kind="hunk"] {
+  padding: 3px 0;
+  background-color: var(--v2-state-bg-info);
+  color: var(--v2-state-fg-info);
+}
+
+.gui-v2-turn-patch-line[data-kind="hunk"]:not(:first-child) {
+  border-top: 1px solid var(--v2-border-border-muted);
+}
+
+.gui-v2-turn-patch-line[data-kind="meta"] {
+  background-color: var(--v2-surface-panel);
+  color: var(--v2-text-text-muted);
+}
+
+.gui-v2-turn-patch-num {
+  position: sticky;
+  z-index: 1;
+  flex: none;
+  width: var(--patch-num-w);
+  padding: 0 12px 0 4px;
+  font-size: 0.88em;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--v2-text-text-muted);
+  background-color: inherit;
+  user-select: none;
+}
+
+.gui-v2-turn-patch-num[data-side="old"] {
+  left: 0;
+}
+
+.gui-v2-turn-patch-num[data-side="new"] {
+  left: var(--patch-num-w);
+  box-shadow: inset -1px 0 0 var(--v2-border-border-muted);
+}
+
+.gui-v2-turn-patch-line[data-kind="add"] .gui-v2-turn-patch-num[data-side="old"] {
+  box-shadow: inset 2px 0 0 var(--v2-state-border-success);
+}
+
+.gui-v2-turn-patch-line[data-kind="del"] .gui-v2-turn-patch-num[data-side="old"] {
+  box-shadow: inset 2px 0 0 var(--v2-state-border-danger);
+}
+
+.gui-v2-turn-patch-code {
+  flex: 1 0 auto;
+  min-width: 0;
+  min-height: 1.65em;
+  padding: 0 16px 0 10px;
+  font: inherit;
+  font-family: inherit;
+  font-variant-ligatures: none;
+  color: var(--v2-text-text-base);
+  white-space: pre;
+  tab-size: 4;
+}
+
+.gui-v2-turn-patch-line[data-kind="hunk"] .gui-v2-turn-patch-code {
+  font-weight: 500;
+  color: var(--v2-state-fg-info);
+}
+
+.gui-v2-turn-patch-line[data-kind="meta"] .gui-v2-turn-patch-code {
+  font-size: 0.92em;
+  color: var(--v2-text-text-muted);
+}
+
+/* 自动换行：行宽收进卡片，折行后的文本对齐到 +/- 标记之后的代码起点。 */
+.gui-v2-turn-patch[data-wrap] .gui-v2-turn-patch-table {
+  overflow-x: hidden;
+}
+
+.gui-v2-turn-patch[data-wrap] .gui-v2-turn-patch-inner {
+  width: 100%;
+}
+
+.gui-v2-turn-patch[data-wrap] .gui-v2-turn-patch-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.gui-v2-turn-patch[data-wrap]
+  .gui-v2-turn-patch-line:is([data-kind="add"], [data-kind="del"], [data-kind="context"])
+  .gui-v2-turn-patch-code {
+  padding-left: calc(10px + 1ch);
+  text-indent: -1ch;
+}
+
+.gui-v2-turn-patch-empty {
+  margin: 0;
+  padding: 24px 12px;
+  border: 1px dashed var(--v2-border-border-base);
+  border-radius: var(--v2-radius-card);
+  color: var(--v2-text-text-muted);
+  font-size: var(--v2-type-secondary);
+  text-align: center;
+}
+
+@media (max-width: 640px) {
+  .gui-v2-turn-patch {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100dvh - 20px);
+    border-radius: var(--v2-radius-card);
+  }
+
+  .gui-v2-turn-patch-titlerow {
+    padding: 12px 12px 10px;
+  }
+
+  .gui-v2-turn-patch-identity {
+    flex-basis: 100%;
+  }
+
+  .gui-v2-turn-patch-icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  .gui-v2-turn-patch-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .gui-v2-turn-patch .gui-v2-turn-patch-close {
+    margin-left: auto;
+  }
+
+  .gui-v2-turn-patch-subbar {
+    flex-wrap: wrap;
+    padding: 6px 12px;
+  }
+
+  .gui-v2-turn-patch-hint {
+    white-space: normal;
+  }
+
+  .gui-v2-turn-patch-jump {
+    max-width: 100%;
+  }
+
+  .gui-v2-turn-patch-scroll {
+    padding: 10px 8px 12px;
+  }
+
+  .gui-v2-turn-patch-card {
+    --patch-num-w: 38px;
+  }
+
+  .gui-v2-turn-patch-num {
+    padding: 0 8px 0 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gui-v2-turn-patch-tool,
+  .gui-v2-turn-patch-close {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .gui-v2-turn-patch::backdrop {
+    background: rgb(8 9 22 / 64%);
+    backdrop-filter: none;
+  }
+}
