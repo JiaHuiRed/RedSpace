@@ -178,8 +178,25 @@ export function GroupChatPanel(props: {
   }
   function picture(id: string, history = false) {
     const [photo, update] = createStore({ blob: undefined as Blob | undefined, failed: false })
+    let replacement!: HTMLInputElement
     const content = <Show when={history ? photo.blob : room.images[id]} keyed fallback={
-      <span class="group-missing">{(history ? !photo.failed : state.reading) ? "…" : zh ? "图片不可用" : "Image unavailable"}</span>
+      <Show when={history && photo.failed && room.pendingPhoto(id)} fallback={
+        <span class="group-missing">{(history ? !photo.failed : state.reading) ? "…" : zh ? "图片不可用" : "Image unavailable"}</span>
+      }>
+        <input ref={replacement} hidden type="file" accept={GROUP_IMAGE_TYPES} onChange={async event => {
+          const file = event.currentTarget.files?.[0]
+          event.currentTarget.value = ""
+          if (!file) return
+          const blob = await room.restorePhoto(id, file)
+          if (!mounted) return
+          if (blob) update({ blob, failed: false })
+          else props.notice(zh ? "未能补回图片，请检查原图和可用空间。" : "Could not restore the image. Check the file and available space.")
+        }} />
+        <button class="group-missing" type="button" onClick={() => replacement.click()}>
+          <Icon name="photo" size="small" />
+          {zh ? "补回原图" : "Restore original"}
+        </button>
+      </Show>
     }>{blob => {
       const src = URL.createObjectURL(blob)
       onCleanup(() => URL.revokeObjectURL(src))
@@ -417,6 +434,10 @@ export function GroupChatPanel(props: {
               : (zh ? "群聊未同步 · 重试" : "Group history not synced · Retry")}
           </button>
         </Show>
+        <Show when={state.pendingPhotos && !state.syncFailed && !state.conflict}>
+          {zh ? "缺图消息暂存本机，不影响其他消息同步。" : "Messages missing images are kept locally. Other messages still sync."}
+          <button type="button" onClick={() => void room.retrySync()}>{side("retry")}</button>
+        </Show>
         <Show when={!state.loading && !room.ready() && !view.settings}>
           <button type="button" onClick={() => set("settings", true)}>{zh ? "给两位伙伴选模型" : "Choose both models"}</button>
         </Show>
@@ -433,6 +454,7 @@ export function GroupChatPanel(props: {
         <Show when={!state.saved || !state.draftSaved || !state.imagesSaved}>{side("unsaved")}</Show>
         <Show when={state.reading}>{zh ? "正在读取图片…" : "Loading images…"}</Show>
         <Show when={state.imageError === "limit"}>{imageLimit}</Show>
+        <Show when={state.imageError === "storage"}>{zh ? "原图暂存失败，图片未添加。请检查可用空间后重新添加。" : "Image not added. Check available storage and try again."}</Show>
         <Show when={state.imageError === "read"}>{zh ? "无法读取，请选用 3200 万像素以内的 PNG、JPEG 或 WebP 图片。" : "Use a valid PNG, JPEG or WebP image up to 32 MP."}</Show>
       </div>
       <div class="group-composer"

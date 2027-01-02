@@ -140,6 +140,12 @@
 .group-thumbnail .group-photo { width: 100%; height: 100%; }
 .group-thumbnail:only-child img { object-fit: contain; }
 .group-thumbnail .group-missing { place-self: center; }
+.group-thumbnail button.group-missing {
+  padding: 6px 10px;
+  color: var(--v2-text-text-base);
+  background: var(--v2-surface-card);
+  border: 1px solid var(--v2-border-border-base);
+}
 .group-chat .group-earlier {
   display: block;
   flex: none;

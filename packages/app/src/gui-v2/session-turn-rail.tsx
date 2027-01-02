@@ -32,6 +32,7 @@ export function SessionTurnRail(props: {
 }) {
   const [entries, setEntries] = createSignal<SessionOutlineResponse["entries"]>([])
   const [active, setActive] = createSignal<string>()
+  const [focused, setFocused] = createSignal<string>()
   const [jumping, setJumping] = createSignal<string>()
   const [failed, setFailed] = createSignal(false)
   const [menu, setMenu] = createStore({ open: false, loading: false, error: false })
@@ -139,6 +140,9 @@ export function SessionTurnRail(props: {
         aria-label={props.toggleHost ? undefined : preview}
         aria-current={active() === entry.messageID ? "true" : undefined}
         aria-busy={jumping() === entry.messageID}
+        onFocus={() => {
+          if (props.toggleHost) setFocused(entry.messageID)
+        }}
         onClick={() => void jump(entry.messageID)}
       >
         <Show when={props.toggleHost} fallback={<>
@@ -155,15 +159,34 @@ export function SessionTurnRail(props: {
     )
   }
 
-  // Keep the selected row mounted even when the reading position is thousands of turns from the top.
+  const focusIndex = createMemo(() => {
+    const id = focused()
+    return id ? entries().findIndex((entry) => entry.messageID === id) : -1
+  })
+
+  // Wheel scrolling must not unmount focus. Keep both neighbors measured so even
+  // an offscreen keypress can focus its destination synchronously before Enter.
   const pinned = createMemo(() => {
     if (!menu.open) return
-    const index = entries().findIndex((entry) => entry.messageID === active())
-    if (index >= 0) return [index]
+    const id = active()
+    const selected = entries().findIndex((entry) => entry.messageID === id)
+    const index = focusIndex()
+    const pins = index < 0 ? [selected] : [selected, index - 1, index, index + 1]
+    return pins.filter((i) => i >= 0 && i < entries().length)
   })
 
   function revealCurrent(list: HTMLDivElement) {
     if (!props.toggleHost) return
+    // Capture before the virtualizer reorders pinned rows. A DOM move can
+    // drop focus to body; don't scroll back or override another control.
+    list.addEventListener("scroll", () => {
+      const button = document.activeElement
+      if (!(button instanceof HTMLButtonElement) || !list.contains(button)) return
+      requestAnimationFrame(() => {
+        if (button.isConnected && document.activeElement === document.body && focused() === button.dataset.messageId)
+          button.focus({ preventScroll: true })
+      })
+    }, { capture: true })
     // Virtual rows start hidden until measured. Only scroll this list, never the surrounding workspace.
     let first = true
     const observer = new ResizeObserver(() => {
@@ -184,11 +207,12 @@ export function SessionTurnRail(props: {
 
   function moveFocus(event: KeyboardEvent) {
     if (!props.toggleHost || !panel || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return
-    const rows = Array.from(panel.querySelectorAll<HTMLButtonElement>("button[data-message-id]"))
-    const index = rows.findIndex((button) => button === event.target)
+    const index = focusIndex()
     if (index < 0) return
     event.preventDefault()
-    rows[index + (event.key === "ArrowUp" ? -1 : 1)]?.focus()
+    const next = entries()[index + (event.key === "ArrowUp" ? -1 : 1)]
+    if (!next) return
+    panel.querySelector<HTMLButtonElement>(`button[data-message-id="${CSS.escape(next.messageID)}"]`)?.focus()
   }
 
   return (
@@ -200,6 +224,7 @@ export function SessionTurnRail(props: {
               aria-label={copy.daily} data-v2-tooltip={copy.daily} aria-expanded={menu.open}
               aria-controls={panelID} disabled={!props.visible} onClick={() => {
                 setActive(props.currentTurn?.())
+                setFocused(undefined)
                 setFailed(false)
                 setMenu({ open: !menu.open, error: false })
               }}>

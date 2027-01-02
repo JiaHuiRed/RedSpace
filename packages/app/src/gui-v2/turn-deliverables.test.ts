@@ -60,6 +60,36 @@ describe("turn deliverables", () => {
     expect(collect([patch, tool("3", "write", { filePath: "a.ts" })])[0].patches).toBeUndefined()
   })
 
+  test("follows the same file across edits and moves without rewriting or dropping patches", () => {
+    const patches = [1, 2, 3, 4].map((n) => `@@ -1 +1 @@\n-${n}\n+${n + 1}`)
+    const files = collect([
+      tool("first", "edit", {}, { filediff: { file: "a.ts", patch: patches[0] } }),
+      tool("move", "apply_patch", {}, { files: [
+        { filePath: "C:\\Project\\A.ts", movePath: "C:\\Project\\src\\b.ts", patch: patches[1] },
+      ] }),
+      tool("again", "apply_patch", {}, { files: [
+        { filePath: "src/b.ts", movePath: "src/c.ts", patch: patches[2] },
+      ] }),
+      tool("last", "edit", {}, { filediff: { file: "src/c.ts", patch: patches[3] } }),
+      tool("reuse", "write", { filePath: "a.ts" }, { exists: false }),
+    ], "C:/project")
+    expect(files).toHaveLength(2)
+    expect(files[0]).toMatchObject({
+      path: "src/c.ts", previousPaths: ["A.ts", "src/b.ts"], change: "moved", partID: "last", patches,
+    })
+    expect(files[1].previousPaths).toBeUndefined()
+  })
+
+  test("a move cannot restore incomplete patch history or expose paths outside the workspace", () => {
+    const move = (filePath: string, movePath: string) => tool("move", "apply_patch", {}, {
+      files: [{ filePath, movePath, patch: "@@ -1 +1 @@\n-a\n+b" }],
+    })
+    const start = tool("first", "write", { filePath: "a.ts" })
+    expect(collect([start, move("a.ts", "b.ts")])[0].patches).toBeUndefined()
+    expect(collect([start, move("a.ts", "../b.ts")])).toEqual([])
+    expect(collect([move("../a.ts", "b.ts")])[0].previousPaths).toBeUndefined()
+  })
+
   test("four tool families: write/edit/image/apply_patch", () => {
     const result = collect([
       tool("write", "write", { filePath: "/project/new.md" }, { exists: false }),

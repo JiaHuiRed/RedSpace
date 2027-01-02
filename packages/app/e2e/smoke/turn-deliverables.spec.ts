@@ -2,6 +2,52 @@ import { expect, test } from "@playwright/test"
 import { fixture } from "./session-timeline.fixture"
 import { mockRedCodeServer } from "../utils/mock-server"
 
+test("turn patch shows the move route even when both patch headers name the old file", async ({ page }, info) => {
+  const { sourceID, directory } = fixture
+  const [user, assistant] = fixture.messages[sourceID]!.slice(-2)
+  const from = "src/legacy/components/very-long-original-filename.ts"
+  const to = "src/current/components/renamed.ts"
+  const filePath = `${directory}/${from}`
+  const patch = `--- ${filePath}\n+++ ${filePath}\n@@ -1 +1 @@\n-export const a = 1\n+export const b = 2`
+  const move = {
+    id: "prt_move", sessionID: sourceID, messageID: assistant!.info.id, type: "tool", tool: "apply_patch", callID: "call_move",
+    state: {
+      status: "completed", input: {}, title: to, output: `M ${to}`, time: { start: 1, end: 2 },
+      metadata: { files: [{ type: "move", filePath, movePath: `${directory}/${to}`, patch }] },
+    },
+  }
+  await mockRedCodeServer(page, {
+    ...fixture,
+    pageMessages: () => ({ items: [user, { ...assistant, parts: [move, ...assistant!.parts] }] }),
+  })
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme })
+    if (scheme === "dark") await page.addInitScript(() => {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"><rect width="1" height="1" fill="purple"/></svg>'
+      localStorage.setItem("RedCode.media.dat:settings.media.v1", JSON.stringify({
+        chatBackground: "data:image/svg+xml," + encodeURIComponent(svg),
+      }))
+    })
+    await page.goto(`/v2.html?scheme=${scheme}#code/${fixture.project.id}/${sourceID}`)
+    if (scheme === "dark") await expect(page.locator("main[data-wallpaper]")).toBeVisible()
+    const trigger = page.locator('[data-action="turn-patch"]')
+    await trigger.click()
+    const dialog = page.getByRole("dialog", { name: new RegExp("very-long-original-filename.*renamed") })
+    const path = dialog.locator(".gui-v2-turn-patch-path")
+    await expect(path).toHaveText(`${from} → ${to}`)
+    if (scheme === "dark") await page.setViewportSize({ width: 420, height: 760 })
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", scheme)
+    await expect(dialog.locator('[data-kind="add"] code')).toHaveText("+export const b = 2")
+    expect(await path.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+    await page.screenshot({ path: info.outputPath(`move-${scheme}.png`) })
+    await dialog.locator('[data-action="turn-patch-wrap"]').click()
+    await expect(dialog).toHaveAttribute("data-wrap", "")
+    await page.keyboard.press("Escape")
+    await expect(dialog).not.toBeVisible()
+    await expect(trigger).toBeFocused()
+  }
+})
+
 test("turn outputs open a document and retain the producing tool as the return target", async ({ page }) => {
   const errors: string[] = []
   page.on("pageerror", (error) => errors.push(error.message))

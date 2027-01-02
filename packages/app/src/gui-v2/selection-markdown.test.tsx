@@ -35,6 +35,29 @@ test("clips both boundaries even within a single formatted run", () => {
   expect(selectionMarkdown(between(code, 0, code, 0))).toBe("")
 })
 
+test("escaped block markers remain ordinary prose after the renderer removes the escapes", () => {
+  const body = prose("<p># heading</p><p>1. item</p><p>- item<br>+ item<br>42) item</p><p>text\n===\n---</p>")
+  expect(selectionMarkdown(between(body, 0, body, body.childNodes.length))).toBe(
+    "\\# heading\n\n1\\. item\n\n\\- item  \n\\+ item  \n42\\) item\n\ntext\n\\===\n\\---",
+  )
+})
+
+test("clipping inside prose creates a new line start without escaping markers mid-line", () => {
+  const text = prose("<p>intro ## part 1. item - tail</p>").querySelector("p")!.firstChild! as Text
+  expect(selectionMarkdown(between(text, 5, text, text.length))).toBe("\\## part 1. item - tail")
+  expect(selectionMarkdown(between(text, 14, text, text.length))).toBe("1\\. item - tail")
+  expect(selectionMarkdown(between(text, 22, text, text.length))).toBe("\\- tail")
+})
+
+test("generated block markers and literal code are not escaped", () => {
+  const body = prose(
+    '<ul><li><a href="#part">part</a></li></ul><h2>Title</h2><pre><code># code\n1. item\n- item</code></pre>',
+  )
+  expect(selectionMarkdown(between(body, 0, body, body.childNodes.length))).toBe(
+    "- [part](#part)\n\n## Title\n\n```\n# code\n1. item\n- item\n```",
+  )
+})
+
 test("partial tables retain column positions without importing headers, rows or cell tails", () => {
   const body = prose(`<table><thead><tr><th>Name</th><th>Value</th></tr></thead>
     <tbody><tr><td>before</td><td>one</td></tr><tr><td>a|b</td><td>after</td></tr></tbody></table>`)

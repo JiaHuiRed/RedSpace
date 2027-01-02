@@ -11,6 +11,7 @@ const t = createTranslator({
     quotaHint: "Check your plan and when your quota resets, or switch models.",
     quotaAt: "Your quota resets at {time}. Wait for the reset or switch models.",
     quotaIn: "Your quota resets in about {time}. You can also switch models.",
+    quotaSoon: "Your quota resets in less than a minute. You can also switch models.",
     stopped: "Automatic retries stopped. ",
     rate: "Too many requests to the model provider",
     rateHint: "Try again later or switch models.",
@@ -27,6 +28,7 @@ const t = createTranslator({
     quotaHint: "请查看套餐额度和重置时间，或切换模型。",
     quotaAt: "额度将于 {time} 重置。请等待重置或切换模型。",
     quotaIn: "额度将在约 {time} 后重置。也可以切换模型。",
+    quotaSoon: "额度将在不到 1 分钟后重置。也可以切换模型。",
     stopped: "已停止自动重试。",
     rate: "模型请求过于频繁",
     rateHint: "请稍后重试，或切换模型。",
@@ -70,6 +72,10 @@ function timingHint(kind: Kind, message: string) {
   }
   if (kind !== "quota") return
   const time = /(?:将于|将在) ((?:\d{4}-\d\d-\d\d )?\d\d:\d\d(?::\d\d)?) 重置/.exec(message)?.[1]
+  if (/约 不到 1 分钟 ?后(?:重置|）)/.test(message)) {
+    if (!time) return t("quotaSoon")
+    return t("quotaAt", { time: time + (guiV2Locale === "zh" ? "（不到 1 分钟后）" : " (in less than a minute)") })
+  }
   const raw = /约 (\d{1,6} (?:天|小时|分钟)(?: \d{1,6} (?:小时|分钟))?) ?后(?:重置|）)/.exec(message)?.[1]
   const duration = guiV2Locale === "zh" ? raw : raw?.replace("天", "d").replace("小时", "h").replace("分钟", "min")
   if (time) {

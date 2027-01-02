@@ -556,6 +556,13 @@
   color: var(--v2-text-text-muted);
 }
 
+.gui-v2-turn-patch-path[data-moved] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: min(6em, 18dvh);
+  overflow-y: auto;
+}
+
 .gui-v2-turn-patch-actions {
   display: flex;
   align-items: center;

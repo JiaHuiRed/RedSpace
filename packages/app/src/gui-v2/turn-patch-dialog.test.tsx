@@ -42,11 +42,11 @@ function item(patches?: string[]): TurnDeliverable {
   }
 }
 
-function mount(patches?: string[]) {
+function mount(patches?: string[], previousPaths?: string[]) {
   const root = document.createElement("div")
   document.body.append(root)
   cleanups.push(render(() => (
-    <TurnDeliverablesPanel files={[item(patches)]} directory="/work" onSource={() => {}} />
+    <TurnDeliverablesPanel files={[{ ...item(patches), previousPaths }]} directory="/work" onSource={() => {}} />
   ), root))
   return root
 }
@@ -135,10 +135,13 @@ test("copies the raw patch sequence with feedback and preserves Escape default c
   Object.defineProperty(document, "execCommand", { configurable: true, value: () => false })
 
   try {
-    const root = mount([patchOne, patchTwo])
+    const root = mount([patchOne, patchTwo], ["old/demo.ts", "lib/demo.ts"])
     root.querySelector<HTMLButtonElement>('[data-action="turn-patch"]')!.click()
     const dialog = root.querySelector<HTMLDialogElement>("dialog.gui-v2-turn-patch")!
     await waitFor(() => !!dialog.querySelector('[data-action="turn-patch-copy"]'), "copy button")
+    const path = "old/demo.ts → lib/demo.ts → src/demo.ts"
+    expect(dialog.querySelector(".gui-v2-turn-patch-path")?.textContent).toBe(path)
+    expect(dialog.getAttribute("aria-label")).toContain(path)
 
     dialog.querySelector<HTMLButtonElement>('[data-action="turn-patch-copy"]')!.click()
     await waitFor(

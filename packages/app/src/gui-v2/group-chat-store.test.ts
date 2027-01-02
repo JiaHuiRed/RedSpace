@@ -367,6 +367,103 @@ test("a second window's checkpoint cannot drop another window's unsent messages"
   expect(saved.sort()).toEqual([a.room.state.lines[0].id, b.room.state.lines[0].id].sort())
 })
 
+test("a lost receipt keeps the server's order in the view, model history and offline cache", async () => {
+  const lines = historyLines(2)
+  const first = lines[0]
+  first.images = [crypto.randomUUID()]
+  const slot = historyKey + ":outbox:" + first.id
+  localStorage.setItem(slot, JSON.stringify({ order: 1, line: first }))
+  const calls: string[] = []
+  const { room, chats, dispose } = historyRoom(input => {
+    calls.push(input.action!)
+    return { lines, revision: 0, settings: JSON.stringify({ models }) }
+  })
+  await room.initialized
+  expect(room.state.lines.map(l => l.id)).toEqual(lines.map(l => l.id))
+  expect(calls).toEqual(["page"])
+  expect(localStorage.getItem(slot)).toBeNull()
+  await room.chat()
+  expect(chats[0].history?.map(line => line.text)).toEqual(lines.map(line => line.text))
+  dispose()
+  const offline = historyRoom(() => { throw new Error("offline") })
+  await offline.room.initialized
+  expect(offline.room.state.lines.map(l => l.id)).toEqual(lines.map(l => l.id))
+})
+
+test("a replay older than the latest page returns to its original page, not the next request", async () => {
+  const lines = historyLines(65)
+  const first = lines[0]
+  localStorage.setItem(historyKey + ":outbox:" + first.id, JSON.stringify({ order: 1, line: first }))
+  const { room, chats } = historyRoom(input => {
+    if (input.action === "append") return { lines: [], revision: 1 }
+    if (input.before) return { lines: [first], revision: 1 }
+    return { lines: lines.slice(1), before: 2, revision: 1, settings: JSON.stringify({ models }) }
+  })
+  await room.initialized
+  expect(room.state.lines.map(l => l.id)).toEqual(lines.slice(1).map(l => l.id))
+  expect(await room.older()).toBeTrue()
+  expect(room.state.lines.map(l => l.id)).toEqual(lines.map(l => l.id))
+  await room.chat()
+  expect(chats[0].history?.at(-1)?.text).toBe(lines.at(-1)!.text)
+})
+
+test("desktop never publishes an attachment ID when the original could not be staged", async () => {
+  const bitmap = await createImageBitmap(document.createElement("canvas"))
+  using decode = spyOn(globalThis, "createImageBitmap").mockResolvedValue(bitmap)
+  using storage = spyOn(groupImages, "groupImageStorage").mockImplementation(() => ({
+    async read() { return [] },
+    async write() { throw new Error("quota") },
+    close() {},
+  }))
+  const { room } = historyRoom(() => ({ lines: [], revision: 0, settings: JSON.stringify({ models }) }))
+  await room.initialized
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
+  await room.attach([new File([Buffer.from(png, "base64")], "draft.png", { type: "image/png" })])
+  expect(room.state.imageError).toBe("storage")
+  expect(room.state.draftImages).toBeEmpty()
+  expect(room.canSend()).toBeFalse()
+  room.draft("text still works")
+  expect(room.canSend()).toBeTrue()
+})
+
+test("a missing original stays recoverable without blocking subsequent messages or settings", async () => {
+  const [photo, text] = historyLines(2)
+  const id = crypto.randomUUID()
+  photo.images = [id]
+  let original: Blob | undefined
+  using storage = spyOn(groupImages, "groupImageStorage").mockImplementation(() => ({
+    async read() { return [[id, original]] },
+    async write() {},
+    close() {},
+  }))
+  const prefix = historyKey + ":outbox:"
+  for (const [order, line] of [photo, text].entries())
+    localStorage.setItem(prefix + line.id, JSON.stringify({ order, line }))
+  const saved: GroupMessage[] = []
+  const settings: string[] = []
+  const { room, chats } = historyRoom(input => {
+    if (input.action === "append") saved.push(...input.lines!)
+    if (input.action === "settings") settings.push(input.settings!)
+    return { revision: 0, lines: [], settings: JSON.stringify({ models }) }
+  })
+  await room.initialized
+  expect(saved.map(l => l.id)).toEqual([text.id])
+  expect(room.state.pendingPhotos).toBe(true)
+  expect(room.state.syncFailed).toBe(false)
+  expect(localStorage.getItem(prefix + photo.id)).toContain(photo.text)
+  expect(localStorage.getItem(prefix + text.id)).toBeNull()
+  room.draft("later")
+  await room.send()
+  expect(saved.map(l => l.text)).toEqual([text.text, "later"])
+  original = new Blob([Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==", "base64")], { type: "image/png" })
+  await room.retrySync()
+  expect(saved.at(-1)).toEqual(photo)
+  expect(settings).toHaveLength(1)
+  expect(localStorage.getItem(prefix + photo.id)).toBeNull()
+  expect(room.state.pendingPhotos).toBe(false)
+  expect(chats).toHaveLength(1)
+})
+
 test("a settings conflict never silently overwrites a newer revision", async () => {
   const calls: History[] = []
   localStorage.setItem(historyKey, JSON.stringify({ models, direct: false }))

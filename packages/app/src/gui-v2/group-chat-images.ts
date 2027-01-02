@@ -95,7 +95,8 @@ export function groupImageStorage(room: string) {
         transaction.oncomplete = () => resolve()
         transaction.onabort = () => reject(transaction.error)
         for (const [id, blob] of entries) {
-          if (blob) store.put(blob, [room, id])
+          // Concurrent recovery must never overwrite an original restored by another window.
+          if (blob) store.add(blob, [room, id])
           else store.delete([room, id])
         }
       })

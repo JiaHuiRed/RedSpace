@@ -257,6 +257,58 @@ test("group chat sends a screenshot without a caption and keeps the image after 
   expect(history).toEqual([])
 })
 
+test("desktop group keeps a missing photo recoverable while later text syncs", async ({ page }, info) => {
+  await groupWorkspace(page)
+  const key = 'RedSpace.gui-v2.group.v1:["desktop:local",["qiuqiu","C:/RedCode/companions/qiuqiu",102],["summer","C:/RedCode/companions/summer",101]]:outbox:'
+  const photo = { id: "photo", from: -1, time: 1, text: "拍下的第一天", images: [crypto.randomUUID()] }
+  const text = { id: "text", from: -1, time: 2, text: "这一句也要保存" }
+  await page.evaluate(({ key, photo, text }) => {
+    for (const [order, line] of [photo, text].entries())
+      localStorage.setItem(key + line.id, JSON.stringify({ order, line }))
+  }, { key, photo, text })
+  const saved: typeof text[] = []
+  const originals: string[] = []
+  await page.route("**/verify-v2-host.html?*", route => route.fulfill({
+    contentType: "text/html",
+    body: '<div id="root"></div><script type="module" src="/e2e/smoke/gui-v2-host.fixture.tsx"></script>',
+  }))
+  await page.route(url => url.pathname === "/experimental/group-history", route => {
+    const input = route.request().postDataJSON()
+    if (input.action === "append") {
+      saved.push(...input.lines)
+      originals.push(...input.photos.map((item: { id: string }) => item.id))
+    }
+    return route.fulfill({ json: {
+      lines: input.action === "page" ? saved : [], revision: 1,
+      settings: JSON.stringify({ models: ["a", "b"].map(modelID => ({ providerID: "test", modelID })) }),
+    } })
+  })
+  await page.goto(`/verify-v2-host.html?local-media=1#code/${fixture.project.id}/${fixture.sourceID}`)
+  const chat = page.locator('[data-slot="group-chat"]')
+  const restore = chat.getByRole("button", { name: "补回原图" })
+  async function open() {
+    await page.locator('[data-action="daily-toggle"]').click()
+    await page.locator('[data-action="dock-group"]').click()
+    await expect(restore).toBeVisible()
+    await expect(chat).toContainText(photo.text)
+    await expect(chat).toContainText(text.text)
+  }
+  await open()
+  expect(saved).toEqual([text])
+  await page.reload()
+  await open()
+  await captureVisual(chat, info, "missing-photo.png")
+  const png = await chat.locator(".group-bubble").first().screenshot()
+  const chooser = page.waitForEvent("filechooser")
+  await restore.click()
+  await (await chooser).setFiles({ name: "original.png", mimeType: "image/png", buffer: png })
+  await expect(chat.locator(".group-bubble img")).toBeVisible()
+  await expect(chat.locator(".group-status")).not.toContainText("缺图")
+  expect(saved).toEqual([text, photo])
+  expect(originals).toEqual(photo.images)
+  expect(await page.evaluate(key => localStorage.getItem(key + "photo"), key)).toBeNull()
+})
+
 test("side chat offers a choice before opening a conversation without a default companion", async ({ page }, info) => {
   const companions = Array.from({ length: 18 }, (_, index) => ({
     id: `friend-${index}`, name: `My daily companion ${index}`, directory: `D:/friends/${index}`,

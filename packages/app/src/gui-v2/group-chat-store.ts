@@ -38,6 +38,12 @@ function messages(value: unknown, limit = Infinity, length = GROUP_LIMIT): Group
   })
 }
 
+// A page is a receipt only for the same immutable message, not merely the same ID.
+function sameMessage(a: GroupMessage, b: GroupMessage) {
+  return a.from === b.from && a.time === b.time && a.text === b.text &&
+    JSON.stringify(a.images ?? []) === JSON.stringify(b.images ?? [])
+}
+
 function read(json: string) {
   const empty = {
     lines: [] as GroupMessage[], pins: [] as GroupMessage[], start: "", models: [] as (Model | undefined)[],
@@ -180,12 +186,13 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
     paging: false,
     pageFailed: false,
     syncFailed: false,
+    pendingPhotos: false,
     conflict: false,
     saved: true,
     draftSaved: true,
     imagesSaved: true,
     reading: false,
-    imageError: undefined as "read" | "limit" | undefined,
+    imageError: undefined as "read" | "limit" | "storage" | undefined,
     needsVision: false,
     unread: 0,
     running: undefined as Seat | undefined,
@@ -216,10 +223,26 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
   const name = (from: Sender) => from === -1 ? (guiV2Locale === "zh" ? "你" : "You") : pair[from].title
   const ready = () => !state.loading && !!state.models[0] && !!state.models[1]
   const volatile = new Set<string>()
+  const deferred: GroupMessage[] = []
+  let unsavedCursor: number | undefined
+  function enqueue(line: GroupMessage) {
+    if (queue && !writeDraftValue(queue + line.id, JSON.stringify({ order: ++journal.order, line }), true))
+      volatile.add(line.id)
+  }
+  function acknowledge(line: GroupMessage, signal: AbortSignal) {
+    if (!queue) return
+    // Never remove a v1 original or the bytes needed to replay a slot whose deletion failed.
+    const cleared = writeDraftValue(queue + line.id, "", true)
+    if (cleared && line.images?.length)
+      void storage.write(line.images.map(id => [id, undefined])).catch(() => {
+        if (!signal.aborted) set("imagesSaved", false)
+      })
+    volatile.delete(line.id)
+  }
   function checkpoint() {
     if (disposed) return
     const { cursor, revision, dirty, pending, cache } = journal
-    const value = { cursor, revision, dirty, pending: queue ? undefined : pending,
+    const value = { cursor: unsavedCursor ?? cursor, revision, dirty, pending: queue ? undefined : pending,
       settings: JSON.stringify(settings(state)), draftImages: state.draftImages }
     // Never sacrifice the migration cursor or pending edits to fit the disposable offline page.
     const saved = (cache.length && writeDraftValue(key + ":history", JSON.stringify({ ...value, cache }), false)) ||
@@ -250,12 +273,21 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
         entries.push([crypto.randomUUID(), await groupImage(file)])
         if (signal.aborted) return
       }
+      try {
+        await storage.write(entries)
+      } catch {
+        if (signal.aborted) return
+        // A desktop outbox entry must survive closing the window while the sidecar is offline.
+        if (desktop) {
+          set("imageError", "storage")
+          return
+        }
+        set("imagesSaved", false)
+      }
+      if (signal.aborted) return
       setImages(Object.fromEntries(entries))
       set("draftImages", ids => [...ids, ...entries.map(([id]) => id)])
       checkpoint()
-      await storage.write(entries).catch(() => {
-        if (!signal.aborted) set("imagesSaved", false)
-      })
     } catch {
       if (!signal.aborted) set("imageError", "read")
     } finally {
@@ -304,12 +336,52 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
     return (await request({ action: "image", imageID: id }, current)).url
   })
   let connected = false
-  let writing = false
+  let writing: Promise<void> | undefined
   let conflictingRevision = 0
-  async function sync(retry = false) {
-    if (!desktop || disposed || writing || (!retry && state.syncFailed)) return
+  const pendingPhoto = (id: string) => state.pendingPhotos && deferred.find(line => line.images?.includes(id))
+  async function restorePhoto(id: string, file: File) {
+    const line = pendingPhoto(id)
+    if (disposed || !line || file.size > GROUP_IMAGE_BYTES) return
     const { signal } = lifetime
-    writing = true
+    try {
+      const blob = await groupImage(file)
+      let bytes = blob.size
+      for (const other of line.images ?? []) {
+        const existing = await localImage(other)
+        if (other === id && existing) return
+        if (existing && (bytes += existing.size) > GROUP_IMAGE_BYTES) return
+      }
+      if (signal.aborted || !pendingPhoto(id)) return
+      await storage.write([[id, blob]])
+      if (signal.aborted) return
+      // Restoring an image is not permission to overwrite conflicting group settings.
+      if (!state.conflict) await sync(true)
+      return blob
+    } catch {
+      return
+    }
+  }
+  async function originals(line: GroupMessage, signal: AbortSignal) {
+    const photos = []
+    let bytes = 0
+    for (const id of line.images ?? []) {
+      const blob = await picture(id, signal)
+      signal.throwIfAborted()
+      if (!blob || (bytes += blob.size) > GROUP_IMAGE_BYTES) return
+      const url = await readDataUrl(blob, blob.type)
+      if (!url) return
+      photos.push({ id, url })
+    }
+    return photos
+  }
+  async function sync(retry = false) {
+    if (!desktop || disposed || (!retry && state.syncFailed)) return
+    const { signal } = lifetime
+    // A retry during an append joins the same writer. Never prepend to its in-flight batch.
+    if (retry && deferred.length) journal.pending.push(...deferred.splice(0))
+    if (writing) return writing
+    const finished = Promise.withResolvers<void>()
+    writing = finished.promise
     set("syncFailed", false)
     try {
       if (retry && state.conflict) {
@@ -317,13 +389,24 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
         journal.revision = conflictingRevision
         set("conflict", false)
       }
+      let refreshPage = false
       if (!connected) {
         const page = await request({ action: "page" }, signal)
         if (signal.aborted) return
-        const local = [...journal.legacy, ...journal.pending]
-        const ids = new Set(local.map(line => line.id))
-        journal.cache = messages(page.lines).filter(line => !ids.has(line.id))
+        journal.cache = messages(page.lines)
+        const confirmed = new Map(journal.cache.map(line => [line.id, line]))
+        journal.pending = journal.pending.filter(line => {
+          const saved = confirmed.get(line.id)
+          if (!saved || !sameMessage(saved, line)) return true
+          acknowledge(line, signal)
+          return false
+        })
+        // A lost receipt must not move a confirmed message to the end of the model's history.
+        const local = [...journal.legacy, ...journal.pending].filter(line => !confirmed.has(line.id))
         const lines = [...journal.cache, ...local]
+        // An older lost receipt may already be outside the most recent 64 lines. A successful
+        // append alone cannot distinguish a replay from a new insert. Read back the head once.
+        refreshPage = page.before !== undefined && journal.pending.length > 0
         batch(() => {
           if (!journal.dirty) {
             if (page.settings) set(settings(read(page.settings)))
@@ -335,7 +418,7 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
           // Freeze the send prefix before the reader can prepend any older pages.
           set({ lines, before: page.before, start: lines[windowStart(lines, state.start)]?.id ?? "" })
           connected = true
-          set("loading", false)
+          if (!refreshPage) set("loading", false)
         })
       }
       // One writer owns the durable cursor. Only advance after the server confirms the entire
@@ -345,34 +428,40 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
         if (source.length) {
           const nextImage = source.slice(0, 64).findIndex(line => line.images?.length)
           const lines = source.slice(0, nextImage < 0 ? 64 : nextImage || 1)
-          const photos = []
-          let bytes = 0
-          for (const id of lines[0].images ?? []) {
-            const blob = await localImage(id)
-            if (!blob || (bytes += blob.size) > GROUP_IMAGE_BYTES) throw new Error("Missing group image")
-            const url = await readDataUrl(blob, blob.type)
-            if (!url) throw new Error("Unreadable group image")
-            photos.push({ id, url })
-          }
-          await request({ action: "append", lines, photos }, signal)
+          const photos = lines[0].images?.length ? await originals(lines[0], signal) : []
           if (signal.aborted) return
+          if (photos) {
+            await request({ action: "append", lines, photos }, signal)
+            if (signal.aborted) return
+            if (source === journal.pending) for (const line of lines) acknowledge(line, signal)
+            const cached = new Set(journal.cache.map(line => line.id))
+            journal.cache = [...journal.cache, ...lines.filter(line => !cached.has(line.id))].slice(-64)
+          } else {
+            // Photo batches contain a single message. Keep its ID and caption in the outbox.
+            if (source === journal.legacy) {
+              enqueue(lines[0])
+              // Keep the v1 backup discoverable if quota also prevented the transfer to the outbox.
+              if (volatile.has(lines[0].id)) unsavedCursor ??= journal.cursor
+            }
+            deferred.push(lines[0])
+          }
           source.splice(0, lines.length)
           if (source === journal.legacy) journal.cursor = source.length ? journal.cursor + lines.length : -1
-          else if (queue) for (const line of lines) {
-            const cleared = writeDraftValue(queue + line.id, "", true)
-            // Only unsynced photos need a second copy. Never remove a v1 original or
-            // the bytes needed to replay an outbox entry whose deletion failed.
-            if (cleared && line.images?.length)
-              void storage.write(line.images.map(id => [id, undefined])).catch(() => {
-                if (!signal.aborted) set("imagesSaved", false)
-              })
-            volatile.delete(line.id)
-          }
-          journal.cache = [...journal.cache, ...lines].slice(-64)
           checkpoint()
           continue
         }
         journal.cursor = -1
+        if (refreshPage) {
+          refreshPage = false
+          connected = false
+          const page = await request({ action: "page" }, signal)
+          if (signal.aborted) return
+          journal.cache = messages(page.lines)
+          const lines = [...journal.cache, ...deferred]
+          set({ lines, before: page.before, start: lines[windowStart(lines, state.start)]?.id ?? "" })
+          connected = true
+          continue
+        }
         if (!journal.dirty || state.conflict) break
         const value = JSON.stringify(settings(state))
         const result = await request({ action: "settings", settings: value, revision: journal.revision }, signal)
@@ -390,13 +479,14 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
       if (!signal.aborted) set("syncFailed", true)
     } finally {
       if (!signal.aborted) {
-        writing = false
-        set("loading", false)
+        writing = undefined
+        set({ loading: false, pendingPhotos: !!deferred.length })
       }
+      finished.resolve()
     }
   }
   async function older() {
-    if (disposed || state.paging || state.before === undefined) return false
+    if (disposed || state.loading || state.paging || state.before === undefined) return false
     const { signal } = lifetime
     const before = state.before
     set({ paging: true, pageFailed: false })
@@ -430,8 +520,7 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
   }
   function append(from: Sender, text: string, note?: { text: string; personal: boolean }, photos?: string[]) {
     const item = { id: crypto.randomUUID(), from, text, time: Date.now(), images: photos }
-    if (queue && !writeDraftValue(queue + item.id, JSON.stringify({ order: ++journal.order, line: item }), true))
-      volatile.add(item.id)
+    enqueue(item)
     journal.pending.push(item)
     const lines = [...state.lines, item]
     set({ lines, start: lines[windowStart(lines, state.start)].id })
@@ -456,7 +545,7 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
     stop()
     lifetime.abort()
     lifetime = new AbortController()
-    writing = false
+    writing = undefined
     set({ loading: false, reading: false, paging: false, syncFailed: desktop && (!connected || !!journal.pending.length || journal.dirty) })
     set("memories", m => m.diary === "saving", "diary", "failed")
   })
@@ -536,7 +625,7 @@ export function createGroupChat(client: OpencodeClient, server: string, people: 
   }
   return {
     state, pair, name, ready, draft, stop, remember, canSend, images, attach, picture, older, initialized,
-    retrySync: () => sync(true),
+    retrySync: () => sync(true), pendingPhoto, restorePhoto,
     removeImage(id: string) {
       if (disposed || !state.draftImages.includes(id)) return
       set({ draftImages: state.draftImages.filter(item => item !== id), imageError: undefined })

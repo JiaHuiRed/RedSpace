@@ -31,6 +31,7 @@ export type TurnDeliverable = {
   partID: string
   delivery?: Delivery
   patches?: string[]
+  previousPaths?: string[]
 }
 
 // A link in the final answer is actionable, but never a receipt or a file-change event.
@@ -43,6 +44,7 @@ export type TurnFile = TurnDeliverable | {
   messageID: string
   partID: string
   patches?: never
+  previousPaths?: never
   delivery?: never
 }
 
@@ -84,24 +86,29 @@ export function collectTurnDeliverables(input: {
 }): TurnDeliverable[] {
   const files = new Map<string, TurnDeliverable>()
   const key = (path: string) => (isWindowsRoot(input.directory) ? path.toLowerCase() : path)
-  const remove = (path: unknown) => {
-    const relative = workspaceRelativePath(path, input.directory)
-    if (relative) files.delete(key(relative))
-  }
-  const put = (path: unknown, change: TurnDeliverable["change"], part: ToolPart, delivery?: Delivery, patch?: unknown) => {
+  const put = (
+    path: unknown,
+    change: TurnDeliverable["change"],
+    part: ToolPart,
+    { delivery, patch, from }: { delivery?: Delivery; patch?: unknown; from?: string } = {},
+  ) => {
+    // Remove the source even if the destination leaves the workspace.
+    const source = from ? files.get(key(from)) : undefined
+    if (from) files.delete(key(from))
     const relative = delivery?.external && typeof path === "string" ? path : workspaceRelativePath(path, input.directory)
     if (!relative) return
-    const previous = files.get(key(relative))
+    const previous = change === "moved" ? source : files.get(key(relative))
+    const previousPaths = from ? [...(source?.previousPaths ?? []), from] : previous?.previousPaths
     // Only replay complete, path-specific receipts. Never substitute the live/latest diff for an earlier turn.
     const patches = previous ? previous.patches : []
     const recorded = patches && typeof patch === "string" && /^@@ /m.test(patch) &&
       patches.length < 64 && patches.reduce((n, p) => n + p.length, patch.length) <= 512 * 1024
     files.set(key(relative), {
       ...(recorded && { patches: [...patches, patch] }),
+      ...(previousPaths && { previousPaths }),
       path: relative,
       kind: kind(relative),
-      // 同一文件先创建后编辑仍显示“已创建”，不能把本轮新产出的文件降级成更新。
-      change: previous?.change === "created" && change === "updated" ? "created" : change,
+      change: change === "updated" && previous ? previous.change : change,
       messageID: part.messageID,
       partID: part.id,
       ...(delivery && { delivery }),
@@ -125,7 +132,7 @@ export function collectTurnDeliverables(input: {
             if (path && /\.(png|jpe?g|webp)$/i.test(path) && Number.isInteger(page.number) && page.number > 0)
               pages.push({ path, number: page.number })
           }
-          put(output.path, output.change === "created" ? "created" : "updated", part, {
+          const delivery: Delivery = {
             external: !workspaceRelativePath(output.path, input.directory),
             bytes: output.bytes, modified: output.modified, attachment: output.attachment === true, pages,
             version: version(output.version),
@@ -143,18 +150,20 @@ export function collectTurnDeliverables(input: {
               sheet: typeof output.sheet === "string" ? output.sheet : undefined,
               changed: Array.isArray(output.changed) ? output.changed.filter((loc: unknown) => typeof loc === "string") : undefined,
             }),
-          })
+          }
+          put(output.path, output.change === "created" ? "created" : "updated", part, { delivery })
         }
       }
       if (metadata.changed === false || metadata.blocked === true) continue
       if (part.tool === "write") {
-        put(metadata.filepath ?? args.filePath, metadata.exists === false ? "created" : "updated", part, undefined,
-          metadata.filepath ? metadata.diff : undefined)
+        put(metadata.filepath ?? args.filePath, metadata.exists === false ? "created" : "updated", part, {
+          patch: metadata.filepath ? metadata.diff : undefined,
+        })
       }
       if (part.tool === "edit") {
         const diff = metadata.filediff
         if (diff && typeof diff === "object" && "file" in diff) {
-          put(diff.file, "updated", part, undefined, "patch" in diff ? diff.patch : metadata.diff)
+          put(diff.file, "updated", part, { patch: "patch" in diff ? diff.patch : metadata.diff })
         } else put(args.filePath, "updated", part)
       }
       // 生成与编辑都拒绝覆盖，永远落一个新文件；解析后的路径是唯一输出证据。
@@ -163,11 +172,13 @@ export function collectTurnDeliverables(input: {
       for (const file of metadata.files) {
         if (!file || typeof file !== "object") continue
         if (file.type === "delete") {
-          remove(file.filePath)
+          const path = workspaceRelativePath(file.filePath, input.directory)
+          if (path) files.delete(key(path))
           continue
         }
-        if (file.movePath) remove(file.filePath)
-        put(file.movePath ?? file.filePath, file.movePath ? "moved" : file.type === "add" ? "created" : "updated", part, undefined, file.patch)
+        if (file.movePath) {
+          put(file.movePath, "moved", part, { from: workspaceRelativePath(file.filePath, input.directory), patch: file.patch })
+        } else put(file.filePath, file.type === "add" ? "created" : "updated", part, { patch: file.patch })
       }
     }
   }

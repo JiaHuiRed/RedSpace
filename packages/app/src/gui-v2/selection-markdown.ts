@@ -68,7 +68,13 @@ export function selectionMarkdown(range: Range) {
       )
       if (literal) return value
       if (!value.trim() && value.includes("\n")) return ""
-      return value.replace(/[\\`*_[\]~<>]/g, "\\$&")
+      // Clipping can move a literal marker to the start of a line. Escape it
+      // before adding structural Markdown, never in code or generated syntax.
+      return value
+        .replace(/[\\`*_[\]~<>]/g, "\\$&")
+        .replace(/^([ \t]*)(#{1,6}|[+-])(?=[ \t]|$)/gm, "$1\\$2")
+        .replace(/^([ \t]*\d{1,9})([.)])(?=[ \t]|$)/gm, "$1\\$2")
+        .replace(/^([ \t]*)(-+|=+)(?=[ \t]*$)/gm, "$1\\$2")
     }
     if (!(node instanceof Element) || hidden(node)) return ""
     const tag = node.tagName

@@ -104,6 +104,7 @@ export function TurnPatch(props: { file: TurnFile }) {
     copy: "idle" as "idle" | "copied" | "error",
   })
   const title = zh ? "看这轮差异" : "View turn changes"
+  const path = createMemo(() => [...(props.file.previousPaths ?? []), props.file.path].join(" → "))
   let copyTimer: ReturnType<typeof setTimeout> | undefined
   let pressedBackdrop = false
   onCleanup(() => clearTimeout(copyTimer))
@@ -193,7 +194,7 @@ export function TurnPatch(props: { file: TurnFile }) {
             ref={dialog}
             class="gui-v2-turn-patch"
             data-wrap={state.wrap ? "" : undefined}
-            aria-label={title + " · " + props.file.path}
+            aria-label={title + " · " + path()}
             onClose={() => {
               clearTimeout(copyTimer)
               setState({ open: false, copy: "idle" })
@@ -230,8 +231,13 @@ export function TurnPatch(props: { file: TurnFile }) {
                           <span data-kind="del">−{totals().deletions.toLocaleString()}</span>
                         </span>
                       </div>
-                      <span class="gui-v2-turn-patch-path" dir="auto" data-v2-tooltip={props.file.path}>
-                        {props.file.path}
+                      <span
+                        class="gui-v2-turn-patch-path"
+                        dir="auto"
+                        data-v2-tooltip={path()}
+                        data-moved={props.file.previousPaths?.length ? "" : undefined}
+                      >
+                        {path()}
                       </span>
                     </div>
                   </div>
