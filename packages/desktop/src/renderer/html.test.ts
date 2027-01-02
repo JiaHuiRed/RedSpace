@@ -15,10 +15,17 @@ for (const name of ["v2.html", "pet.html"]) {
   })
 }
 
+test("the frameless window declares a native drag region on the workbench header", async () => {
+  // Electron 45.8.2 computes var(--region, drag) as none even when Playwright Chromium returns drag.
+  const css = await Bun.file(join(root, "../app/src/gui-v2/gui-v2.css")).text()
+  const region = css.match(/^\.gui-v2-header\s*\{[^}]*\bapp-region:\s*([^;}]+)/m)
+  expect(region?.[1]?.trim()).toBe("drag")
+})
+
 test("renderer publicDir resolves to the theme preload script", async () => {
   const config = await Bun.file(join(root, "electron.vite.config.ts")).text()
   const pub = config.match(/publicDir:\s*["']([^"']+)["']/)
   const rendererRoot = config.match(/root:\s*["']([^"']+)["']/)
-  const resolved = resolve(root, rendererRoot![1], pub![1])
+  const resolved = resolve(root, rendererRoot![1]!, pub![1]!)
   expect(existsSync(join(resolved, "oc-theme-preload.js"))).toBe(true)
 })

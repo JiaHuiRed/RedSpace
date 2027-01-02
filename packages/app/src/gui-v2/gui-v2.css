@@ -72,13 +72,19 @@ body {
   padding: 7px var(--header-gutter);
   background: var(--v2-background-bg-base);
   border-bottom: 1px solid var(--v2-border-border-muted);
-  -webkit-app-region: var(--v2-header-region, drag);
+  /* Electron 45.8.2 computes var() here as none, disabling drag and double-click. */
+  -webkit-app-region: drag;
 }
 
-/* Electron hit-tests the native title bar before the modal's close button.
-   Only the header opts into drag; don't invalidate all descendants on :has(). */
+/* Keep :has() on the shell alone: targeting descendants also restyles the transcript. */
 [data-component="gui-v2"]:has(.gui-v2-image-dialog:modal, .bean-book-dialog:modal) {
   --v2-header-region: no-drag;
+}
+
+@container style(--v2-header-region: no-drag) {
+  .gui-v2-header {
+    -webkit-app-region: no-drag;
+  }
 }
 
 .gui-v2-header a,
