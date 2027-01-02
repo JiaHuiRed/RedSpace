@@ -24,6 +24,10 @@ export const DEFAULT_MEMORY_RECALL = {
 const AUDIT_MAX_BYTES = 8 * 1024 * 1024
 const AUDIT_MAX_EVENT_BYTES = 16 * 1024
 const MIN_SCORE = 6
+// Unchanged topic IDs stay deduped across recent context, then may re-inject under byte budgets once
+// enough message rows have passed. Derived from priorParts positions so restarts behave identically.
+const REINJECT_MESSAGE_GAP = 20
+const TITLE_STOP = new Set(["昨天", "继续", "接着", "需要", "修改", "之前"])
 const MIN_QUERY_CHARS = 4
 const MAX_QUERY_CHARS = 16 * 1024
 
@@ -238,16 +242,20 @@ export function workspaceScope(root: string) {
 
 export function priorRecallUsage(priorParts: RecallInput["priorParts"]) {
   const seenIds = new Set<number | string>()
+  const topicLastSeen = new Map<string, number>()
   let usedBytes = 0
-  for (const parts of priorParts) {
+  for (const [index, parts] of priorParts.entries()) {
     for (const part of parts) {
       if (!part || typeof part !== "object") continue
       const p = part as { type?: unknown; text?: unknown }
       if (p.type !== "text" || typeof p.text !== "string" || !(p.text.startsWith(MEMORY_BLOCK_MARKER) || p.text.startsWith(WORKSPACE_MARKER))) continue
       usedBytes += Buffer.byteLength(p.text, "utf8")
       for (const match of p.text.matchAll(ID_TAG_RE)) seenIds.add(Number(match[1]))
-      for (const match of p.text.matchAll(/^\d+\. \[(project-[a-f0-9]{16}) · /gm)) seenIds.add(match[1])
+      for (const match of p.text.matchAll(/^\d+\. \[(project-[a-f0-9]{16}) · /gm)) topicLastSeen.set(match[1], index)
     }
+  }
+  for (const [id, index] of topicLastSeen) {
+    if (priorParts.length - 1 - index < REINJECT_MESSAGE_GAP) seenIds.add(id)
   }
   return { seenIds, usedBytes }
 }
@@ -294,12 +302,27 @@ function rankTopics(root: string, draft: string, query: string, parsed: string[]
     const row = { id: index, content, project: "partner" }
     const ranked = rankRows([row], terms, df)[0]
     const title = content.split("\n", 1)[0].toLowerCase()
-    const hit = terms.find(term => df.get(term.toLowerCase()) === 1 && title.includes(term.toLowerCase()) &&
-      !CJK_STOP.has(term) && !["昨天", "继续", "接着", "需要", "修改", "之前"].includes(term))
-    if (!ranked && !hit) return []
+    // Title-only hits weigh real terms like rankRows (lone term >= 5.5, multiple terms >= MIN_SCORE);
+    // a generic two-char word like 精灵 (3.9) must not pass via a flat 4.5 base plus bonus.
+    const titleHits = terms
+      .filter(term => df.get(term.toLowerCase()) === 1 && title.includes(term.toLowerCase()) &&
+        !CJK_STOP.has(term) && !TITLE_STOP.has(term))
+      .map(term => ({ term, weight: baseWeight(term) * idfFactor(df.get(term.toLowerCase())!) }))
+      .sort((a, b) => b.weight - a.weight || b.term.length - a.term.length)
+    const covered: string[] = []
+    const titleKept = titleHits.filter((item) => {
+      if (!/[一-鿿]/u.test(item.term)) return true
+      if (covered.some((span) => span.includes(item.term))) return false
+      covered.push(item.term)
+      return true
+    })
+    const titleWeight = titleKept.reduce((sum, item) => sum + item.weight, 0) + (titleKept.length >= 2 ? 2 * (titleKept.length - 1) : 0)
+    const titlePasses = titleKept.length === 1 ? titleKept[0]!.weight >= 5.5 : titleWeight >= MIN_SCORE
+    if (!ranked && (!titleKept.length || !titlePasses)) return []
     return [{
-      ...row, id: topicKey(root, content), score: (ranked?.score ?? 4.5) + (hit ? 1.5 : 0),
-      terms: ranked?.terms ?? [hit!],
+      ...row, id: topicKey(root, content),
+      score: Math.round(((ranked ? ranked.score : titleWeight) + (titleKept.length ? 1.5 : 0)) * 100) / 100,
+      terms: [...new Set([...(ranked?.terms ?? []), ...titleKept.map((item) => item.term)])],
     }]
   })
 }

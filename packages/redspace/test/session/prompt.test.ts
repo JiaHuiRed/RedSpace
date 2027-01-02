@@ -7692,7 +7692,7 @@ it.instance("workspace partner starts blank, keeps legacy data in place and carr
   expect(yield* ask(yield* sessions.fork({ sessionID: first.id }))).not.toContain("你叫我小麦")
 }, { git: true })
 
-it.instance("workspace partner recalls only relevant frozen technical topics once, even after restart without a database", function* () {
+it.instance("workspace partner recalls live technical topics and opening updates while keeping fixed prefix pinned", function* () {
   const { dir, llm } = yield* useServerConfig((url) => ({ ...providerCfg(url), instructions: [".redcode/*.md"] }))
   const sessions = yield* Session.Service
   const prompt = yield* SessionPrompt.Service
@@ -7700,27 +7700,46 @@ it.instance("workspace partner recalls only relevant frozen technical topics onc
   yield* WorkspacePartner.enable(dir)
   expect(yield* Effect.promise(() => fs.readFile(draft, "utf8"))).toBe(projectScaffold["RedSpace.md"])
   const head = "开窗寄语\n\n## 技术交接\n"
-  yield* writeText(draft, head + "### 中断\nFROZEN_MARKER\n### 打包流程\nUNRELATED_MARKER\n")
+  yield* writeText(draft, head + "### 编译中断排查\nFROZEN_MARKER\n### 打包流程\nUNRELATED_MARKER\n")
   const session = yield* sessions.create({ title: "Split handoff" })
   const ask = Effect.fnUntraced(function* (text: string) {
     yield* llm.text("OK")
     yield* prompt.prompt({ sessionID: session.id, model: ref, parts: [{ type: "text", text }] })
     const messages = (yield* llm.inputs).at(-1)!.messages as { content: string }[]
-    expect(messages[0].content).toContain("开窗寄语")
-    expect(messages[0].content).not.toContain("FROZEN_MARKER")
-    const wire = JSON.stringify(messages)
-    expect(wire).not.toContain("UNRELATED_MARKER")
-    expect(wire).not.toContain("LATER_MARKER")
-    return wire
+    return { system: messages[0].content, wire: JSON.stringify(messages) }
   })
-  expect(yield* ask("把侧栏收窄一点")).not.toContain("FROZEN_MARKER")
-  yield* writeText(draft, head + "### 中断\nLATER_MARKER\n")
+  const first = yield* ask("把侧栏收窄一点")
+  expect(first.system).toContain("开窗寄语")
+  expect(first.wire).not.toContain("FROZEN_MARKER")
+  expect(first.wire).not.toContain("UNRELATED_MARKER")
+
+  yield* writeText(
+    draft,
+    "开窗寄语\n\n开工前先查新规范_DOCGUIDE\n\n## 技术交接\n### 编译中断排查\nLATER_MARKER\n### 打包流程\nNEW_PACK_MARKER\n",
+  )
+  const second = yield* ask("接着查编译中断排查")
+  // Fixed prefix keeps the session-start snapshot; message tail gets live topic text and opening update.
+  expect(second.system).toContain("开窗寄语")
+  expect(second.system).not.toContain("开工前先查新规范_DOCGUIDE")
+  expect(second.wire).toContain("LATER_MARKER")
+  expect(second.wire).not.toContain("FROZEN_MARKER")
+  expect(second.wire).toContain("开工前先查新规范_DOCGUIDE")
+  expect(second.wire).not.toContain("UNRELATED_MARKER")
+
+  const third = yield* ask("继续排查编译中断排查")
+  expect(third.system).not.toContain("开工前先查新规范_DOCGUIDE")
+  expect(third.wire.split("LATER_MARKER")).toHaveLength(2)
+  expect(third.wire.split("开工前先查新规范_DOCGUIDE")).toHaveLength(2)
+
   yield* Effect.promise(() => PromptPin.flush())
   dropSession(session.id)
   PromptPin.drop(session.id)
   yield* Effect.promise(() => PromptPin.flush())
-  expect((yield* ask("接着查昨天那个中断")).split("FROZEN_MARKER")).toHaveLength(2)
-  expect((yield* ask("继续排查中断")).split("FROZEN_MARKER")).toHaveLength(2)
+  const fourth = yield* ask("再核对打包流程")
+  expect(fourth.system).toContain("开窗寄语")
+  expect(fourth.system).not.toContain("开工前先查新规范_DOCGUIDE")
+  expect(fourth.wire).toContain("NEW_PACK_MARKER")
+  expect(fourth.wire).not.toContain("UNRELATED_MARKER")
 }, { git: true })
 
 it.instance("workspace partner keeps a disabled recall plugin from restoring the old project DB", function* () {

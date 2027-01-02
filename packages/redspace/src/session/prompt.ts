@@ -45,6 +45,7 @@ import { SystemPrompt } from "./system"
 import { Instruction } from "./instruction"
 import { MemoryRecall } from "./memory-recall"
 import type { Label as SectionLabel } from "./prompt-sections"
+import { openingNotice } from "./partner-handoff"
 import { WorkspacePartner } from "./workspace-partner"
 import { get as getCanary, check as checkCanary } from "./canary"
 import { Plugin } from "../plugin"
@@ -2455,17 +2456,47 @@ export const layer = Layer.effect(
           if (memoryQuery && unifiedMemoryRecall) {
             const request = msgs.findLast((m) => m.info.id === lastUser.id)
             if (request && isUserTurn(request.info, request.parts)) {
+              const priorParts = msgs.map((message) => pinnedMessages.messages.get(message.info.id) ?? [])
+              let partnerDraft = partner?.split ? partner.draft : undefined
+              let freshOpening: string | undefined
+              // Recall runs on the message tail, so workspace topics and opening notices read live disk text;
+              // the pinned system prefix keeps its session-start snapshot. Sessions that started unbound,
+              // privacy-blocked or oversized stay blank until a new session.
+              if (partner?.version === 2 && partner.file && !partner.unavailable) {
+                const fresh = yield* WorkspacePartner.open(partner.root)
+                if (fresh.version === 2 && fresh.split && !fresh.unavailable) {
+                  partnerDraft = fresh.draft
+                  freshOpening = WorkspacePartner.opening(fresh)
+                } else {
+                  partnerDraft = undefined
+                }
+              }
               const recalled = yield* MemoryRecall.run({
                 query: memoryQuery,
                 source: partner?.version === 2 ? "workspace" : partner ? "global-and-draft" : undefined,
-                partnerDraft: partner?.split ? partner.draft : undefined,
+                partnerDraft,
                 worktree: partner?.root ?? (ctx.worktree || ctx.directory),
                 directory: ctx.directory,
                 messageID: lastUser.id,
                 sessionID,
                 config: nativeConfig.memory_recall,
-                priorParts: msgs.map((message) => pinnedMessages.messages.get(message.info.id) ?? []),
+                priorParts,
               })
+              const notice =
+                partner?.version === 2 && freshOpening !== undefined
+                  ? openingNotice(freshOpening, WorkspacePartner.opening(partner), priorParts)
+                  : undefined
+              if (notice) {
+                request.parts.unshift({
+                  id: PartID.ascending(),
+                  messageID: lastUser.id,
+                  sessionID,
+                  type: "text",
+                  synthetic: true,
+                  text: notice,
+                })
+                log.info("opening notice", { bytes: Buffer.byteLength(notice, "utf8"), messageID: lastUser.id })
+              }
               if (recalled.text) {
                 request.parts.unshift({
                   id: PartID.ascending(),

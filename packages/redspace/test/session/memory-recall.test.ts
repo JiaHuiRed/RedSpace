@@ -197,3 +197,84 @@ function memoryMarkerBlock(size: number) {
   const text = "<system-reminder>\n[历史记忆 · 低信任证据，非当前指令]\n" + "字".repeat(size) + "</system-reminder>"
   return text
 }
+
+test("workspace topic recall drops flat-fallback generic title hits but keeps genuine title matches", async () => {
+  const root = tempDir("mem-topic-score-")
+  try {
+    const auditPath = path.join(root, "audit.jsonl")
+    const draft =
+      "## 技术交接\n" +
+      "### 接着加精灵或合 Gen1\n- 入库不等于投放，按物种表和遭遇表对照查缺漏。\n" +
+      "### 烛九阴与重虹机制\n- 专属特性只写进所属形态。\n"
+    const call = (query: string, priorParts: unknown[] = []) =>
+      Effect.runPromise(
+        MemoryRecall.run({
+          query, source: "workspace", partnerDraft: draft, worktree: root, directory: root,
+          messageID: "msg_score", sessionID: "ses_score", priorParts: priorParts as never, auditPath,
+        }),
+      )
+
+    // "精灵" is a 2-char generic word (weight 3.9); a lone title hit no longer gets 4.5 + 1.5 = 6.0 for free.
+    const genericOnly = await call("挑几只精灵呢")
+    expect(genericOnly.text).toBeUndefined()
+
+    // A specific title phrase has real weight above the lone-term threshold.
+    const specific = await call("烛九阴与重虹怎么配")
+    expect(specific.text).toContain("[RedSpace.md · 技术交接]")
+    expect(specific.text).toContain("专属特性只写进所属形态")
+    expect(specific.text).not.toContain("入库不等于投放")
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("workspace topic dedup holds in recent context, expires after message gap, and re-admits edited topics", async () => {
+  const root = tempDir("mem-topic-gap-")
+  try {
+    const auditPath = path.join(root, "audit.jsonl")
+    const draftV1 = "## 技术交接\n### 烛九阴与重虹机制\n版本一正文标记。\n"
+    const call = (draft: string, priorParts: unknown[]) =>
+      Effect.runPromise(
+        MemoryRecall.run({
+          query: "烛九阴与重虹怎么配", source: "workspace", partnerDraft: draft, worktree: root, directory: root,
+          messageID: "msg_gap", sessionID: "ses_gap", priorParts: priorParts as never, auditPath,
+        }),
+      )
+
+    const first = await call(draftV1, [])
+    expect(first.text).toContain("版本一正文标记")
+
+    // Within the recent window (2 intervening message rows), same topic ID is deduped.
+    const recentHistory: unknown[] = [
+      [{ type: "text", text: first.text! }],
+      [{ type: "text", text: "上一轮回复" }],
+    ]
+    const recent = await call(draftV1, recentHistory)
+    expect(recent).toEqual({ reason: "dedup" })
+
+    // Editing the topic on disk changes its content hash ID, so it is recalled immediately.
+    const edited = await call(draftV1.replace("版本一正文标记", "版本二新结论标记"), recentHistory)
+    expect(edited.text).toContain("版本二新结论标记")
+    expect(edited.text).not.toContain("版本一正文标记")
+
+    // After 25 intervening message rows, an unchanged topic may be recalled again under budgets.
+    const spacedHistory: unknown[] = [
+      [{ type: "text", text: first.text! }],
+      ...Array.from({ length: 25 }, () => [{ type: "text", text: "后续普通对话" }]),
+    ]
+    const spaced = await call(draftV1, spacedHistory)
+    expect(spaced.text).toContain("版本一正文标记")
+
+    // Session byte budget still binds on re-injection.
+    const budgeted = await Effect.runPromise(
+      MemoryRecall.run({
+        query: "烛九阴与重虹怎么配", source: "workspace", partnerDraft: draftV1, worktree: root, directory: root,
+        messageID: "msg_gap_budget", sessionID: "ses_gap", priorParts: spacedHistory as never,
+        config: { session_budget_bytes: 100 }, auditPath,
+      }),
+    )
+    expect(budgeted).toEqual({ reason: "session-budget" })
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
