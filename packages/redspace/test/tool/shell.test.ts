@@ -86,7 +86,8 @@ const shells = (() => {
     return [{ label: Shell.name(shell), shell }]
   }
 
-  const list = [bash, Bun.which("pwsh"), Bun.which("powershell"), process.env.COMSPEC || Bun.which("cmd.exe")]
+  const pwsh = Bun.which("pwsh")
+  const list = [bash, pwsh, pwsh && Bun.which("powershell"), process.env.COMSPEC || Bun.which("cmd.exe")]
     .filter((shell): shell is string => Boolean(shell))
     .map((shell) => ({ label: Shell.name(shell), shell }))
 
@@ -533,7 +534,31 @@ describe("tool.shell permissions", () => {
     })
   }
 
-  // PowerShell 5.1 defaults to the system code page. Launch the real shell to verify UTF-8 decoding.
+  if (process.platform === "win32" && bash && Bun.which("pwsh")) {
+    it.instance("Windows routes scripts to UTF-8 PowerShell 7 and distinguishes commands from literal text", function* () {
+      const description = "Check Windows shell routing"
+      for (const command of [
+        'APPDATA=tmp powershell -File smoke.ps1',
+        'echo ok && "C:/Windows/System32/WindowsPowerShell/v1.0/PowerShell.EXE" -Command echo',
+        `bash -c 'powershell.exe -NoProfile'`,
+      ]) {
+        const error = yield* fail({ shell: "bash", command, description })
+        expect(error.message).toContain('shell="powershell"')
+      }
+      const text = yield* run({ shell: "bash", command: `echo "powershell.exe and pwsh" # powershell`, description })
+      expect(text.output.trim()).toBe("powershell.exe and pwsh")
+      const nested = yield* run({ shell: "bash", command: "pwsh --version", description })
+      expect(nested.output).toContain('shell="powershell"')
+      const file = path.join((yield* TestInstance).directory, "中文 探针.ps1")
+      yield* Effect.promise(() => fs.writeFile(file, `Write-Host "日志目录"; [Console]::Error.WriteLine("中文报错")`, "utf8"))
+      const direct = yield* run({ shell: "powershell", command: `& './中文 探针.ps1'`, description })
+      expect(direct.metadata.shell).toBe("pwsh")
+      expect(direct.metadata.exit).toBe(0)
+      expect(direct.output).toContain("日志目录")
+      expect(direct.output).toContain("中文报错")
+    })
+  }
+
   powerShell(
     "Get-Content 按 UTF-8 读中文文件而不是系统代码页",
     function* () {
@@ -638,7 +663,10 @@ describe("tool.shell permissions", () => {
     })
 
     powerShell("asks for external_directory permission for $PSHOME PowerShell paths", function* (item) {
-      yield* external('Get-Content "$PSHOME/outside.txt"', path.dirname(item.shell))
+      // A legacy SHELL must resolve both execution and permission paths against PowerShell 7.
+      const executable = item.label === "powershell" ? Bun.which("pwsh") : item.shell
+      if (!executable) throw new Error("Missing PowerShell 7")
+      yield* external('Get-Content "$PSHOME/outside.txt"', path.dirname(executable))
     })
 
     powerShell("asks for external_directory permission for missing PowerShell env paths", function* () {

@@ -151,10 +151,16 @@ describe("shell", () => {
         // config.shell 本身是 PowerShell 时可供显式 powershell 路由使用，非 PowerShell 忽略
         delete process.env["REDCODE_POWERSHELL_PATH"]
         expect(Shell.choose("powershell", undefined, base, exe)).toBe(expected)
+        const legacy = path.join(dir, "powershell.exe")
+        await Bun.write(legacy, "MZ")
+        expect(Shell.choose("powershell", undefined, base, legacy)).toBe(fallback)
+        expect(Shell.choose(undefined, "legacy", legacy)).toBe(fallback)
+        expect(Shell.choose(undefined, undefined, legacy)).toBe(fallback)
         expect(Shell.choose("powershell", undefined, base, "C:\\Windows\\System32\\cmd.exe")).toBe(fallback)
 
         // 共享、设备、驱动器相对路径以及非 exe / 不存在的文件不是可接受覆盖，回落常规探测
         for (const bad of [
+          legacy,
           String.raw`\\server\share\pwsh.exe`,
           String.raw`\\?\UNC\server\share\pwsh.exe`,
           String.raw`\\.\pipe\pwsh.exe`,

@@ -210,6 +210,7 @@ type Scan = {
   always: Set<string>
   destructive: boolean
   redline: boolean
+  nestedPwsh?: boolean
 }
 
 // 261124 Red 前台与后台共用一套显式 metadata 形状：exit 是 number|null（后台/中断/超时
@@ -484,6 +485,9 @@ const parse = Effect.fn("ShellTool.parse")(function* (command: string, ps: boole
 function checkCommand(scan: Scan, node: Node, tokens: string[], depth = 0): Effect.Effect<void> {
   return Effect.gen(function* () {
     const cmd = path.basename(commandName(tokens[0]) ?? "").toLowerCase()
+    if (process.platform === "win32" && cmd === "powershell")
+      throw new Error('Windows PowerShell 5.1 is not supported. Use shell="powershell" (7+, UTF-8) with the command itself or & "./script.ps1".')
+    if (process.platform === "win32" && cmd === "pwsh") scan.nestedPwsh = true
     const args = tokens.slice(1).map(unquote)
     if (cmd === "git") checkGit(scan, args)
     if (DESTRUCTIVE.has(cmd)) scan.destructive = true
@@ -556,6 +560,7 @@ const ask = Effect.fn("ShellTool.ask")(function* (ctx: Tool.Context, scan: Scan)
 // clipboard.ts:129 早就单独这么干过一次，这里补上通用的：进命令前先把控制台输出编码
 // 和 $OutputEncoding 都置成 UTF-8。$OutputEncoding 管的是管道传给下游原生程序的编码。
 const PS_UTF8 =
+  "if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7+ required' }; " +
   "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [Console]::OutputEncoding; "
 
 // 260730 Karina 上面那行只管输出，读侧还漏着：Get-Content 在 Windows PowerShell 5.1
@@ -993,7 +998,7 @@ export const ShellTool = Tool.define(
               if (outputs.length && (params.background || management || params.command === ShellPoll.COMMAND))
                 throw new Error("deliver requires a foreground command.")
               const ps = Shell.ps(resolved)
-              yield* Effect.scoped(
+              const nestedPwsh = yield* Effect.scoped(
                 Effect.gen(function* () {
                   const tree = yield* Effect.acquireRelease(parse(params.command, ps), (tree) =>
                     Effect.sync(() => tree.delete()),
@@ -1017,6 +1022,7 @@ export const ShellTool = Tool.define(
                     scan.patterns = new Set([ShellJobs.STOP + " " + path.basename(cwd)])
                   }
                   yield* ask(ctx, scan)
+                  return !ps && scan.nestedPwsh
                 }),
               )
 
@@ -1066,8 +1072,11 @@ export const ShellTool = Tool.define(
                   },
                 } satisfies ShellResult
               }
+              const advise = (result: ShellResult) => nestedPwsh
+                ? { ...result, output: result.output + '\nNested pwsh can garble output. Next time use shell="powershell" directly for UTF-8.' }
+                : result
               if (params.background) {
-                return yield* runBackground({
+                return advise(yield* runBackground({
                   shell: resolved,
                   selector: params.shell,
                   sessionID: ctx.sessionID,
@@ -1077,7 +1086,7 @@ export const ShellTool = Tool.define(
                   cwd,
                   env: yield* shellEnv(ctx, cwd),
                   description: params.description,
-                })
+                }))
               }
 
               const finish = outputs.length ? yield* Effect.promise(() => ShellDelivery.watch(outputs)) : undefined
@@ -1092,14 +1101,14 @@ export const ShellTool = Tool.define(
                 },
                 ctx,
               )
-              if (!finish || result.metadata.exit !== 0) return result
+              if (!finish || result.metadata.exit !== 0) return advise(result)
               const deliveries = yield* Effect.promise(finish)
               const summary = deliveries.map((item) => item.path + " (" + item.bytes + " B)").join("\n")
-              return {
+              return advise({
                 ...result,
                 metadata: { ...result.metadata, deliveries },
                 output: result.output + "\nVerified outputs: " + (summary || "none"),
-              }
+              })
             }),
         }
       })

@@ -1050,8 +1050,7 @@ export const TaskTool = Tool.define(
       // 超时**不丢结果**：inject() 已经先把合成结果落进会话了（noReply），这里等的只是
       // "自动替用户按下继续"这一步。所以超时的正确行为是放弃续跑 + 告诉用户结果已就绪，
       // 把静默挂起变成可见且可操作的状态。
-      // 30 分钟：单轮跑这么久已属异常，而更短会误杀正当的长任务（本仓压缩阈值 400K，
-      // 一轮几十次工具调用是常态）。
+      // 30 分钟：单轮跑这么久已属异常，而更短会误杀正当的长任务（一轮几十次工具调用是常态）。
       // 用 Clock.currentTimeMillis 而不是 Date.now()：前者能被 TestClock 拨动，这个上限才写得了测试。
       // 「存在但没人验过的开关」在本仓有过前车（appProcess.run 的 timeout），与 background/job.ts 一致。
       const RESUME_IDLE_TIMEOUT_MS = 30 * 60_000

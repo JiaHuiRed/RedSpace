@@ -19,7 +19,7 @@
 - **持久化账本** `session/context-compaction.sql.ts`（表 `context_compaction_block`，data JSON 存 Block）+ `session/context-compaction.ts`（同步内核：`commit`/`list`/`project`/`render`/`deactivate`/`invalidate`/`clone`/`read`/`search`）。原始 message/part 记录零改动——投影是查询期视图，摘要永远"历史交接、非新授权"，`deactivate`/`context_restore` 可完整回退。
 - **模型生产者**：内建工具 `compress`/`context_read`/`context_search`/`context_restore`（`tool/context.ts`），沿用 DCP 的选段+保护语义（用户原文、受保护工具输出机械保留，`{{block:<id>}}` 嵌套拼接或 `condensedSummaries` 显式收束），回执走 `metadata.nativeCompression`，与既有 `request-evidence.ts` 的 DCP 回执同管道记账。
 - **引擎生产者**：`compaction.ts` 的 `processNative`——预采样选段（保护最新真实用户请求），按压缩父消息中的模型与 variant 生成摘要，走同一个 `commit`；失败/取消不落投影。自动触发的重试豁免防循环（见后果）。
-- **预算**：`config/native-compaction.ts`，`compaction.native.enabled` 默认 false——不打开时 legacy 路径逐字节不变。当前 `trigger 400k / target 120k / reminder 220k`，小窗口按配置比例夹取；`overflow.ts` 的 `ceiling`/`isOverflow` native 打开时改看 trigger，legacy threshold 退位不叠加。预警比例为 0.8/0.9，TUI/GUI 档位统一为 320k 黄、360k 橙、400k 红。
+- **预算**：`config/native-compaction.ts` 的 `compaction.native.enabled` 缺省为 false，关闭时沿用 legacy。随附配置启用 native，通用触发线从 400K 提前至 370K，压后目标 110K、提醒 220K 不变。`overflow.ts` 优先采用非零的模型自定义值（包括 400K），再按可用窗口封顶。预警比例为实际阈值的 0.85/0.925。
 - **缓存结算**：账本修订版（活跃块 ID 的 sha256）挂在 `msgPin.nativeRevision`，修订变化时结算一次 msgPin/modelMsgs——不是每轮重置。压缩后第一次请求缓存命中率下降是正常成本（用户确认），长任务趋势收益为正。
 - **互斥**：native 与 DCP 不能同管一个会话（`assertExclusive` 检查插件工具名冲突）；旧 DCP 状态用 `session/context-import.ts` 显式导入（严格校验当前持久化格式、活跃块、端点可证实，歧义/缺源/超预算全拒绝，幂等按内容指纹）。
 - **生命周期**：fork 只整块克隆（源全被映射才拷），revert 删除消息前 `invalidate` 失效引用块。
@@ -87,7 +87,7 @@
 
 ### 决策
 
-legacy 与 native 压缩都从触发压缩的父 user 消息读取 provider/model。`SessionCompaction.create` 保留 user model variant，native 与 legacy 摘要记录同一 variant。`agent.compaction.model/variant` 不再参与模型选择，live 与 seed 配置移除固定 Step 5 覆盖。当前预算为 trigger 400000、target 120000、reminder 220000；TUI/GUI 预警线为 320k/360k/400k，native 比例 0.8/0.9。
+legacy 与 native 压缩都从触发压缩的父 user 消息读取 provider/model。`SessionCompaction.create` 保留 user model variant，native 与 legacy 摘要记录同一 variant。`agent.compaction.model/variant` 不再参与模型选择，live 与 seed 配置移除固定 Step 5 覆盖。当前预算见上文「预算」。
 
 自动压缩沿用触发轮的选择。手动压缩在确认时取输入框选中的提供商、模型和思考档位，随 `session.summarize` 一起提交；后台排队不再重选。用量环仍报告上一步实测，只有选择框没有指定模型时才沿用那一步的模型。这样慢请求被停止后可以直接换模型压缩，不用先发一条消息刷新读数。
 

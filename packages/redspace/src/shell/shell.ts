@@ -109,14 +109,14 @@ export function gitbash() {
 }
 
 // 261217 Red PowerShell 路径覆盖（上游 codex 8bd2ff1847）：允许显式指定不在 PATH 的
-// pwsh / powershell。只认绝对盘符路径且文件名为 pwsh.exe / powershell.exe（忽略大小写），
+// pwsh。Agent 只认绝对盘符路径且文件名为 pwsh.exe（忽略大小写），
 // 拒绝共享、设备和驱动器相对路径；无效或文件不存在时回落常规探测（与 gitbash 的 Flag 口径一致）。
 function powerShellPath(file: string | undefined) {
   if (!file) return
   const normalized = path.win32.normalize(Filesystem.windowsPath(file))
   if (!/^[A-Za-z]:\\/.test(normalized)) return
   const base = path.win32.basename(normalized).toLowerCase()
-  if (base !== "pwsh.exe" && base !== "powershell.exe") return
+  if (base !== "pwsh.exe") return
   return Filesystem.stat(normalized)?.size ? normalized : undefined
 }
 
@@ -145,7 +145,7 @@ export function choose(
 ) {
   if (process.platform !== "win32") return fallback
   const want = param && param !== "default" ? param : agentDefault === "git-bash" ? "bash" : agentDefault
-  if (!want || want === "legacy") return fallback
+  if (!want || want === "legacy") return name(fallback) === "powershell" ? pick("powershell", configShell) : fallback
   return pick(want, configShell)
 }
 

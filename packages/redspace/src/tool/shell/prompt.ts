@@ -22,7 +22,7 @@ export const Parameters = Schema.Struct({
   }),
   workdir: Schema.optional(Schema.String).annotate({ description: "Working directory. Omit for current directory." }),
   shell: Schema.optional(Schema.Literals(["default", "bash", "powershell"])).annotate({
-    description: "Windows only: override the default with Git Bash or PowerShell 7+.",
+    description: 'Windows: "bash" for Git Bash. For PowerShell 7+ and .ps1 use shell="powershell" (UTF-8) directly, not powershell.exe or pwsh inside Bash.',
   }),
   background: Schema.optional(Schema.Boolean).annotate({
     description: "Detach without timeout. List via redspace-jobs. Stop via redspace-stop with the job directory as workdir.",
