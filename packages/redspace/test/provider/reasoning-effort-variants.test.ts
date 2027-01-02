@@ -77,10 +77,22 @@ describe("grok 推理强度变体", () => {
   })
 })
 
-// Moonshot 官方文档：K3 始终开启思考，reasoning_effort 取值 low/high/max，默认 max
+// Moonshot 官方文档：K3 始终开启思考，reasoning_effort 取值 low/high/max，默认 max；
+// 270102 Red K3.2 起扩为 low/medium/high/xhigh/max（opencode-go 实测五档按档分层）
 describe("kimi 推理强度变体", () => {
   test("kimi-k3 给出 low/high/max —— 有 max 无 medium，与 grok 那套不同", () => {
     expect(variantsOf("kimi-k3")).toEqual(["low", "high", "max"])
+  })
+
+  test("kimi-k3.1 保持三档，不继承 k3.2 的五档", () => {
+    for (const id of ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro-fast"]) {
+      expect(variantsOf(id)).toEqual(["low", "high", "max"])
+    }
+  })
+
+  test("kimi-k3.2-flash 给官方五档，且都发 reasoningEffort", () => {
+    expect(variantsOf("kimi-k3.2-flash")).toEqual(["low", "medium", "high", "xhigh", "max"])
+    expect(ProviderTransform.variants(glm("kimi-k3.2-flash"))["xhigh"]).toEqual({ reasoningEffort: "xhigh" })
   })
 
   test("k2 系列只有思考开关、无强度维度，仍不给档位", () => {
@@ -90,7 +102,7 @@ describe("kimi 推理强度变体", () => {
   })
 
   test("更高版本自动跟上", () => {
-    expect(variantsOf("kimi-k4")).toEqual(["low", "high", "max"])
+    expect(variantsOf("kimi-k4")).toEqual(["low", "medium", "high", "xhigh", "max"])
   })
 })
 // 261204 Red MiniMax M4（opencode-go 实测）：思考不可关闭，reasoning_effort 五档全部 200；

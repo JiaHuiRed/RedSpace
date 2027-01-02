@@ -918,6 +918,10 @@ const GROK_EFFORTS = WIDELY_SUPPORTED_EFFORTS
 // kimi-k3（Moonshot 官方文档）：始终开启思考，reasoning_effort 取值 low/high/max，默认 max。
 // 注意档位集合与 grok 不同（有 max、无 medium），别图省事共用一张表。
 const KIMI_K3_EFFORTS = ["low", "high", "max"]
+// 270102 Red kimi-k3.2 起扩为五档（Moonshot 官方文档；opencode-go 实测同题两轮
+// reasoning_tokens 均值：low 189 / medium 165 / high 303 / xhigh 345 / max 1118，
+// 五档全部 HTTP 200 且按档分层）。k3 / k3.1 仍是上面的三档表。
+const KIMI_K3_2_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 const GLM_RE = /glm-(\d+)(?:\.(\d+))?/
 const GROK_RE = /grok-(\d+)(?:\.(\d+))?/
@@ -1489,7 +1493,8 @@ export function variants(model: Provider.Model): Record<string, Record<string, a
   // 没有强度维度，继续排除 —— 所以按版本判定而不是整个 kimi 家族一刀切。
   if (id.includes("kimi")) {
     const v = modelVersion(KIMI_RE, id, model.api.id)
-    return v !== undefined && v >= 3 ? effortVariants(KIMI_K3_EFFORTS) : {}
+    if (v === undefined || v < 3) return {}
+    return effortVariants(v >= 3.02 ? KIMI_K3_2_EFFORTS : KIMI_K3_EFFORTS)
   }
 
   if (id.includes("minimax") || id.includes("k2p") || id.includes("qwen") || id.includes("big-pickle")) return {}
